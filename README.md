@@ -2,7 +2,7 @@
 
 **Watch it once. Study it for real.**
 
-Rewind turns a YouTube lecture, a class recording or a podcast into a study kit (notes, key terms, flashcards, a quiz, and the moments the speaker said would be on the test). Every line links back to the second it was said, and every line carries a **receipt**: a separate check that the transcript at that moment actually says it.
+Rewind turns a YouTube lecture, a class recording or a podcast into a study kit (notes, key terms, flashcards, fill-in-the-blanks, quizzes, written questions, and the moments the speaker said would be on the test), then gives you eight ways to study it, built on the techniques learning research rates most effective. Every item links back to the second it was said, and every item carries a **receipt**: a separate check that the transcript at that moment actually says it.
 
 <!-- TODO: add a demo GIF here -->
 
@@ -16,12 +16,36 @@ AI study tools are everywhere, and they share two problems: you can't tell when 
 
 ## Features
 
-- Add a **YouTube link**, or upload an **audio or video file** (MP3, M4A, WAV, MP4, MOV, …)
-- Transcript that follows playback, with click-to-seek timestamps
-- Notes by topic, key terms, flashcards, a multiple-choice quiz
-- **On the test:** moments the speaker stressed (exam hints, repetition, "common mistake" warnings)
-- Receipts on every item, with an overall "% backed" score
-- A retry after a failure reuses the saved transcript instead of transcribing again
+**Inputs:** a YouTube link, or an audio or video file (MP3, M4A, WAV, MP4, MOV, …). A transcript that follows playback, with click-to-seek timestamps.
+
+**What gets written:** notes by topic, key terms, flashcards, fill-in-the-blank (Anki cloze) sentences, multiple choice, true/false, written questions with model answers and key points, and **On the test**: moments the speaker stressed. Receipts on every item, with an overall "% backed" score.
+
+**Eight study modes**
+
+| Mode | What you do | Technique |
+|---|---|---|
+| Review | Anki-style cards (Again / Hard / Good / Easy) scheduled with FSRS, mixed across all your lectures | Spaced repetition, interleaving |
+| Learn | Recognize each idea (multiple choice), then recall it (type it) until it's mastered; misses come back | Retrieval practice, mastery learning |
+| Test | A practice exam: pick question types, count and a time limit; graded at the end with links to rewatch | Practice testing, interleaving |
+| Flashcards | Flip cards, shuffle, answer-first, sort into "know it" / "still learning" | Retrieval practice |
+| Explain it | Explain a topic in your own words; Claude points out what you got right, missed or got wrong, with timestamps | Self-explanation (Feynman technique) |
+| Quiz | The lecture's multiple-choice questions with instant explanations | Retrieval with feedback |
+| Blitz | Timed questions, points for speed, streak multipliers, a redemption round for misses | Game-based retrieval |
+| Match | Pair terms with definitions against the clock | Game-based recall |
+
+**Customizable:** per recording or as defaults, set how many of each item type (or auto, scaled to length; 0 turns a type off), difficulty (intro / standard / challenging), notes detail, output language, and free-text focus ("focus on formulas, skip the history"). Study settings cover new cards per day, target recall, which items go into review, and per-mode options.
+
+**Exports:** an Anki deck (`.apkg`) whose cards link back to the moment in the video and quote the transcript (stable note ids, so re-importing updates instead of duplicating), Quizlet/Knowt import text, CSV, and Markdown notes. Plus a one-click Anki package of your whole library.
+
+## The study science
+
+Rewind leans on testing and spacing because the research does. A large review of ten common techniques ([Dunlosky et al., 2013](https://doi.org/10.1177/1529100612453266)) rated **practice testing** and **distributed (spaced) practice** as the only two "high utility" techniques, effective across ages, subjects and test formats. **Interleaved practice**, **self-explanation** and **elaborative interrogation** rated moderate. **Rereading, highlighting and summarizing**, what most students actually do, rated low.
+
+- **Retrieval beats review.** Learn, Test, Blitz and Review all make you produce answers rather than reread them. Learn moves from recognition (multiple choice) to recall (typing), the harder and more durable kind.
+- **Spacing makes it last.** Review schedules each card with [FSRS](https://github.com/open-spaced-repetition/fsrs4anki), the algorithm Anki uses by default, aiming at a target recall you choose (90% by default).
+- **Mixing helps.** Review interleaves cards from every lecture; Test mixes question types instead of blocking them.
+- **Explaining exposes gaps.** Explain it asks for your own words and checks them against the lecture.
+- **Feedback comes with the source.** Every answer links to the moment in the recording, so a wrong answer turns into a 20-second rewatch rather than a guess.
 
 ## How it works
 
@@ -45,6 +69,7 @@ Uploaded file ──────────────────────
 
 ### Design decisions
 
+- **Kits are written in parallel parts.** Notes, practice questions and drills are three structured-output calls that run at once and merge. Smaller outputs keep every list filled (in testing, one combined call once returned notes with empty flashcard and quiz lists), and a part that comes back with a required list empty is retried once before failing with a clear message.
 - **Blocks instead of raw caption lines.** Caption cues are 2–5 seconds and often cut mid-sentence; Whisper segments vary. Merging cues into ~20-second blocks that end on sentence boundaries gives the model units big enough to hold an idea and small enough that a citation lands you close to the moment. Unpunctuated captions still split at 2× the target, so blocks stay bounded.
 - **Two-layer receipts.** The cheap, deterministic layer removes citations to blocks that don't exist; an item left with none is marked unsupported without spending a model call. The grounding layer runs in batches of 30 items in parallel. Items the checker skips are marked *unchecked*, never guessed, and the score counts only items that were checked.
 - **The checker sees neighbouring blocks, marked as context.** Ideas run across block boundaries; without the neighbours, correct items get flagged.
@@ -96,14 +121,15 @@ Prints the study kit and receipts as JSON; the receipt summary goes to stderr.
 cd backend && uv run pytest
 ```
 
-The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, and the full API flow: upload → transcribe → kit → receipts, failure and retry, range requests for media, and deletion. CI runs them and builds the frontend on every push.
+The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, kit generation (parallel parts, empty-list retry, options in the prompt), FSRS scheduling (interleaving, daily new-card limits, the midnight reset), settings validation, Anki/TSV/CSV/Markdown exports (the `.apkg` is opened and its notes read back), explain-mode citation filtering, and the full API flow: upload → transcribe → kit → receipts, failure and retry, regeneration with new options, range requests for media, and deletion. CI runs them and builds the frontend on every push.
 
 ## Roadmap
 
 - [ ] `rewind eval`: run a set of lectures and report the receipt score over time, to measure prompt changes
 - [ ] Slide sync: detect slide changes in video frames and attach slide images to notes
 - [ ] Watch-along mode: a quick question every few minutes, with a replay of the last 30 seconds on a wrong answer
-- [ ] Spaced repetition and Anki export
+- [ ] PDF and document inputs (lecture slides, readings)
+- [ ] Review history and streak stats
 - [ ] Notebooks: group sources by class and ask questions across all of them
 - [ ] MCP server so Claude and other assistants can search your lectures
 - [ ] Live recording from the microphone

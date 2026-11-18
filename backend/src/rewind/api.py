@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import logging
-import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 
+from . import exports, srs
+from .blocks import Block
 from .config import Settings, load_settings
 from .db import Database
+from .explain import explain_feedback
 from .ingest import IngestError, Transcriber, WhisperTranscriber, media_type_for, youtube_id
+from .options import SETTINGS_KEY, GenerationOptions, load_user_settings
+from .options import Settings as UserSettings
 from .pipeline import Pipeline
 
 MAX_UPLOAD_BYTES = 2 * 1024**3  # 2 GB
@@ -30,11 +35,31 @@ MEDIA_TYPES = {
 
 class YouTubeIn(BaseModel):
     url: str
+    options: GenerationOptions | None = None
+
+
+class RegenerateIn(BaseModel):
+    options: GenerationOptions | None = None
+
+
+class ReviewIn(BaseModel):
+    source_id: str
+    kind: str
+    index: int
+    rating: int = Field(ge=1, le=4)
+
+
+class ExplainIn(BaseModel):
+    topic: str = Field(min_length=1, max_length=300)
+    explanation: str = Field(min_length=1, max_length=6000)
+
+
+EXPORT_INCLUDE = {"cards", "cloze", "terms", "short"}
 
 
 def public_source(source: dict, full: bool = False) -> dict:
     """Shape a DB row for the client; list views skip the heavy fields."""
-    out = {k: v for k, v in source.items() if k not in ("media_path", "blocks", "kit", "receipts")}
+    out = {k: v for k, v in source.items() if k not in ("media_path", "blocks", "kit", "receipts", "options")}
     out["has_media"] = bool(source.get("media_path"))
     if source.get("receipts"):
         out["receipt_summary"] = source["receipts"]["summary"]
@@ -42,6 +67,7 @@ def public_source(source: dict, full: bool = False) -> dict:
         out["blocks"] = source.get("blocks") or []
         out["kit"] = source.get("kit")
         out["receipts"] = (source.get("receipts") or {}).get("verdicts")
+        out["options"] = source.get("options")
     return out
 
 
@@ -84,7 +110,20 @@ def create_app(
 
     @app.get("/api/sources/{source_id}")
     def get_source(source_id: str) -> dict:
-        return public_source(get_or_404(source_id), full=True)
+        source = get_or_404(source_id)
+        out = public_source(source, full=True)
+        if source.get("kit"):
+            out["progress_srs"] = srs.source_progress(db, source, load_user_settings(db).study)
+        return out
+
+    @app.get("/api/settings")
+    def get_settings() -> dict:
+        return load_user_settings(db).model_dump()
+
+    @app.put("/api/settings")
+    def put_settings(body: UserSettings) -> dict:
+        db.set_setting(SETTINGS_KEY, body.model_dump())
+        return body.model_dump()
 
     @app.post("/api/sources/youtube", status_code=201)
     def add_youtube(body: YouTubeIn) -> dict:
@@ -97,18 +136,26 @@ def create_app(
             url=f"https://www.youtube.com/watch?v={vid}",
             youtube_id=vid,
             media_type="video",
+            options=body.options.model_dump() if body.options else None,
         )
         pipeline.submit(source["id"])
         return public_source(source)
 
     @app.post("/api/sources/file", status_code=201)
-    def add_file(file: UploadFile = File(...), title: str | None = Form(None)) -> dict:
+    def add_file(
+        file: UploadFile = File(...), title: str | None = Form(None), options: str | None = Form(None)
+    ) -> dict:
         filename = file.filename or "upload"
         try:
             media_type = media_type_for(filename)
+            parsed_options = GenerationOptions(**json.loads(options)).model_dump() if options else None
         except IngestError as exc:
             raise HTTPException(422, str(exc)) from exc
-        source = db.create_source(kind="file", title=(title or Path(filename).stem)[:200], media_type=media_type)
+        except (ValueError, ValidationError) as exc:
+            raise HTTPException(422, "Invalid options.") from exc
+        source = db.create_source(
+            kind="file", title=(title or Path(filename).stem)[:200], media_type=media_type, options=parsed_options
+        )
         dest = settings.media_dir / f"{source['id']}{Path(filename).suffix.lower()}"
         written = 0
         with dest.open("wb") as out:
@@ -125,13 +172,85 @@ def create_app(
         return public_source(db.get_source(source["id"]))
 
     @app.post("/api/sources/{source_id}/retry")
-    def retry(source_id: str) -> dict:
+    def retry(source_id: str, body: RegenerateIn | None = None) -> dict:
+        """Run the job again. With new options, rewrites the kit (the transcript is reused)."""
         source = get_or_404(source_id)
         if source["status"] in ("queued", "running"):
             raise HTTPException(409, "This source is already being processed.")
-        db.update_source(source_id, status="queued", stage="queued", progress=0.0, error=None)
+        fields: dict[str, Any] = {"status": "queued", "stage": "queued", "progress": 0.0, "error": None}
+        if body and body.options:
+            fields["options"] = body.options.model_dump()
+        db.update_source(source_id, **fields)
         pipeline.submit(source_id)
         return public_source(db.get_source(source_id))
+
+    # -- studying ----------------------------------------------------------------
+
+    def done_sources(ids: list[str] | None) -> list[dict]:
+        sources = [s for s in db.list_sources() if s["status"] == "done" and s.get("kit")]
+        if ids:
+            sources = [s for s in sources if s["id"] in set(ids)]
+        return sources
+
+    @app.get("/api/review")
+    def review_queue(source: list[str] | None = Query(None)) -> dict:
+        return srs.build_queue(db, done_sources(source), load_user_settings(db).study)
+
+    @app.post("/api/review")
+    def review(body: ReviewIn) -> dict:
+        source = get_or_404(body.source_id)
+        valid = {c["key"] for c in srs.kit_cards(source)}
+        if srs.card_key(body.source_id, body.kind, body.index) not in valid:
+            raise HTTPException(404, "Card not found.")
+        return srs.review(db, body.source_id, body.kind, body.index, body.rating, load_user_settings(db).study)
+
+    @app.post("/api/sources/{source_id}/explain")
+    def explain(source_id: str, body: ExplainIn) -> dict:
+        source = get_or_404(source_id)
+        if not source.get("blocks"):
+            raise HTTPException(409, "This source has no transcript yet.")
+        blocks = [Block(**b) for b in source["blocks"]]
+        try:
+            return explain_feedback(
+                client, settings.model, settings.generate_effort, blocks, body.topic, body.explanation
+            )
+        except RuntimeError as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    # -- exports -----------------------------------------------------------------
+
+    def parse_include(include: str | None) -> set[str]:
+        chosen = {p.strip() for p in (include or "cards,cloze,terms").split(",") if p.strip()}
+        if not chosen <= EXPORT_INCLUDE:
+            raise HTTPException(422, f"include must be a subset of {sorted(EXPORT_INCLUDE)}")
+        return chosen
+
+    def download(content: bytes | str, filename: str, media_type: str) -> Response:
+        body = content.encode() if isinstance(content, str) else content
+        return Response(body, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+    @app.get("/api/sources/{source_id}/export")
+    def export(source_id: str, format: str = "anki", include: str | None = None) -> Response:
+        source = get_or_404(source_id)
+        if not source.get("kit"):
+            raise HTTPException(409, "This source has no study kit yet.")
+        chosen = parse_include(include)
+        if format == "anki":
+            return download(exports.anki_package([source], chosen), exports.export_filename(source, "apkg"), "application/octet-stream")
+        if format == "tsv":
+            return download(exports.tsv_export(source, chosen), exports.export_filename(source, "txt"), "text/plain; charset=utf-8")
+        if format == "csv":
+            return download(exports.csv_export(source, chosen), exports.export_filename(source, "csv"), "text/csv; charset=utf-8")
+        if format == "md":
+            return download(exports.markdown_export(source), exports.export_filename(source, "md"), "text/markdown; charset=utf-8")
+        raise HTTPException(422, "format must be anki, tsv, csv or md")
+
+    @app.get("/api/export/anki")
+    def export_all(include: str | None = None) -> Response:
+        sources = done_sources(None)
+        if not sources:
+            raise HTTPException(409, "No finished study kits to export yet.")
+        return download(exports.anki_package(sources, parse_include(include)), "rewind-library.apkg", "application/octet-stream")
 
     @app.delete("/api/sources/{source_id}", status_code=204)
     def delete(source_id: str) -> None:

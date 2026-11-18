@@ -7,6 +7,7 @@ interface KitCtx {
   blocks: Map<string, Block>
   receipts: Record<string, Receipt>
   showReceipts: boolean
+  youtubeId?: string | null
 }
 
 export const KitContext = createContext<KitCtx>({ blocks: new Map(), receipts: {}, showReceipts: true })
@@ -17,13 +18,26 @@ export function useKit() {
 
 /** Timestamp chips for an item's citations. Clicking one jumps the player there. */
 export function Cites({ cites }: { cites: string[] }) {
-  const { blocks } = useKit()
-  const { seek } = usePlayer()
+  const { blocks, youtubeId } = useKit()
+  const { seek, available } = usePlayer()
   const cited = cites.map((id) => blocks.get(id)).filter((b): b is Block => Boolean(b))
   if (!cited.length) return null
   return (
     <span className="cites">
-      {cited.map((b) => (
+      {cited.map((b) =>
+        !available && youtubeId ? (
+          <a
+            key={b.id}
+            className="cite"
+            href={`https://www.youtube.com/watch?v=${youtubeId}&t=${Math.floor(b.start)}s`}
+            target="_blank"
+            rel="noreferrer"
+            title={b.text.slice(0, 160)}
+          >
+            <span aria-hidden>▸</span>
+            {formatTime(b.start)}
+          </a>
+        ) : (
         <button
           key={b.id}
           type="button"
@@ -34,7 +48,8 @@ export function Cites({ cites }: { cites: string[] }) {
           <span aria-hidden>▸</span>
           {formatTime(b.start)}
         </button>
-      ))}
+        ),
+      )}
     </span>
   )
 }

@@ -11,7 +11,7 @@ import pytest
 
 from rewind.blocks import Cue
 from rewind.config import Settings
-from rewind.kit import NotesPart, PracticePart
+from rewind.kit import DrillsPart, NotesPart, PracticePart
 from rewind.receipts import VerdictList
 
 
@@ -32,6 +32,18 @@ def sample_kit(cite: str = "S1") -> dict:
             }
         ],
         "highlights": [{"point": "Know the definition.", "signal": "said it will be on the exam", "cites": [cite]}],
+        "cloze": [{"text": "A derivative is the {{c1::rate of change}} of a function.", "cites": [cite]}],
+        "true_false": [
+            {"statement": "A derivative measures area.", "is_true": False, "explanation": "It measures rate of change.", "cites": [cite]}
+        ],
+        "short_answer": [
+            {
+                "question": "Explain what a derivative tells you.",
+                "model_answer": "How fast a function changes at a point.",
+                "key_points": ["rate of change", "at a point"],
+                "cites": [cite],
+            }
+        ],
     }
 
 
@@ -45,7 +57,7 @@ class FakeMessages:
     def parse(self, **kwargs: Any):
         self.calls.append(kwargs)
         fmt = kwargs["output_format"]
-        if fmt in (NotesPart, PracticePart):
+        if fmt in (NotesPart, PracticePart, DrillsPart):
             fields = {k: v for k, v in self.kit.items() if k in fmt.model_fields}
             return SimpleNamespace(stop_reason="end_turn", parsed_output=fmt(**fields))
         if fmt is VerdictList:

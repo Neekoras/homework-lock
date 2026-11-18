@@ -1,20 +1,26 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Source } from '../api'
+import type { GenerationOptions, Source, UserSettings } from '../api'
 import { api, STAGE_LABELS } from '../api'
 import { MediaEmbed, PlayerProvider, YouTubeEmbed } from '../player'
-import { Flashcards } from './Flashcards'
+import { StudyHub } from '../study/StudyHub'
+import { ExportMenu } from './ExportMenu'
+import { DEFAULT_OPTIONS, GenerationForm } from './GenerationForm'
 import { Highlights, Notes } from './Notes'
-import { Quiz } from './Quiz'
 import { KitContext } from './receipts'
 import { Transcript } from './Transcript'
 
-type Tab = 'notes' | 'cards' | 'quiz' | 'highlights'
+type Tab = 'notes' | 'study' | 'highlights'
 const STAGES = ['fetching', 'transcribing', 'writing', 'checking'] as const
 
 export function SourceView({ id, back }: { id: string; back: () => void }) {
   const [source, setSource] = useState<Source | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reloads, setReloads] = useState(0)
+  const [settings, setSettings] = useState<UserSettings | null>(null)
+
+  useEffect(() => {
+    api.settings().then(setSettings, () => undefined)
+  }, [])
 
   useEffect(() => {
     let timer: number | undefined
@@ -61,8 +67,8 @@ export function SourceView({ id, back }: { id: string; back: () => void }) {
             )}
           </div>
           <div className="study-col">
-            {source.status === 'done' && source.kit ? (
-              <StudyPanel source={source} />
+            {source.status === 'done' && source.kit && settings ? (
+              <StudyPanel source={source} settings={settings} onRegenerate={() => setReloads((n) => n + 1)} />
             ) : source.status === 'error' ? (
               <Failed source={source} onRetry={() => api.retry(source.id).then(() => setReloads((n) => n + 1), (e: Error) => setError(e.message))} />
             ) : (
@@ -130,22 +136,32 @@ function Failed({ source, onRetry }: { source: Source; onRetry: () => void }) {
   )
 }
 
-function StudyPanel({ source }: { source: Source }) {
+function StudyPanel({
+  source,
+  settings,
+  onRegenerate,
+}: {
+  source: Source
+  settings: UserSettings
+  onRegenerate: () => void
+}) {
   const kit = source.kit!
-  const [tab, setTab] = useState<Tab>('notes')
+  const [tab, setTab] = useState<Tab>('study')
   const [showReceipts, setShowReceipts] = useState(true)
+  const [customizing, setCustomizing] = useState(false)
   const blocks = useMemo(() => new Map(source.blocks.map((b) => [b.id, b])), [source.blocks])
   const summary = source.receipt_summary
+  const practiceCount =
+    kit.flashcards.length + kit.quiz.length + (kit.cloze?.length ?? 0) + (kit.true_false?.length ?? 0) + (kit.short_answer?.length ?? 0)
 
   const tabs: [Tab, string, number][] = [
+    ['study', 'Study', practiceCount],
     ['notes', 'Notes', kit.sections.length],
-    ['cards', 'Flashcards', kit.flashcards.length],
-    ['quiz', 'Quiz', kit.quiz.length],
     ['highlights', 'On the test', kit.highlights.length],
   ]
 
   return (
-    <KitContext.Provider value={{ blocks, receipts: source.receipts ?? {}, showReceipts }}>
+    <KitContext.Provider value={{ blocks, receipts: source.receipts ?? {}, showReceipts, youtubeId: source.youtube_id }}>
       <div className="study-head">
         <div className="tabs" role="tablist">
           {tabs.map(([key, label, count]) => (
@@ -155,24 +171,94 @@ function StudyPanel({ source }: { source: Source }) {
             </button>
           ))}
         </div>
-        {summary && summary.score != null && (
-          <label className="receipt-toggle" title="Each item was checked against the transcript it cites">
-            <input type="checkbox" checked={showReceipts} onChange={(e) => setShowReceipts(e.target.checked)} />
-            <span>
-              Receipts <strong>{Math.round(summary.score * 100)}%</strong> backed
-              {summary.partial + summary.unsupported > 0 && (
-                <span className="muted"> · {summary.partial + summary.unsupported} flagged</span>
-              )}
-            </span>
-          </label>
-        )}
+        <div className="head-actions">
+          <button type="button" className="ghost" onClick={() => setCustomizing(true)}>
+            Customize
+          </button>
+          <ExportMenu sourceId={source.id} />
+        </div>
       </div>
+      {summary && summary.score != null && (
+        <label className="receipt-toggle" title="Each item was checked against the transcript it cites">
+          <input type="checkbox" checked={showReceipts} onChange={(e) => setShowReceipts(e.target.checked)} />
+          <span>
+            Receipts <strong>{Math.round(summary.score * 100)}%</strong> backed
+            {summary.partial + summary.unsupported > 0 && (
+              <span className="muted"> · {summary.partial + summary.unsupported} flagged</span>
+            )}
+          </span>
+        </label>
+      )}
       <div className="study-body">
         {tab === 'notes' && <Notes kit={kit} />}
-        {tab === 'cards' && <Flashcards cards={kit.flashcards} />}
-        {tab === 'quiz' && <Quiz questions={kit.quiz} />}
+        {tab === 'study' && <StudyHub source={source} study={settings.study} />}
         {tab === 'highlights' && <Highlights kit={kit} />}
       </div>
+      {customizing && (
+        <CustomizeDialog
+          initial={source.options ?? settings.generation ?? DEFAULT_OPTIONS}
+          onClose={() => setCustomizing(false)}
+          onSubmit={async (options) => {
+            await api.retry(source.id, options)
+            setCustomizing(false)
+            onRegenerate()
+          }}
+        />
+      )}
     </KitContext.Provider>
+  )
+}
+
+function CustomizeDialog({
+  initial,
+  onClose,
+  onSubmit,
+}: {
+  initial: GenerationOptions
+  onClose: () => void
+  onSubmit: (o: GenerationOptions) => Promise<void>
+}) {
+  const [options, setOptions] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label="Customize study kit" onClick={(e) => e.stopPropagation()}>
+        <h2>Customize this study kit</h2>
+        <p className="muted">
+          Rewrites the kit with these settings. The transcript is reused, and review progress for this kit starts over.
+        </p>
+        <GenerationForm value={options} onChange={setOptions} />
+        {error && <p className="error">{error}</p>}
+        <div className="dialog-actions">
+          <button type="button" className="link" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              try {
+                await onSubmit(options)
+              } catch (e) {
+                setError((e as Error).message)
+                setBusy(false)
+              }
+            }}
+          >
+            {busy ? 'Starting…' : 'Rewrite study kit'}
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }

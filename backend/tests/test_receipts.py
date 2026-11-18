@@ -9,7 +9,7 @@ BLOCKS = [Block("S1", 0, 20, "A derivative is a rate of change."), Block("S2", 2
 
 def test_extract_claims_covers_every_item_type():
     ids = [c.id for c in extract_claims(sample_kit())]
-    assert ids == ["note.0.0", "term.0", "card.0", "quiz.0", "highlight.0"]
+    assert ids == ["note.0.0", "term.0", "card.0", "quiz.0", "highlight.0", "cloze.0", "tf.0", "short.0"]
     quiz = extract_claims(sample_kit())[3]
     assert "Correct answer: Rate of change" in quiz.text
 
@@ -39,7 +39,7 @@ def test_judge_verdicts_and_score():
     assert v["quiz.0"]["verdict"] == "partial"
     assert v["card.0"]["verdict"] == "unsupported"
     assert result["summary"] == {
-        "total": 5, "supported": 3, "partial": 1, "unsupported": 1, "unchecked": 0, "score": 0.6,
+        "total": 8, "supported": 6, "partial": 1, "unsupported": 1, "unchecked": 0, "score": 0.75,
     }
     # The judge sees the cited block and its neighbour as context.
     prompt = messages.calls[0]["messages"][0]["content"]
@@ -55,9 +55,15 @@ def test_claims_the_judge_skips_are_unchecked_not_guessed():
             return resp
 
     result = check_receipts(FakeClient(SkippingMessages()), "m", "low", sample_kit(), BLOCKS)
-    assert result["summary"]["unchecked"] == 4
+    assert result["summary"]["unchecked"] == 7
     assert result["summary"]["score"] == 1.0  # score counts checked claims only
 
 
 def test_summary_of_nothing():
     assert summarize({})["score"] is None
+
+
+def test_cloze_claims_are_checked_with_blanks_filled():
+    claims = {c.id: c for c in extract_claims(sample_kit())}
+    assert claims["cloze.0"].text == "A derivative is the rate of change of a function."
+    assert "This statement is FALSE" in claims["tf.0"].text

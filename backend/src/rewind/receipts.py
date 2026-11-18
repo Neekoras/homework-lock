@@ -12,6 +12,7 @@ reported by ``rewind eval``.
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -48,7 +49,26 @@ def extract_claims(kit: dict) -> list[Claim]:
         claims.append(Claim(f"quiz.{k}", f"Q: {q['question']}\nCorrect answer: {answer}", q.get("cites", [])))
     for k, h in enumerate(kit.get("highlights", [])):
         claims.append(Claim(f"highlight.{k}", f"The speaker stressed: {h['point']} ({h['signal']})", h.get("cites", [])))
+    for k, c in enumerate(kit.get("cloze") or []):
+        claims.append(Claim(f"cloze.{k}", cloze_filled(c["text"]), c.get("cites", [])))
+    for k, t in enumerate(kit.get("true_false") or []):
+        verdict = "TRUE" if t["is_true"] else "FALSE"
+        claims.append(Claim(f"tf.{k}", f"Statement: {t['statement']}\nThis statement is {verdict}. {t['explanation']}", t.get("cites", [])))
+    for k, q in enumerate(kit.get("short_answer") or []):
+        claims.append(Claim(f"short.{k}", f"Q: {q['question']}\nModel answer: {q['model_answer']}", q.get("cites", [])))
     return claims
+
+
+_CLOZE = re.compile(r"\{\{c\d+::(.*?)(?:::(.*?))?\}\}")
+
+
+def cloze_filled(text: str) -> str:
+    """'The {{c1::sigmoid::function}} ...' -> 'The sigmoid ...'"""
+    return _CLOZE.sub(lambda m: m.group(1), text)
+
+
+def cloze_answers(text: str) -> list[str]:
+    return [m.group(1) for m in _CLOZE.finditer(text)]
 
 
 def sanitize_citations(kit: dict, valid_ids: set[str]) -> int:
@@ -65,8 +85,8 @@ def sanitize_citations(kit: dict, valid_ids: set[str]) -> int:
     for section in kit.get("sections", []):
         for point in section.get("points", []):
             clean(point)
-    for key in ("key_terms", "flashcards", "quiz", "highlights"):
-        for item in kit.get(key, []):
+    for key in ("key_terms", "flashcards", "quiz", "highlights", "cloze", "true_false", "short_answer"):
+        for item in kit.get(key) or []:
             clean(item)
     return removed
 

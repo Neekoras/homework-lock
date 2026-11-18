@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import type { SourceSummary } from '../api'
+import type { GenerationOptions, ReviewQueue, SourceSummary } from '../api'
 import { api, formatTime, STAGE_LABELS } from '../api'
+import { DEFAULT_OPTIONS, GenerationForm } from './GenerationForm'
 
 export function Library({ open }: { open: (id: string) => void }) {
   const [sources, setSources] = useState<SourceSummary[] | null>(null)
@@ -15,8 +16,11 @@ export function Library({ open }: { open: (id: string) => void }) {
       })
       .catch((e: Error) => setLoadError(e.message))
 
+  const [review, setReview] = useState<ReviewQueue['counts'] | null>(null)
+
   useEffect(() => {
     void refresh()
+    api.reviewQueue().then((q) => setReview(q.counts), () => undefined)
   }, [])
 
   const busy = sources?.some((s) => s.status === 'queued' || s.status === 'running')
@@ -39,6 +43,16 @@ export function Library({ open }: { open: (id: string) => void }) {
           line links back to the second it was said, with a receipt showing it was checked against the transcript.
         </p>
       </section>
+
+      {review && review.due + review.new > 0 && (
+        <a className="review-banner" href="#/review">
+          <span>
+            <strong>{review.due + review.new}</strong> cards to review today
+            <span className="muted"> · from all your lectures, mixed together</span>
+          </span>
+          <span className="primary">Start review</span>
+        </a>
+      )}
 
       <AddSource onAdded={(s) => open(s.id)} />
 
@@ -88,7 +102,13 @@ function AddSource({ onAdded }: { onAdded: (s: SourceSummary) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [customize, setCustomize] = useState(false)
+  const [options, setOptions] = useState<GenerationOptions>(DEFAULT_OPTIONS)
   const fileInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    api.settings().then((s) => setOptions(s.generation), () => undefined)
+  }, [])
 
   const run = async (fn: () => Promise<SourceSummary>) => {
     setBusy(true)
@@ -102,7 +122,8 @@ function AddSource({ onAdded }: { onAdded: (s: SourceSummary) => void }) {
     }
   }
 
-  const upload = (file: File | undefined) => file && run(() => api.addFile(file))
+  const chosen = customize ? options : undefined
+  const upload = (file: File | undefined) => file && run(() => api.addFile(file, chosen))
 
   return (
     <section className="add">
@@ -120,7 +141,7 @@ function AddSource({ onAdded }: { onAdded: (s: SourceSummary) => void }) {
           className="add-link"
           onSubmit={(e) => {
             e.preventDefault()
-            if (url.trim()) void run(() => api.addYouTube(url.trim()))
+            if (url.trim()) void run(() => api.addYouTube(url.trim(), chosen))
           }}
         >
           <input
@@ -166,6 +187,10 @@ function AddSource({ onAdded }: { onAdded: (s: SourceSummary) => void }) {
           />
         </div>
       )}
+      <details className="add-options" open={customize} onToggle={(e) => setCustomize((e.target as HTMLDetailsElement).open)}>
+        <summary>Customize this study kit</summary>
+        <GenerationForm value={options} onChange={setOptions} />
+      </details>
       {error && <p className="error">{error}</p>}
     </section>
   )

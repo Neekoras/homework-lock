@@ -36,7 +36,7 @@ def test_upload_file_runs_the_whole_pipeline(settings):
         assert source["blocks"][0]["id"] == "S1"
         assert source["kit"]["flashcards"][0]["front"] == "What is a derivative?"
         assert source["receipt_summary"]["score"] == 1.0
-        assert set(source["receipts"]) == {"note.0.0", "term.0", "card.0", "quiz.0", "highlight.0"}
+        assert set(source["receipts"]) == {"note.0.0", "term.0", "card.0", "quiz.0", "highlight.0", "cloze.0", "tf.0", "short.0"}
         assert transcriber.paths[0].read_bytes() == b"fake audio"
 
         media = http.get(f"/api/sources/{created['id']}/media", headers={"Range": "bytes=0-3"})

@@ -36,10 +36,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   return <Ctx.Provider value={{ time, seek, register }}>{children}</Ctx.Provider>
 }
 
-export function usePlayer(): PlayerCtx {
+const NO_PLAYER: PlayerCtx & { available: boolean } = {
+  time: 0,
+  seek: () => undefined,
+  register: () => undefined,
+  available: false,
+}
+
+/** The current player, or a stand-in when there's none on the page (e.g. the review page). */
+export function usePlayer(): PlayerCtx & { available: boolean } {
   const ctx = useContext(Ctx)
-  if (!ctx) throw new Error('usePlayer must be used inside PlayerProvider')
-  return ctx
+  return ctx ? { ...ctx, available: true } : NO_PLAYER
 }
 
 // ---- YouTube ---------------------------------------------------------------

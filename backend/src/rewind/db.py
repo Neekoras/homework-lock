@@ -28,12 +28,34 @@ CREATE TABLE IF NOT EXISTS sources (
     blocks_json TEXT,
     kit_json TEXT,
     receipts_json TEXT,
+    options_json TEXT,               -- generation options this kit was written with
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL
+);
+
+-- Spaced-repetition state, one row per card that has been reviewed at least once.
+CREATE TABLE IF NOT EXISTS cards (
+    key TEXT PRIMARY KEY,            -- {source_id}:{kind}:{index}
+    source_id TEXT NOT NULL,
+    fsrs_json TEXT NOT NULL,
+    due REAL NOT NULL,               -- unix seconds
+    reps INTEGER NOT NULL DEFAULT 0,
+    lapses INTEGER NOT NULL DEFAULT 0,
+    first_review REAL NOT NULL,
+    last_review REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cards_source ON cards(source_id);
 """
 
-_JSON_FIELDS = {"blocks_json": "blocks", "kit_json": "kit", "receipts_json": "receipts"}
+# Columns added after the first release; created on old databases at startup.
+MIGRATIONS = [("sources", "options_json", "TEXT")]
+
+_JSON_FIELDS = {"blocks_json": "blocks", "kit_json": "kit", "receipts_json": "receipts", "options_json": "options"}
 
 
 class Database:
@@ -43,6 +65,10 @@ class Database:
         self._lock = threading.Lock()
         with self._lock:
             self._conn.executescript(SCHEMA)
+            for table, column, kind in MIGRATIONS:
+                existing = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+                if column not in existing:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
             self._conn.commit()
 
     def create_source(self, *, kind: str, title: str, **fields: Any) -> dict:
@@ -59,6 +85,10 @@ class Database:
             "updated_at": now,
             **fields,
         }
+        for column, key in _JSON_FIELDS.items():
+            if key in row:
+                value = row.pop(key)
+                row[column] = json.dumps(value) if value is not None else None
         cols = ", ".join(row)
         marks = ", ".join("?" for _ in row)
         with self._lock:
@@ -89,6 +119,53 @@ class Database:
     def delete_source(self, source_id: str) -> None:
         with self._lock:
             self._conn.execute("DELETE FROM sources WHERE id = ?", (source_id,))
+            self._conn.execute("DELETE FROM cards WHERE source_id = ?", (source_id,))
+            self._conn.commit()
+
+    # -- settings --------------------------------------------------------------
+
+    def get_setting(self, key: str) -> Any:
+        with self._lock:
+            row = self._conn.execute("SELECT value_json FROM settings WHERE key = ?", (key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def set_setting(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO settings (key, value_json) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                (key, json.dumps(value)),
+            )
+            self._conn.commit()
+
+    # -- spaced repetition -----------------------------------------------------
+
+    def card_states(self, source_ids: list[str]) -> dict[str, dict]:
+        if not source_ids:
+            return {}
+        marks = ", ".join("?" for _ in source_ids)
+        with self._lock:
+            rows = self._conn.execute(f"SELECT * FROM cards WHERE source_id IN ({marks})", source_ids).fetchall()
+        return {r["key"]: dict(r) for r in rows}
+
+    def save_card_state(self, key: str, source_id: str, fsrs_json: str, due: float, lapsed: bool, now: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO cards (key, source_id, fsrs_json, due, reps, lapses, first_review, last_review)
+                   VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+                   ON CONFLICT(key) DO UPDATE SET fsrs_json = excluded.fsrs_json, due = excluded.due,
+                     reps = reps + 1, lapses = lapses + excluded.lapses, last_review = excluded.last_review""",
+                (key, source_id, fsrs_json, due, int(lapsed), now, now),
+            )
+            self._conn.commit()
+
+    def count_introduced_since(self, since: float) -> int:
+        with self._lock:
+            return self._conn.execute("SELECT COUNT(*) FROM cards WHERE first_review >= ?", (since,)).fetchone()[0]
+
+    def reset_cards(self, source_id: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM cards WHERE source_id = ?", (source_id,))
             self._conn.commit()
 
 

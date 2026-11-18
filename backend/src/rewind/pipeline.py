@@ -20,6 +20,7 @@ from .config import Settings
 from .db import Database
 from .ingest import IngestError, Transcriber, ingest_youtube
 from .kit import GenerationError, generate_kit
+from .options import GenerationOptions, load_user_settings
 from .receipts import check_receipts
 
 log = logging.getLogger("rewind")
@@ -106,10 +107,25 @@ class Pipeline:
         source = self.db.get_source(source_id)
         progress.stage("writing")
         s = self.settings
-        kit = generate_kit(self.client, s.model, s.generate_effort, source["title"], blocks)
+        options = (
+            GenerationOptions(**source["options"])
+            if source.get("options")
+            else load_user_settings(self.db).generation
+        )
+        kit = generate_kit(self.client, s.model, s.generate_effort, source["title"], blocks, options)
         progress.stage("checking")
         receipts = check_receipts(self.client, s.model, s.verify_effort, kit, blocks)
-        self.db.update_source(source_id, kit=kit, receipts=receipts, status="done", stage="done", progress=1.0)
+        # Card indexes change with a new kit, so old review history no longer applies.
+        self.db.reset_cards(source_id)
+        self.db.update_source(
+            source_id,
+            kit=kit,
+            receipts=receipts,
+            options=options.model_dump(),
+            status="done",
+            stage="done",
+            progress=1.0,
+        )
 
     def _fail(self, source_id: str, message: str) -> None:
         self.db.update_source(source_id, status="error", error=message)
