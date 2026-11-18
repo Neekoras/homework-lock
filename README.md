@@ -1,0 +1,114 @@
+# Rewind
+
+**Watch it once. Study it for real.**
+
+Rewind turns a YouTube lecture, a class recording or a podcast into a study kit (notes, key terms, flashcards, a quiz, and the moments the speaker said would be on the test). Every line links back to the second it was said, and every line carries a **receipt**: a separate check that the transcript at that moment actually says it.
+
+<!-- TODO: add a demo GIF here -->
+
+## Why
+
+AI study tools are everywhere, and they share two problems: you can't tell when the notes are made up, and they charge a subscription to transcribe audio your laptop can transcribe for free. Rewind fixes both:
+
+- **Receipts, not vibes.** Notes cite transcript blocks. Click any citation and the video jumps there. A second pass grades every item as *backed*, *partly backed* or *not backed* by what it cites, and the app shows the score.
+- **Private and free where it can be.** Uploaded files are transcribed on your machine with Whisper; the audio never leaves it, and only the transcript text goes to Claude. YouTube videos use their own captions when they have them, so they're processed in seconds.
+- **Study, not just summaries.** Flashcards you can flip with the keyboard, and a quiz where a wrong answer offers to replay the part of the video that explains it.
+
+## Features
+
+- Add a **YouTube link**, or upload an **audio or video file** (MP3, M4A, WAV, MP4, MOV, …)
+- Transcript that follows playback, with click-to-seek timestamps
+- Notes by topic, key terms, flashcards, a multiple-choice quiz
+- **On the test:** moments the speaker stressed (exam hints, repetition, "common mistake" warnings)
+- Receipts on every item, with an overall "% backed" score
+- A retry after a failure reuses the saved transcript instead of transcribing again
+
+## How it works
+
+```
+YouTube link ──► yt-dlp ──► human captions? ──yes──► captions ─┐
+                    │                                           │
+                    └──no──► audio only ──► faster-whisper ─────┤
+Uploaded file ─────────────────────────────► faster-whisper ────┤
+                                                                ▼
+                                     cues ──► ~20 s blocks (S1, S2, …)
+                                                                │
+                              Claude (structured output) ◄──────┘
+                              writes the kit; every item cites block ids
+                                                                │
+                              receipts: drop invalid ids, then a separate
+                              Claude pass judges each item against the
+                              blocks it cites (+ neighbours for context)
+                                                                │
+                              SQLite ──► FastAPI ──► React UI ──┘
+```
+
+### Design decisions
+
+- **Blocks instead of raw caption lines.** Caption cues are 2–5 seconds and often cut mid-sentence; Whisper segments vary. Merging cues into ~20-second blocks that end on sentence boundaries gives the model units big enough to hold an idea and small enough that a citation lands you close to the moment. Unpunctuated captions still split at 2× the target, so blocks stay bounded.
+- **Two-layer receipts.** The cheap, deterministic layer removes citations to blocks that don't exist; an item left with none is marked unsupported without spending a model call. The grounding layer runs in batches of 30 items in parallel. Items the checker skips are marked *unchecked*, never guessed, and the score counts only items that were checked.
+- **The checker sees neighbouring blocks, marked as context.** Ideas run across block boundaries; without the neighbours, correct items get flagged.
+- **Captions first for YouTube.** Human captions are more accurate than Whisper on technical vocabulary and take seconds, not minutes. Auto-generated captions are skipped by default (no punctuation, more errors), so videos without human captions fall back to Whisper.
+- **One job at a time.** Whisper already uses every CPU core; two transcriptions at once just make both slower. Jobs queue, survive a server restart, and report their stage and progress.
+- **Local web app first, desktop app later.** A hosted site can't reliably download from YouTube (datacenter IPs get blocked) and would pay for every minute of transcription. Running locally keeps it free and private; the React UI can be wrapped with Tauri without a rewrite.
+
+## Run it
+
+You need Python 3.11+, [uv](https://docs.astral.sh/uv/), Node 20+, and an [Anthropic API key](https://console.anthropic.com/).
+
+```bash
+git clone <this repo> && cd rewind
+cd frontend && npm install && npm run build && cd ..
+cd backend && uv sync
+export ANTHROPIC_API_KEY=sk-ant-...
+uv run rewind serve
+```
+
+Open http://127.0.0.1:8000. The first transcription downloads the Whisper model (~500 MB for `small`).
+
+For frontend development with hot reload, run `uv run rewind serve` in `backend/` and `npm run dev` in `frontend/` (Vite proxies `/api` to port 8000).
+
+### Command line
+
+```bash
+uv run rewind kit "https://www.youtube.com/watch?v=aircAruvnKk" > kit.json
+uv run rewind kit lecture.m4a > kit.json
+```
+
+Prints the study kit and receipts as JSON; the receipt summary goes to stderr.
+
+### Configuration
+
+| Variable | Default | What it does |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | (required) | Claude API key |
+| `REWIND_MODEL` | `claude-opus-5-5` | Model that writes the kit and checks receipts |
+| `REWIND_GENERATE_EFFORT` | `medium` | Effort for writing the kit |
+| `REWIND_VERIFY_EFFORT` | `low` | Effort for checking receipts |
+| `REWIND_WHISPER_MODEL` | `small` | `tiny`, `base`, `small`, `medium`, `large-v3`, … |
+| `REWIND_WHISPER_DEVICE` | `auto` | `cpu`, `cuda`, `auto` |
+| `REWIND_BLOCK_SECONDS` | `20` | Target length of a citable block |
+| `REWIND_DATA_DIR` | `./data` | Where the database and uploads live |
+
+## Tests
+
+```bash
+cd backend && uv run pytest
+```
+
+The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, and the full API flow: upload → transcribe → kit → receipts, failure and retry, range requests for media, and deletion. CI runs them and builds the frontend on every push.
+
+## Roadmap
+
+- [ ] `rewind eval`: run a set of lectures and report the receipt score over time, to measure prompt changes
+- [ ] Slide sync: detect slide changes in video frames and attach slide images to notes
+- [ ] Watch-along mode: a quick question every few minutes, with a replay of the last 30 seconds on a wrong answer
+- [ ] Spaced repetition and Anki export
+- [ ] Notebooks: group sources by class and ask questions across all of them
+- [ ] MCP server so Claude and other assistants can search your lectures
+- [ ] Live recording from the microphone
+- [ ] Desktop app with Tauri
+
+## Notes
+
+Downloading from YouTube with yt-dlp is for personal study. It is against YouTube's terms of service, so Rewind is a tool you run yourself, not a hosted service. Rewind prefers a video's captions and only downloads the audio when there are none.

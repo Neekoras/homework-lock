@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Rewind local data (database, uploads)
+backend/data/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+.DS_Store
+
+# Local launch config (machine-specific paths)
+.claude/
