@@ -18,6 +18,10 @@ AI study tools are everywhere, and they share two problems: you can't tell when 
 
 **Notebooks:** one per class or topic, like NotebookLM. Each holds any mix of sources: YouTube videos, audio and video files (MP3, M4A, WAV, MP4, MOV, …), PDFs, web pages, and pasted text or Markdown.
 
+**Home dashboard with Canvas:** connect your school's Canvas (its address plus a personal access token) and the home page greets you by name and lists everything due across your classes, grouped as overdue, today, tomorrow, this week and later, with submitted work crossed off. Each item has a Study button that opens that class's notebook, creating it the first time. Rewind only reads from Canvas; the token stays in the local database and is never sent to the browser.
+
+**MCP server:** `rewind mcp` lets Claude or any MCP client list your notebooks, read a source's notes, search your transcripts and documents, and see upcoming Canvas work.
+
 **Chat with your sources:** ask questions across everything in a notebook. Answers come only from your sources, and every claim carries a citation mark: a timestamp for recordings (`A 10:57`) or a page for documents (`B p.3`). Clicking one opens the source at that moment or passage.
 
 **What gets written for each source:** notes by topic, key terms, flashcards, fill-in-the-blank (Anki cloze) sentences, multiple choice, true/false, written questions with model answers and key points, and **On the test**: moments the speaker or author stressed. Receipts on every item, with an overall "% backed" score.
@@ -110,6 +114,18 @@ uv run rewind kit lecture.m4a > kit.json
 
 Prints the study kit and receipts as JSON; the receipt summary goes to stderr.
 
+### Connect Canvas
+
+On the home page choose **Connect Canvas**, then enter your school's Canvas address (for example `school.instructure.com`) and an access token. To make a token: in Canvas open Account → Settings, and under Approved Integrations choose New Access Token. Signing in "with Canvas" isn't offered because that needs a developer key issued by each school's Canvas admin. Some schools turn personal tokens off; if yours has, this won't work there.
+
+### Use it from Claude (MCP)
+
+```bash
+claude mcp add rewind -- uv run --directory /path/to/rewind/backend rewind mcp
+```
+
+Tools: `list_notebooks`, `get_notes`, `search_sources`, `upcoming_assignments`. All read-only.
+
 ### Configuration
 
 | Variable | Default | What it does |
@@ -129,7 +145,7 @@ Prints the study kit and receipts as JSON; the receipt summary goes to stderr.
 cd backend && uv run pytest
 ```
 
-The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, kit generation (parallel parts, empty-list retry, options in the prompt), FSRS scheduling (interleaving, daily new-card limits, the midnight reset), settings validation, Anki/TSV/CSV/Markdown exports (the `.apkg` is opened and its notes read back), explain-mode citation filtering, and notebooks (creation, adoption of older sources, deletion), PDF, web and text sources, grounded chat (streaming, saved history, the cached sources block, failures mid-stream), and the full API flow: upload → transcribe → kit → receipts, failure and retry, regeneration with new options, range requests for media, and deletion. CI runs them and builds the frontend on every push.
+The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, kit generation (parallel parts, empty-list retry, options in the prompt), FSRS scheduling (interleaving, daily new-card limits, the midnight reset), settings validation, Anki/TSV/CSV/Markdown exports (the `.apkg` is opened and its notes read back), explain-mode citation filtering, and notebooks (creation, adoption of older sources, deletion), PDF, web and text sources, the Canvas connection against a fake Canvas (bad tokens, non-Canvas addresses, the token never being returned, due-date ordering, course notebooks), the MCP tools, grounded chat (streaming, saved history, the cached sources block, failures mid-stream), and the full API flow: upload → transcribe → kit → receipts, failure and retry, regeneration with new options, range requests for media, and deletion. CI runs them and builds the frontend on every push.
 
 ## Roadmap
 
@@ -141,7 +157,6 @@ The tests run offline with a fake Claude client and a fake transcriber. They cov
 - [ ] Mind maps and audio overviews
 - [ ] OCR for scanned PDFs
 - [ ] Review history and streak stats
-- [ ] MCP server so Claude and other assistants can search your lectures
 - [ ] Live recording from the microphone
 - [ ] Desktop app with Tauri
 

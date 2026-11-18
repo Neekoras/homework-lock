@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import chat as chat_mod
 from . import exports, srs
 from .blocks import Block
+from .canvas import CanvasError, CanvasService
 from .config import Settings, load_settings
 from .db import Database
 from .documents import DOC_EXTS
@@ -56,6 +57,12 @@ class TextIn(BaseModel):
 
 class NotebookIn(BaseModel):
     title: str = Field(min_length=1, max_length=120)
+    canvas_course_id: str | None = Field(None, max_length=40)
+
+
+class CanvasConnectIn(BaseModel):
+    url: str = Field(min_length=3, max_length=300)
+    token: str = Field(min_length=1, max_length=400)
 
 
 class ChatIn(BaseModel):
@@ -102,6 +109,7 @@ def create_app(
     transcriber: Transcriber | None = None,
     client: Any = None,
     static_dir: Path | None = None,
+    canvas_transport: Any = None,
 ) -> FastAPI:
     settings = settings or load_settings()
     settings.ensure_dirs()
@@ -113,6 +121,7 @@ def create_app(
 
         client = anthropic.Anthropic()
     pipeline = Pipeline(db, settings, transcriber, client)
+    canvas = CanvasService(db, canvas_transport)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -122,6 +131,7 @@ def create_app(
 
     app = FastAPI(title="Rewind", lifespan=lifespan)
     app.state.db = db
+    app.state.canvas = canvas
     app.state.pipeline = pipeline
 
     def get_or_404(source_id: str) -> dict:
@@ -161,7 +171,43 @@ def create_app(
 
     @app.post("/api/notebooks", status_code=201)
     def create_notebook(body: NotebookIn) -> dict:
-        return public_notebook(db.create_notebook(body.title.strip()), [])
+        if body.canvas_course_id:  # one notebook per Canvas course: reuse it if it exists
+            for existing in db.list_notebooks():
+                if existing.get("canvas_course_id") == body.canvas_course_id:
+                    return public_notebook(existing)
+        return public_notebook(db.create_notebook(body.title.strip(), body.canvas_course_id), [])
+
+    # -- Canvas --------------------------------------------------------------------
+
+    @app.get("/api/canvas")
+    def canvas_status() -> dict:
+        return canvas.status()
+
+    @app.post("/api/canvas/connect")
+    def canvas_connect(body: CanvasConnectIn) -> dict:
+        try:
+            return canvas.connect(body.url, body.token)
+        except CanvasError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/api/canvas", status_code=204)
+    def canvas_disconnect() -> None:
+        canvas.disconnect()
+
+    @app.get("/api/canvas/dashboard")
+    def canvas_dashboard(refresh: bool = False) -> dict:
+        if not canvas.status()["connected"]:
+            raise HTTPException(409, "Canvas isn't connected.")
+        try:
+            data = canvas.dashboard(refresh=refresh)
+        except CanvasError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        by_course = {n["canvas_course_id"]: n["id"] for n in db.list_notebooks() if n.get("canvas_course_id")}
+        return {
+            **data,
+            "courses": [{**c, "notebook_id": by_course.get(c["id"])} for c in data["courses"]],
+            "items": [{**i, "notebook_id": by_course.get(i["course_id"])} for i in data["items"]],
+        }
 
     @app.get("/api/notebooks/{notebook_id}")
     def get_notebook(notebook_id: str) -> dict:

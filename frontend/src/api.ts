@@ -185,9 +185,46 @@ export interface Source extends SourceSummary {
   progress_srs?: SrsProgress
 }
 
+export interface CanvasStatus {
+  connected: boolean
+  school?: string
+  name?: string
+  short_name?: string
+  avatar_url?: string | null
+}
+
+export interface CanvasItem {
+  id: string
+  title: string
+  type: string
+  type_label: string
+  course_id: string | null
+  course: string | null
+  due_at: string | null
+  points: number | null
+  url: string | null
+  status: 'todo' | 'missing' | 'done'
+  late: boolean
+  notebook_id: string | null
+}
+
+export interface CanvasCourse {
+  id: string
+  name: string
+  code: string | null
+  notebook_id: string | null
+}
+
+export interface CanvasDashboard {
+  courses: CanvasCourse[]
+  items: CanvasItem[]
+  fetched_at: number
+}
+
 export interface Notebook {
   id: string
   title: string
+  canvas_course_id?: string | null
   created_at: number
   updated_at: number
   source_count: number
@@ -242,7 +279,12 @@ export const api = {
   get: (id: string) => request<Source>(`/api/sources/${id}`),
   notebooks: () => request<Notebook[]>('/api/notebooks'),
   notebook: (id: string) => request<NotebookDetail>(`/api/notebooks/${id}`),
-  createNotebook: (title: string) => request<Notebook>('/api/notebooks', json('POST', { title })),
+  createNotebook: (title: string, canvasCourseId?: string) =>
+    request<Notebook>('/api/notebooks', json('POST', { title, canvas_course_id: canvasCourseId })),
+  canvas: () => request<CanvasStatus>('/api/canvas'),
+  connectCanvas: (url: string, token: string) => request<CanvasStatus>('/api/canvas/connect', json('POST', { url, token })),
+  disconnectCanvas: () => request<void>('/api/canvas', { method: 'DELETE' }),
+  canvasDashboard: (refresh = false) => request<CanvasDashboard>(`/api/canvas/dashboard${refresh ? '?refresh=true' : ''}`),
   renameNotebook: (id: string, title: string) => request<Notebook>(`/api/notebooks/${id}`, json('PATCH', { title })),
   deleteNotebook: (id: string) => request<void>(`/api/notebooks/${id}`, { method: 'DELETE' }),
   chat: (notebookId: string) => request<ChatState>(`/api/notebooks/${notebookId}/chat`),

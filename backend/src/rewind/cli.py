@@ -63,6 +63,9 @@ def main() -> None:
     kit.add_argument("input")
     kit.set_defaults(func=_kit)
 
+    mcp = sub.add_parser("mcp", help="Run the MCP server (stdio) so Claude can read your notebooks and homework")
+    mcp.set_defaults(func=lambda _args: __import__("rewind.mcp_server", fromlist=["main"]).main())
+
     args = parser.parse_args()
     args.func(args)
 

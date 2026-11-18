@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { BookOpen, Menu, Monitor, Moon, Plus, Repeat2, Settings, Sun } from 'lucide-react'
-import type { Notebook } from '../api'
+import { House, Menu, Monitor, Moon, Plus, Repeat2, Settings, Sun } from 'lucide-react'
+import type { CanvasStatus, Notebook } from '../api'
 import { api } from '../api'
 import type { Route } from './route'
 import type { ThemeChoice } from './theme'
@@ -13,18 +13,21 @@ import { cn } from '@/lib/utils'
 interface ShellCtx {
   notebooks: Notebook[] | null
   reviewToday: number
+  canvas: CanvasStatus | null
   refresh: () => void
 }
 
-const Ctx = createContext<ShellCtx>({ notebooks: null, reviewToday: 0, refresh: () => undefined })
+const Ctx = createContext<ShellCtx>({ notebooks: null, reviewToday: 0, canvas: null, refresh: () => undefined })
 export const useShell = () => useContext(Ctx)
 
 export function AppShell({ route, children }: { route: Route; children: ReactNode }) {
   const [notebooks, setNotebooks] = useState<Notebook[] | null>(null)
   const [reviewToday, setReviewToday] = useState(0)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [canvas, setCanvas] = useState<CanvasStatus | null>(null)
 
   const refresh = useCallback(() => {
+    api.canvas().then(setCanvas, () => setCanvas({ connected: false }))
     api.notebooks().then(setNotebooks, () => setNotebooks([]))
     api.reviewQueue().then((q) => setReviewToday(q.counts.due + q.counts.new), () => undefined)
   }, [])
@@ -36,10 +39,10 @@ export function AppShell({ route, children }: { route: Route; children: ReactNod
     setMenuOpen(false)
   }, [routeKey, refresh])
 
-  const nav = <SidebarNav route={route} notebooks={notebooks} reviewToday={reviewToday} />
+  const nav = <SidebarNav route={route} notebooks={notebooks} reviewToday={reviewToday} canvas={canvas} />
 
   return (
-    <Ctx.Provider value={{ notebooks, reviewToday, refresh }}>
+    <Ctx.Provider value={{ notebooks, reviewToday, canvas, refresh }}>
       <div className="flex min-h-dvh">
         <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r lg:flex">{nav}</aside>
         <div className="flex min-w-0 flex-1 flex-col">
@@ -75,14 +78,24 @@ export function Wordmark() {
   )
 }
 
-function SidebarNav({ route, notebooks, reviewToday }: { route: Route; notebooks: Notebook[] | null; reviewToday: number }) {
+function SidebarNav({
+  route,
+  notebooks,
+  reviewToday,
+  canvas,
+}: {
+  route: Route
+  notebooks: Notebook[] | null
+  reviewToday: number
+  canvas: CanvasStatus | null
+}) {
   return (
     <div className="flex h-full flex-col gap-1 p-3">
       <div className="px-2 py-2">
         <Wordmark />
       </div>
-      <NavLink href="#/" active={route.page === 'home'} icon={<BookOpen />}>
-        Notebooks
+      <NavLink href="#/" active={route.page === 'home'} icon={<House />}>
+        Home
       </NavLink>
       <NavLink href="#/review" active={route.page === 'review'} icon={<Repeat2 />} count={reviewToday}>
         Review
@@ -113,6 +126,21 @@ function SidebarNav({ route, notebooks, reviewToday }: { route: Route; notebooks
         ))}
         {notebooks?.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">None yet.</p>}
       </nav>
+      {canvas?.connected && (
+        <a href="#/settings" className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-foreground no-underline hover:bg-muted">
+          {canvas.avatar_url ? (
+            <img src={canvas.avatar_url} alt="" className="size-6 rounded-full bg-muted object-cover" referrerPolicy="no-referrer" />
+          ) : (
+            <span className="grid size-6 place-items-center rounded-full bg-foreground text-xs font-semibold text-background">
+              {(canvas.short_name ?? '?').slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <span className="min-w-0">
+            <span className="block truncate leading-tight font-medium">{canvas.name}</span>
+            <span className="block truncate text-xs leading-tight text-muted-foreground">{canvas.school}</span>
+          </span>
+        </a>
+      )}
       <ThemeToggle />
     </div>
   )

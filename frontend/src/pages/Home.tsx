@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
-import { FileText, Globe, Mic, NotebookPen, Plus, Video } from 'lucide-react'
-import type { Notebook, SourceKind } from '../api'
+import { useCallback, useEffect, useState } from 'react'
+import { Circle, CircleAlert, CircleCheck, FileText, Globe, Mic, NotebookPen, Plus, RefreshCw, Video } from 'lucide-react'
+import type { CanvasDashboard, CanvasItem, CanvasStatus, Notebook, SourceKind } from '../api'
 import { api } from '../api'
+import { ConnectCanvasDialog } from '../components/ConnectCanvasDialog'
 import { useShell } from '../shell/AppShell'
 import { go } from '../shell/route'
 import EmptyState from '@/components/arc/empty-state/empty-state'
@@ -10,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { cn } from '@/lib/utils'
 
 export const KIND_ICONS: Record<SourceKind, typeof Video> = {
   youtube: Video,
@@ -20,8 +22,12 @@ export const KIND_ICONS: Record<SourceKind, typeof Video> = {
 }
 
 export function Home() {
-  const { notebooks, reviewToday, refresh } = useShell()
+  const { notebooks, reviewToday, canvas, refresh } = useShell()
   const [creating, setCreating] = useState(() => window.location.hash.includes('new=1'))
+  const [connecting, setConnecting] = useState(false)
+  const [work, setWork] = useState<CanvasDashboard | null>(null)
+  const [workError, setWorkError] = useState<string | null>(null)
+  const [loadingWork, setLoadingWork] = useState(false)
 
   useEffect(() => {
     const onHash = () => window.location.hash.includes('new=1') && setCreating(true)
@@ -29,63 +35,265 @@ export function Home() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
+  const loadWork = useCallback((force = false) => {
+    setLoadingWork(true)
+    api
+      .canvasDashboard(force)
+      .then(
+        (d) => {
+          setWork(d)
+          setWorkError(null)
+        },
+        (e: Error) => setWorkError(e.message),
+      )
+      .finally(() => setLoadingWork(false))
+  }, [])
+
+  useEffect(() => {
+    if (canvas?.connected) loadWork()
+    else setWork(null)
+  }, [canvas?.connected, loadWork])
+
+  const open = work?.items.filter((i) => i.status !== 'done') ?? []
+  const missing = open.filter((i) => groupOf(i) === 'Overdue').length
+  const thisWeek = open.filter((i) => ['Today', 'Tomorrow', 'This week'].includes(groupOf(i))).length
+
+  const studyFor = async (courseId: string | null, courseName: string | null, notebookId: string | null) => {
+    if (notebookId) return go(`#/n/${notebookId}`)
+    const nb = await api.createNotebook(courseName ?? 'New notebook', courseId ?? undefined)
+    refresh()
+    go(`#/n/${nb.id}`)
+  }
+
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="mx-auto w-full max-w-5xl space-y-8">
+      <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-heading text-2xl font-semibold tracking-tight">Notebooks</h1>
-          <p className="text-sm text-muted-foreground">One per class or topic. Add lectures, readings and notes, then study from all of them.</p>
+          <h1 className="font-heading text-3xl font-semibold tracking-tight">
+            {canvas?.connected ? `Hello, ${firstName(canvas)}` : 'Hello'}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {canvas?.connected && work
+              ? summary(missing, thisWeek, reviewToday)
+              : reviewToday > 0
+                ? `${reviewToday} cards to review today.`
+                : 'Everything you need to study, in one place.'}
+          </p>
         </div>
         <Button onClick={() => setCreating(true)}>
           <Plus /> New notebook
         </Button>
+      </header>
+
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]">
+        <section className="rounded-xl border bg-background" aria-label="Homework">
+          <div className="flex items-center justify-between border-b px-4 py-2.5">
+            <h2 className="font-heading text-base font-semibold tracking-tight">Homework</h2>
+            {canvas?.connected && (
+              <Button variant="ghost" size="sm" disabled={loadingWork} onClick={() => loadWork(true)}>
+                <RefreshCw className={loadingWork ? 'animate-spin' : ''} /> Refresh
+              </Button>
+            )}
+          </div>
+          {!canvas ? (
+            <div className="space-y-2 p-4">
+              <Skeleton className="h-10" />
+              <Skeleton className="h-10" />
+            </div>
+          ) : !canvas.connected ? (
+            <div className="space-y-3 p-5">
+              <p className="text-sm">
+                Connect Canvas to see every assignment, quiz and due date here, with a one-click way to study for each.
+              </p>
+              <Button onClick={() => setConnecting(true)}>Connect Canvas</Button>
+            </div>
+          ) : workError ? (
+            <div className="space-y-2 p-5">
+              <p className="text-sm text-bad">{workError}</p>
+              <Button variant="outline" size="sm" onClick={() => loadWork(true)}>
+                Try again
+              </Button>
+            </div>
+          ) : !work ? (
+            <div className="space-y-2 p-4">
+              <Skeleton className="h-10" />
+              <Skeleton className="h-10" />
+              <Skeleton className="h-10" />
+            </div>
+          ) : work.items.length === 0 ? (
+            <p className="p-5 text-sm text-muted-foreground">Nothing due in the next four weeks.</p>
+          ) : (
+            <HomeworkList items={work.items} onStudy={(i) => void studyFor(i.course_id, i.course, i.notebook_id)} />
+          )}
+        </section>
+
+        <aside className="space-y-4">
+          <a
+            href="#/review"
+            className="block rounded-xl border bg-background p-4 text-foreground no-underline transition-colors hover:border-foreground/40"
+          >
+            <div className="text-sm text-muted-foreground">Review today</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="font-mono text-3xl font-medium">{reviewToday}</span>
+              <span className="text-sm text-muted-foreground">{reviewToday === 1 ? 'card' : 'cards'}</span>
+            </div>
+            <div className="mt-2 text-sm font-medium underline underline-offset-4">{reviewToday ? 'Start review' : 'Open review'}</div>
+          </a>
+
+          {work && work.courses.length > 0 && (
+            <section className="rounded-xl border bg-background p-2" aria-label="Classes">
+              <h2 className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">Your classes</h2>
+              <ul>
+                {work.courses.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted"
+                      onClick={() => void studyFor(c.id, c.name, c.notebook_id)}
+                    >
+                      <span className="truncate font-medium">{c.name}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">{c.notebook_id ? 'Open notebook' : 'Make notebook'}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </aside>
       </div>
 
-      {reviewToday > 0 && (
-        <a
-          href="#/review"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ok/30 bg-ok-soft px-4 py-3 text-foreground no-underline"
-        >
-          <span className="text-sm">
-            <strong className="font-mono">{reviewToday}</strong> cards to review today, mixed from all your notebooks
-          </span>
-          <span className="text-sm font-medium underline underline-offset-4">Start review</span>
-        </a>
-      )}
-
-      {notebooks === null ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="h-28 rounded-xl" />
-          ))}
-        </div>
-      ) : notebooks.length === 0 ? (
-        <div className="arc-scope">
-          <EmptyState
-            title="Start with a notebook"
-            description="Make one for a class, then add a YouTube lecture, a recording, a PDF or your own notes."
-            action={<Button onClick={() => setCreating(true)}>New notebook</Button>}
-          />
-        </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {notebooks.map((n) => (
-            <NotebookCard key={n.id} notebook={n} />
-          ))}
-        </div>
-      )}
+      <section className="space-y-3" aria-label="Notebooks">
+        <h2 className="font-heading text-lg font-semibold tracking-tight">Notebooks</h2>
+        {notebooks === null ? (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-28 rounded-xl" />
+            ))}
+          </div>
+        ) : notebooks.length === 0 ? (
+          <div className="arc-scope">
+            <EmptyState
+              title="Start with a notebook"
+              description="Make one for a class, then add a YouTube lecture, a recording, a PDF or your own notes."
+              action={<Button onClick={() => setCreating(true)}>New notebook</Button>}
+            />
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {notebooks.map((n) => (
+              <NotebookCard key={n.id} notebook={n} />
+            ))}
+          </div>
+        )}
+      </section>
 
       <NewNotebookDialog
         open={creating}
-        onOpenChange={(open) => {
-          setCreating(open)
-          if (!open && window.location.hash.includes('new=1')) go('#/')
+        onOpenChange={(o) => {
+          setCreating(o)
+          if (!o && window.location.hash.includes('new=1')) go('#/')
         }}
         onCreated={(n) => {
           refresh()
           go(`#/n/${n.id}`)
         }}
       />
+      <ConnectCanvasDialog open={connecting} onOpenChange={setConnecting} onConnected={refresh} />
+    </div>
+  )
+}
+
+function firstName(canvas: CanvasStatus): string {
+  return (canvas.short_name || canvas.name || '').trim().split(/\s+/)[0] || 'there'
+}
+
+function summary(missing: number, thisWeek: number, review: number): string {
+  const parts = []
+  if (missing) parts.push(`${missing} overdue`)
+  parts.push(thisWeek ? `${thisWeek} due this week` : 'nothing due this week')
+  if (review) parts.push(`${review} cards to review`)
+  const text = parts.join(' · ')
+  return text.charAt(0).toUpperCase() + text.slice(1) + '.'
+}
+
+const GROUPS = ['Overdue', 'Today', 'Tomorrow', 'This week', 'Later', 'No due date'] as const
+type Group = (typeof GROUPS)[number]
+
+function groupOf(item: CanvasItem, now = new Date()): Group {
+  if (!item.due_at) return 'No due date'
+  const due = new Date(item.due_at)
+  if (item.status === 'missing' || (item.status === 'todo' && due < now)) return 'Overdue'
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const days = Math.floor((due.getTime() - startOfToday) / 86_400_000)
+  if (days <= 0) return 'Today'
+  if (days === 1) return 'Tomorrow'
+  if (days < 7) return 'This week'
+  return 'Later'
+}
+
+function dueLabel(item: CanvasItem, group: Group): string {
+  if (!item.due_at) return ''
+  const due = new Date(item.due_at)
+  const time = due.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  if (group === 'Today' || group === 'Tomorrow') return time
+  const day = due.toLocaleDateString([], group === 'This week' ? { weekday: 'short' } : { month: 'short', day: 'numeric' })
+  return `${day} ${time}`
+}
+
+function HomeworkList({ items, onStudy }: { items: CanvasItem[]; onStudy: (item: CanvasItem) => void }) {
+  const grouped = GROUPS.map((g) => [g, items.filter((i) => groupOf(i) === g)] as const).filter(([, list]) => list.length)
+  return (
+    <div className="divide-y">
+      {grouped.map(([group, list]) => (
+        <div key={group} className="px-2 py-2">
+          <h3 className={cn('px-2 py-1 text-xs font-medium', group === 'Overdue' ? 'text-bad' : 'text-muted-foreground')}>{group}</h3>
+          <ul>
+            {list.map((item) => {
+              const done = item.status === 'done'
+              const Icon = done ? CircleCheck : group === 'Overdue' ? CircleAlert : Circle
+              return (
+                <li key={item.id} className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-muted">
+                  <Icon
+                    className={cn('size-4 shrink-0', done ? 'text-ok' : group === 'Overdue' ? 'text-bad' : 'text-muted-foreground')}
+                    aria-label={done ? 'Submitted' : group === 'Overdue' ? 'Overdue' : 'To do'}
+                  />
+                  <div className="min-w-0 flex-1">
+                    {item.url ? (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={cn(
+                          'line-clamp-2 text-sm leading-snug font-medium text-foreground no-underline hover:underline sm:line-clamp-1',
+                          done && 'text-muted-foreground line-through',
+                        )}
+                      >
+                        {item.title}
+                      </a>
+                    ) : (
+                      <span className={cn('line-clamp-2 text-sm leading-snug font-medium sm:line-clamp-1', done && 'text-muted-foreground line-through')}>{item.title}</span>
+                    )}
+                    <div className="line-clamp-1 text-xs text-muted-foreground">
+                      {[item.course, item.type_label, item.points ? `${item.points} pts` : null].filter(Boolean).join(' · ')}
+                    </div>
+                    <div className={cn('font-mono text-xs sm:hidden', group === 'Overdue' ? 'text-bad' : 'text-muted-foreground')}>
+                      {dueLabel(item, group)}
+                    </div>
+                  </div>
+                  <span className={cn('hidden shrink-0 font-mono text-xs sm:inline', group === 'Overdue' ? 'text-bad' : 'text-muted-foreground')}>
+                    {dueLabel(item, group)}
+                  </span>
+                  {item.course_id && !done && (
+                    <Button variant="outline" size="sm" className="shrink-0" onClick={() => onStudy(item)}>
+                      Study
+                    </Button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
     </div>
   )
 }

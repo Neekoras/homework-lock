@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useShell } from '../shell/AppShell'
+import { ConnectCanvasDialog } from './ConnectCanvasDialog'
 import { GenerationForm } from './GenerationForm'
 
 const PAGE = 'mx-auto w-full max-w-3xl space-y-6'
@@ -126,6 +128,8 @@ export function SettingsPage() {
         </div>
       </section>
 
+      <CanvasSection />
+
       <section className={CARD}>
         <div className="space-y-1">
           <h2 className={CARD_TITLE}>Export everything</h2>
@@ -150,5 +154,37 @@ export function SettingsPage() {
         )}
       </div>
     </div>
+  )
+}
+
+
+function CanvasSection() {
+  const { canvas, refresh } = useShell()
+  const [connecting, setConnecting] = useState(false)
+  return (
+    <section className={CARD}>
+      <div className="space-y-1">
+        <h2 className={CARD_TITLE}>Canvas</h2>
+        <p className="text-sm text-muted-foreground">
+          {canvas?.connected
+            ? `Connected as ${canvas.name} at ${canvas.school}. Rewind only reads your classes and due dates.`
+            : 'Connect your school’s Canvas to see homework and due dates on the home page.'}
+        </p>
+      </div>
+      {canvas?.connected ? (
+        <Button
+          variant="outline"
+          onClick={async () => {
+            await api.disconnectCanvas()
+            refresh()
+          }}
+        >
+          Disconnect Canvas
+        </Button>
+      ) : (
+        <Button onClick={() => setConnecting(true)}>Connect Canvas</Button>
+      )}
+      <ConnectCanvasDialog open={connecting} onOpenChange={setConnecting} onConnected={refresh} />
+    </section>
   )
 }

@@ -66,7 +66,11 @@ CREATE INDEX IF NOT EXISTS cards_source ON cards(source_id);
 """
 
 # Columns added after the first release; created on old databases at startup.
-MIGRATIONS = [("sources", "options_json", "TEXT"), ("sources", "notebook_id", "TEXT")]
+MIGRATIONS = [
+    ("sources", "options_json", "TEXT"),
+    ("sources", "notebook_id", "TEXT"),
+    ("notebooks", "canvas_course_id", "TEXT"),  # the Canvas course this notebook is for, if any
+]
 
 _JSON_FIELDS = {"blocks_json": "blocks", "kit_json": "kit", "receipts_json": "receipts", "options_json": "options"}
 
@@ -97,11 +101,21 @@ class Database:
 
     # -- notebooks ---------------------------------------------------------------
 
-    def create_notebook(self, title: str) -> dict:
+    def create_notebook(self, title: str, canvas_course_id: str | None = None) -> dict:
         now = time.time()
-        notebook = {"id": uuid.uuid4().hex[:12], "title": title, "created_at": now, "updated_at": now}
+        notebook = {
+            "id": uuid.uuid4().hex[:12],
+            "title": title,
+            "created_at": now,
+            "updated_at": now,
+            "canvas_course_id": canvas_course_id,
+        }
         with self._lock:
-            self._conn.execute("INSERT INTO notebooks VALUES (:id, :title, :created_at, :updated_at)", notebook)
+            self._conn.execute(
+                "INSERT INTO notebooks (id, title, created_at, updated_at, canvas_course_id) "
+                "VALUES (:id, :title, :created_at, :updated_at, :canvas_course_id)",
+                notebook,
+            )
             self._conn.commit()
         return notebook
 
