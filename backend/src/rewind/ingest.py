@@ -56,7 +56,7 @@ def media_type_for(filename: str) -> str:
         return "audio"
     if ext in VIDEO_EXTS:
         return "video"
-    raise IngestError(f"Unsupported file type '{ext}'. Use an audio or video file.")
+    raise IngestError(f"Unsupported file type '{ext}'. Use audio, video, PDF, text or Markdown.")
 
 
 class Transcriber(Protocol):

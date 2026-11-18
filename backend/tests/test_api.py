@@ -50,7 +50,7 @@ def test_upload_file_runs_the_whole_pipeline(settings):
 
 def test_rejects_unsupported_files_and_bad_links(settings):
     with make_client(settings) as http:
-        assert http.post("/api/sources/file", files={"file": ("notes.pdf", b"x")}).status_code == 422
+        assert http.post("/api/sources/file", files={"file": ("setup.exe", b"x")}).status_code == 422
         assert http.post("/api/sources/youtube", json={"url": "https://vimeo.com/1"}).status_code == 422
 
 

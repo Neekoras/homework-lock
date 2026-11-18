@@ -9,14 +9,16 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
+from . import chat as chat_mod
 from . import exports, srs
 from .blocks import Block
 from .config import Settings, load_settings
 from .db import Database
+from .documents import DOC_EXTS
 from .explain import explain_feedback
 from .ingest import IngestError, Transcriber, WhisperTranscriber, media_type_for, youtube_id
 from .options import SETTINGS_KEY, GenerationOptions, load_user_settings
@@ -36,6 +38,28 @@ MEDIA_TYPES = {
 class YouTubeIn(BaseModel):
     url: str
     options: GenerationOptions | None = None
+    notebook_id: str | None = None
+
+
+class WebIn(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    options: GenerationOptions | None = None
+    notebook_id: str | None = None
+
+
+class TextIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=20, max_length=2_000_000)
+    options: GenerationOptions | None = None
+    notebook_id: str | None = None
+
+
+class NotebookIn(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+
+
+class ChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=8000)
 
 
 class RegenerateIn(BaseModel):
@@ -60,7 +84,7 @@ EXPORT_INCLUDE = {"cards", "cloze", "terms", "short"}
 def public_source(source: dict, full: bool = False) -> dict:
     """Shape a DB row for the client; list views skip the heavy fields."""
     out = {k: v for k, v in source.items() if k not in ("media_path", "blocks", "kit", "receipts", "options")}
-    out["has_media"] = bool(source.get("media_path"))
+    out["has_media"] = bool(source.get("media_path")) and source.get("media_type") in ("audio", "video")
     if source.get("receipts"):
         out["receipt_summary"] = source["receipts"]["summary"]
     if full:
@@ -104,6 +128,134 @@ def create_app(
             raise HTTPException(404, "Source not found.")
         return source
 
+    def notebook_or_404(notebook_id: str) -> dict:
+        notebook = db.get_notebook(notebook_id)
+        if notebook is None:
+            raise HTTPException(404, "Notebook not found.")
+        return notebook
+
+    def resolve_notebook(notebook_id: str | None) -> str:
+        """The notebook a new source goes into: the one named, else the most recent, else a new one."""
+        if notebook_id:
+            return notebook_or_404(notebook_id)["id"]
+        existing = db.list_notebooks()
+        return existing[0]["id"] if existing else db.create_notebook("My lectures")["id"]
+
+    def public_notebook(notebook: dict, sources: list[dict] | None = None) -> dict:
+        sources = db.list_sources(notebook["id"]) if sources is None else sources
+        done = [s for s in sources if s["status"] == "done" and s.get("kit")]
+        counts = srs.build_queue(db, done, load_user_settings(db).study)["counts"]
+        return {
+            **notebook,
+            "source_count": len(sources),
+            "kinds": sorted({s["kind"] for s in sources}),
+            "busy": any(s["status"] in ("queued", "running") for s in sources),
+            "review_today": counts["due"] + counts["new"],
+        }
+
+    @app.get("/api/notebooks")
+    def list_notebooks() -> list[dict]:
+        return [public_notebook(n) for n in db.list_notebooks()]
+
+    @app.post("/api/notebooks", status_code=201)
+    def create_notebook(body: NotebookIn) -> dict:
+        return public_notebook(db.create_notebook(body.title.strip()), [])
+
+    @app.get("/api/notebooks/{notebook_id}")
+    def get_notebook(notebook_id: str) -> dict:
+        notebook = notebook_or_404(notebook_id)
+        sources = db.list_sources(notebook_id)
+        letters = {e["source"]["id"]: e["letter"] for e in chat_mod.chat_sources(sources)}
+        out = public_notebook(notebook, sources)
+        out["sources"] = [{**public_source(s), "letter": letters.get(s["id"])} for s in sources]
+        return out
+
+    @app.patch("/api/notebooks/{notebook_id}")
+    def rename_notebook(notebook_id: str, body: NotebookIn) -> dict:
+        notebook_or_404(notebook_id)
+        db.rename_notebook(notebook_id, body.title.strip())
+        return public_notebook(db.get_notebook(notebook_id))
+
+    @app.delete("/api/notebooks/{notebook_id}", status_code=204)
+    def delete_notebook(notebook_id: str) -> None:
+        notebook_or_404(notebook_id)
+        sources = db.list_sources(notebook_id)
+        if any(s["status"] == "running" for s in sources):
+            raise HTTPException(409, "Wait for processing to finish before deleting this notebook.")
+        for source in sources:
+            if source.get("media_path"):
+                Path(source["media_path"]).unlink(missing_ok=True)
+            db.delete_source(source["id"])
+        db.delete_notebook(notebook_id)
+
+    # -- notebook chat -----------------------------------------------------------
+
+    def chat_payload(notebook_id: str) -> dict:
+        entries = chat_mod.chat_sources(db.list_sources(notebook_id))
+        return {
+            "messages": db.get_chat(notebook_id),
+            # What the UI needs to turn [A:S12] into a link: where each cited block is.
+            "sources": {
+                e["letter"]: {
+                    "id": e["source"]["id"],
+                    "title": (e["source"].get("kit") or {}).get("title") or e["source"]["title"],
+                    "kind": e["source"]["kind"],
+                    "youtube_id": e["source"].get("youtube_id"),
+                    "blocks": {
+                        b["id"]: {"start": b["start"], "page": b.get("page"), "is_document": b.get("is_document", False), "text": b["text"][:280]}
+                        for b in e["source"]["blocks"]
+                    },
+                }
+                for e in entries
+            },
+        }
+
+    @app.get("/api/notebooks/{notebook_id}/chat")
+    def get_chat(notebook_id: str) -> dict:
+        notebook_or_404(notebook_id)
+        return chat_payload(notebook_id)
+
+    @app.delete("/api/notebooks/{notebook_id}/chat", status_code=204)
+    def clear_chat(notebook_id: str) -> None:
+        notebook_or_404(notebook_id)
+        db.save_chat(notebook_id, [])
+
+    @app.post("/api/notebooks/{notebook_id}/chat")
+    def post_chat(notebook_id: str, body: ChatIn) -> StreamingResponse:
+        notebook_or_404(notebook_id)
+        entries = chat_mod.chat_sources(db.list_sources(notebook_id))
+        if not entries:
+            raise HTTPException(409, "Add a source to this notebook before asking questions.")
+        history = db.get_chat(notebook_id) + [{"role": "user", "content": body.message.strip()}]
+
+        def generate():
+            answer = ""
+            try:
+                for piece in chat_mod.stream_answer(client, settings.model, settings.verify_effort, entries, history):
+                    answer += piece
+                    yield piece
+            except Exception:  # noqa: BLE001 - the stream has started, so report in-band
+                logging.getLogger("rewind").exception("chat failed")
+                note = "\n\n[Couldn't finish this answer. Check the API key and connection, then ask again.]"
+                answer += note
+                yield note
+            if answer.strip():
+                db.save_chat(notebook_id, history + [{"role": "assistant", "content": answer}])
+                db.touch_notebook(notebook_id)
+
+        return StreamingResponse(generate(), media_type="text/plain; charset=utf-8")
+
+    @app.get("/api/notebooks/{notebook_id}/export/anki")
+    def export_notebook(notebook_id: str, include: str | None = None) -> Response:
+        notebook = notebook_or_404(notebook_id)
+        sources = [s for s in db.list_sources(notebook_id) if s["status"] == "done" and s.get("kit")]
+        if not sources:
+            raise HTTPException(409, "No finished study kits in this notebook yet.")
+        name = exports._slug(notebook["title"]) + ".apkg"
+        return download(exports.anki_package(sources, parse_include(include)), name, "application/octet-stream")
+
+    # -- sources -----------------------------------------------------------------
+
     @app.get("/api/sources")
     def list_sources() -> list[dict]:
         return [public_source(s) for s in db.list_sources()]
@@ -137,24 +289,68 @@ def create_app(
             youtube_id=vid,
             media_type="video",
             options=body.options.model_dump() if body.options else None,
+            notebook_id=resolve_notebook(body.notebook_id),
         )
         pipeline.submit(source["id"])
         return public_source(source)
 
+    @app.post("/api/sources/web", status_code=201)
+    def add_web(body: WebIn) -> dict:
+        url = body.url.strip()
+        if youtube_id(url):
+            return add_youtube(YouTubeIn(url=url, options=body.options, notebook_id=body.notebook_id))
+        if not url.lower().startswith(("http://", "https://")):
+            raise HTTPException(422, "Enter a full web address starting with http:// or https://.")
+        source = db.create_source(
+            kind="web",
+            title=url[:200],
+            url=url,
+            media_type="document",
+            options=body.options.model_dump() if body.options else None,
+            notebook_id=resolve_notebook(body.notebook_id),
+        )
+        pipeline.submit(source["id"])
+        return public_source(source)
+
+    @app.post("/api/sources/text", status_code=201)
+    def add_text(body: TextIn) -> dict:
+        source = db.create_source(
+            kind="text",
+            title=body.title.strip(),
+            media_type="document",
+            options=body.options.model_dump() if body.options else None,
+            notebook_id=resolve_notebook(body.notebook_id),
+        )
+        dest = settings.media_dir / f"{source['id']}.txt"
+        dest.write_text(body.text, encoding="utf-8")
+        db.update_source(source["id"], media_path=str(dest))
+        pipeline.submit(source["id"])
+        return public_source(db.get_source(source["id"]))
+
     @app.post("/api/sources/file", status_code=201)
     def add_file(
-        file: UploadFile = File(...), title: str | None = Form(None), options: str | None = Form(None)
+        file: UploadFile = File(...),
+        title: str | None = Form(None),
+        options: str | None = Form(None),
+        notebook_id: str | None = Form(None),
     ) -> dict:
         filename = file.filename or "upload"
+        ext = Path(filename).suffix.lower()
+        is_doc = ext in DOC_EXTS
         try:
-            media_type = media_type_for(filename)
+            media_type = "document" if is_doc else media_type_for(filename)
             parsed_options = GenerationOptions(**json.loads(options)).model_dump() if options else None
         except IngestError as exc:
             raise HTTPException(422, str(exc)) from exc
         except (ValueError, ValidationError) as exc:
             raise HTTPException(422, "Invalid options.") from exc
+        kind = "pdf" if ext == ".pdf" else "text" if is_doc else "file"
         source = db.create_source(
-            kind="file", title=(title or Path(filename).stem)[:200], media_type=media_type, options=parsed_options
+            kind=kind,
+            title=(title or Path(filename).stem)[:200],
+            media_type=media_type,
+            options=parsed_options,
+            notebook_id=resolve_notebook(notebook_id),
         )
         dest = settings.media_dir / f"{source['id']}{Path(filename).suffix.lower()}"
         written = 0
@@ -186,15 +382,15 @@ def create_app(
 
     # -- studying ----------------------------------------------------------------
 
-    def done_sources(ids: list[str] | None) -> list[dict]:
-        sources = [s for s in db.list_sources() if s["status"] == "done" and s.get("kit")]
+    def done_sources(ids: list[str] | None, notebook_id: str | None = None) -> list[dict]:
+        sources = [s for s in db.list_sources(notebook_id) if s["status"] == "done" and s.get("kit")]
         if ids:
             sources = [s for s in sources if s["id"] in set(ids)]
         return sources
 
     @app.get("/api/review")
-    def review_queue(source: list[str] | None = Query(None)) -> dict:
-        return srs.build_queue(db, done_sources(source), load_user_settings(db).study)
+    def review_queue(source: list[str] | None = Query(None), notebook: str | None = None) -> dict:
+        return srs.build_queue(db, done_sources(source, notebook), load_user_settings(db).study)
 
     @app.post("/api/review")
     def review(body: ReviewIn) -> dict:

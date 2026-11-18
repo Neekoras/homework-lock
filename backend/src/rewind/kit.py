@@ -100,9 +100,9 @@ class StudyKit(NotesPart, PracticePart, DrillsPart):
     """The full kit the app stores: all parts merged."""
 
 
-SYSTEM_PROMPT = """You turn transcripts of lectures, talks and videos into study material for a student.
+SYSTEM_PROMPT = """You turn source material (transcripts of lectures, talks and videos, or documents such as readings and slides) into study material for a student.
 
-The transcript is split into numbered blocks like "[S12 4:31] text". Every item you write must list, in `cites`, the ids of the blocks it comes from. A student will click that citation to jump to the moment in the recording and check it, so:
+The source is split into numbered blocks like "[S12 4:31] text" for recordings or "[S12 p.3] text" for documents. Every item you write must list, in `cites`, the ids of the blocks it comes from. A student will click that citation to jump to that moment or passage and check it, so:
 - Cite the block(s) where the idea is actually said, usually one or two. Never cite a block that doesn't support the item.
 - Only include what the transcript says. Don't add facts from outside it, even true ones; if the speaker leaves something unexplained, leave it out rather than filling the gap.
 - Transcripts come from captions or speech recognition and contain errors. Correct obvious mis-hearings of technical terms when the context makes the intended word clear.
@@ -133,7 +133,7 @@ def build_tasks(counts: dict[str, int], options: GenerationOptions) -> dict[str,
             "Write the notes part of the study kit:",
             f"- sections: notes grouped by topic, in teaching order. Points are specific (formulas, definitions, steps, examples), not vague ('the speaker discusses X'). {DETAIL[options.detail]}",
             _count_line("key_terms", counts["key_terms"], "Terms a student must know, defined the way the speaker defines them."),
-            "- highlights: moments the speaker explicitly stressed, such as saying something will be on the test, repeating a point, calling something important, or warning about a common mistake. Only real signals; an empty list is fine.",
+            "- highlights: moments the speaker or author explicitly stressed, such as saying something will be on the test, repeating a point, calling something important, or warning about a common mistake. Only real signals; an empty list is fine.",
         ]
     )
     practice = "\n".join(
@@ -166,12 +166,21 @@ def build_tasks(counts: dict[str, int], options: GenerationOptions) -> dict[str,
     return {"notes": notes + suffix, "practice": practice + suffix, "drills": drills + suffix}
 
 
+def material_seconds(blocks: list[Block]) -> float:
+    """How much material this is. Documents have no duration, so estimate one at speaking pace (150 wpm)."""
+    if not blocks:
+        return 0.0
+    if blocks[-1].end:
+        return blocks[-1].end
+    return sum(len(b.text.split()) for b in blocks) / 150 * 60
+
+
 def build_user_message(title: str, blocks: list[Block], task: str) -> str:
     duration = blocks[-1].end if blocks else 0
     return (
         f"Title: {title}\n"
-        f"Length: {format_timestamp(duration)}\n\n"
-        f"<transcript>\n{blocks_for_prompt(blocks)}\n</transcript>\n\n"
+        + (f"Length: {format_timestamp(duration)}\n\n" if duration else "\n")
+        + f"<transcript>\n{blocks_for_prompt(blocks)}\n</transcript>\n\n"
         f"{task}"
     )
 
@@ -220,7 +229,7 @@ def generate_kit(
 ) -> dict:
     """Write the kit as parallel calls (notes, practice, drills) and merge them into one dict."""
     options = options or GenerationOptions()
-    counts = resolve_counts(options, blocks[-1].end if blocks else 0)
+    counts = resolve_counts(options, material_seconds(blocks))
     tasks = build_tasks(counts, options)
     jobs: list[tuple[type[BaseModel], str, tuple[str, ...]]] = [(NotesPart, tasks["notes"], ("sections",))]
     practice_required = tuple(k for k in ("flashcards", "quiz") if counts[k] > 0)
