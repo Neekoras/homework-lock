@@ -1,4 +1,4 @@
-export type Stage = 'queued' | 'fetching' | 'transcribing' | 'writing' | 'checking' | 'done'
+export type Stage = 'queued' | 'fetching' | 'transcribing' | 'reading' | 'writing' | 'checking' | 'done'
 export type Status = 'queued' | 'running' | 'done' | 'error'
 export type Verdict = 'supported' | 'partial' | 'unsupported' | 'unchecked'
 
@@ -7,6 +7,16 @@ export interface Block {
   start: number
   end: number
   text: string
+  page?: number | null
+  is_document?: boolean
+}
+
+export type SourceKind = 'youtube' | 'file' | 'pdf' | 'text' | 'web'
+
+/** Where a block is: a timestamp for recordings, a page or paragraph for documents. */
+export function locator(b: Pick<Block, 'id' | 'start' | 'page' | 'is_document'>): string {
+  if (!b.is_document) return formatTime(b.start)
+  return b.page ? `p.${b.page}` : `¶${b.id.replace(/^S/, '')}`
 }
 
 export interface Cited {
@@ -148,16 +158,19 @@ export interface Receipt {
 
 export interface SourceSummary {
   id: string
-  kind: 'youtube' | 'file'
+  kind: SourceKind
+  notebook_id: string | null
+  letter?: string | null
   title: string
+  kit_title?: string | null
   url: string | null
   youtube_id: string | null
-  media_type: 'audio' | 'video' | null
+  media_type: 'audio' | 'video' | 'document' | null
   status: Status
   stage: Stage
   progress: number
   error: string | null
-  transcript_source: 'captions' | 'whisper' | null
+  transcript_source: 'captions' | 'whisper' | 'document' | null
   duration: number | null
   has_media: boolean
   created_at: number
@@ -170,6 +183,39 @@ export interface Source extends SourceSummary {
   receipts: Record<string, Receipt> | null
   options: GenerationOptions | null
   progress_srs?: SrsProgress
+}
+
+export interface Notebook {
+  id: string
+  title: string
+  created_at: number
+  updated_at: number
+  source_count: number
+  kinds: SourceKind[]
+  busy: boolean
+  review_today: number
+}
+
+export interface NotebookDetail extends Notebook {
+  sources: SourceSummary[]
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface ChatSourceRef {
+  id: string
+  title: string
+  kind: SourceKind
+  youtube_id: string | null
+  blocks: Record<string, { start: number; page: number | null; is_document: boolean; text: string }>
+}
+
+export interface ChatState {
+  messages: ChatMessage[]
+  sources: Record<string, ChatSourceRef>
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -187,18 +233,48 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json()
 }
 
+function json(method: string, body: unknown): RequestInit {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+}
+
 export const api = {
   list: () => request<SourceSummary[]>('/api/sources'),
   get: (id: string) => request<Source>(`/api/sources/${id}`),
-  addYouTube: (url: string, options?: GenerationOptions) =>
-    request<SourceSummary>('/api/sources/youtube', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, options }),
-    }),
-  addFile: (file: File, options?: GenerationOptions) => {
+  notebooks: () => request<Notebook[]>('/api/notebooks'),
+  notebook: (id: string) => request<NotebookDetail>(`/api/notebooks/${id}`),
+  createNotebook: (title: string) => request<Notebook>('/api/notebooks', json('POST', { title })),
+  renameNotebook: (id: string, title: string) => request<Notebook>(`/api/notebooks/${id}`, json('PATCH', { title })),
+  deleteNotebook: (id: string) => request<void>(`/api/notebooks/${id}`, { method: 'DELETE' }),
+  chat: (notebookId: string) => request<ChatState>(`/api/notebooks/${notebookId}/chat`),
+  clearChat: (notebookId: string) => request<void>(`/api/notebooks/${notebookId}/chat`, { method: 'DELETE' }),
+  /** Ask a question; `onText` receives the answer so far each time more arrives. */
+  ask: async (notebookId: string, message: string, onText: (soFar: string) => void): Promise<string> => {
+    const res = await fetch(`/api/notebooks/${notebookId}/chat`, json('POST', { message }))
+    if (!res.ok || !res.body) {
+      const body = await res.json().catch(() => null)
+      throw new Error(typeof body?.detail === 'string' ? body.detail : `Request failed (${res.status})`)
+    }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let text = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      text += decoder.decode(value, { stream: true })
+      onText(text)
+    }
+    return text
+  },
+  notebookAnkiUrl: (id: string) => `/api/notebooks/${id}/export/anki?include=cards,cloze,terms`,
+  /** Add a link: YouTube videos and ordinary web pages both go here. */
+  addLink: (url: string, notebookId: string, options?: GenerationOptions) =>
+    request<SourceSummary>('/api/sources/web', json('POST', { url, notebook_id: notebookId, options })),
+  addText: (title: string, text: string, notebookId: string, options?: GenerationOptions) =>
+    request<SourceSummary>('/api/sources/text', json('POST', { title, text, notebook_id: notebookId, options })),
+  addFile: (file: File, notebookId: string, options?: GenerationOptions) => {
     const form = new FormData()
     form.append('file', file)
+    form.append('notebook_id', notebookId)
     if (options) form.append('options', JSON.stringify(options))
     return request<SourceSummary>('/api/sources/file', { method: 'POST', body: form })
   },
@@ -215,9 +291,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(s),
     }),
-  reviewQueue: (sourceIds?: string[]) => {
+  reviewQueue: (sourceIds?: string[], notebookId?: string) => {
     const q = new URLSearchParams()
     sourceIds?.forEach((id) => q.append('source', id))
+    if (notebookId) q.set('notebook', notebookId)
     const qs = q.toString()
     return request<ReviewQueue>(`/api/review${qs ? `?${qs}` : ''}`)
   },
@@ -251,6 +328,7 @@ export function formatTime(seconds: number): string {
 export const STAGE_LABELS: Record<Stage, string> = {
   queued: 'Waiting in line',
   fetching: 'Fetching from YouTube',
+  reading: 'Reading the document',
   transcribing: 'Transcribing on your computer',
   writing: 'Writing notes, flashcards and quiz',
   checking: 'Checking every receipt',

@@ -1,0 +1,235 @@
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { ArrowUp, Eraser } from 'lucide-react'
+import type { ChatMessage, ChatSourceRef, ChatState } from '../api'
+import { api, locator } from '../api'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
+
+const STARTERS = [
+  'Summarize the key ideas across my sources',
+  'What is most likely to be on the test?',
+  'Quiz me with five questions, one at a time',
+  'Explain the hardest idea here simply',
+]
+
+/** Chat grounded in every source in the notebook. Citations are highlighter marks that open the source at that spot. */
+export function ChatPanel({ notebookId, sourceCount, refreshKey }: { notebookId: string; sourceCount: number; refreshKey: number }) {
+  const [state, setState] = useState<ChatState | null>(null)
+  const [draft, setDraft] = useState('')
+  const [pending, setPending] = useState<{ question: string; answer: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+
+  const load = useCallback(() => {
+    api.chat(notebookId).then(setState, (e: Error) => setError(e.message))
+  }, [notebookId])
+
+  // refreshKey changes when a source finishes, so new sources become citable.
+  useEffect(load, [load, refreshKey])
+
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
+  }, [state?.messages.length, pending?.answer])
+
+  const ask = async (question: string) => {
+    if (!question.trim() || pending) return
+    setDraft('')
+    setError(null)
+    setPending({ question, answer: '' })
+    try {
+      await api.ask(notebookId, question, (answer) => setPending({ question, answer }))
+      setState(await api.chat(notebookId))
+    } catch (e) {
+      setError((e as Error).message)
+      setDraft(question)
+    } finally {
+      setPending(null)
+    }
+  }
+
+  const messages: ChatMessage[] = [
+    ...(state?.messages ?? []),
+    ...(pending ? [{ role: 'user' as const, content: pending.question }, { role: 'assistant' as const, content: pending.answer }] : []),
+  ]
+  const ready = Object.keys(state?.sources ?? {}).length > 0
+
+  return (
+    <section className="flex h-full min-h-0 flex-col rounded-xl border bg-background" aria-label="Chat">
+      <header className="flex items-center justify-between border-b px-4 py-2.5">
+        <h2 className="font-heading text-base font-semibold tracking-tight">Chat</h2>
+        {messages.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!!pending}
+            onClick={async () => {
+              await api.clearChat(notebookId)
+              load()
+            }}
+          >
+            <Eraser /> Clear
+          </Button>
+        )}
+      </header>
+
+      <div ref={scroller} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
+        {messages.length === 0 && (
+          <div className="mx-auto max-w-md py-6 text-center">
+            <h3 className="font-heading text-lg font-semibold tracking-tight">
+              {ready ? 'Ask anything about your sources' : sourceCount ? 'Reading your sources…' : 'Add a source to start'}
+            </h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {ready
+                ? 'Answers come only from what you added, and every claim is marked with where it came from.'
+                : sourceCount
+                  ? 'Chat opens as soon as the first source is read.'
+                  : 'Add a lecture, a reading or your notes, then ask questions across all of them.'}
+            </p>
+            {ready && (
+              <div className="mt-4 grid gap-2">
+                {STARTERS.map((s) => (
+                  <Button key={s} variant="outline" className="h-auto justify-start py-2 text-left whitespace-normal" onClick={() => void ask(s)}>
+                    {s}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {messages.map((m, i) =>
+          m.role === 'user' ? (
+            <div key={i} className="ml-auto w-fit max-w-[85%] rounded-xl rounded-br-sm bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap">
+              {m.content}
+            </div>
+          ) : (
+            <div key={i} className="max-w-[68ch] text-[0.95rem] leading-relaxed">
+              {m.content ? (
+                <Answer text={m.content} sources={state?.sources ?? {}} />
+              ) : (
+                <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                  <span className="size-2 animate-pulse rounded-full bg-foreground/60" /> Reading your sources…
+                </span>
+              )}
+            </div>
+          ),
+        )}
+        {error && <p className="text-sm text-bad">{error}</p>}
+      </div>
+
+      <form
+        className="flex items-end gap-2 border-t p-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void ask(draft)
+        }}
+      >
+        <Textarea
+          value={draft}
+          rows={1}
+          disabled={!ready}
+          placeholder={ready ? 'Ask about your sources' : 'Add a source first'}
+          aria-label="Your question"
+          className="max-h-40 min-h-9 resize-none"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              void ask(draft)
+            }
+          }}
+        />
+        <Button type="submit" size="icon" disabled={!ready || !!pending || !draft.trim()} aria-label="Send">
+          <ArrowUp />
+        </Button>
+      </form>
+    </section>
+  )
+}
+
+// ---- answer rendering: paragraphs, lists, bold, and [A:S12] citations ---------
+
+const INLINE = /(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`|\[[A-Z]{1,2}:S\d+\])/g
+
+function Answer({ text, sources }: { text: string; sources: Record<string, ChatSourceRef> }) {
+  const lines = text.split('\n')
+  const out: ReactNode[] = []
+  let list: { ordered: boolean; items: string[] } | null = null
+
+  const flush = () => {
+    if (!list) return
+    const Tag = list.ordered ? 'ol' : 'ul'
+    out.push(
+      <Tag key={out.length} className={cn('my-2 space-y-1 pl-5', list.ordered ? 'list-decimal' : 'list-disc')}>
+        {list.items.map((item, i) => (
+          <li key={i}>{inline(item, sources)}</li>
+        ))}
+      </Tag>,
+    )
+    list = null
+  }
+
+  for (const raw of lines) {
+    const line = raw.trimEnd()
+    const bullet = line.match(/^\s*[-*•]\s+(.*)/)
+    const numbered = line.match(/^\s*\d+[.)]\s+(.*)/)
+    if (bullet || numbered) {
+      const ordered = !!numbered
+      if (!list || list.ordered !== ordered) {
+        flush()
+        list = { ordered, items: [] }
+      }
+      list.items.push((bullet ?? numbered)![1])
+      continue
+    }
+    flush()
+    if (!line.trim()) continue
+    const heading = line.match(/^#{1,4}\s+(.*)/)
+    out.push(
+      heading ? (
+        <p key={out.length} className="mt-3 font-semibold">
+          {inline(heading[1], sources)}
+        </p>
+      ) : (
+        <p key={out.length} className="my-2 first:mt-0">
+          {inline(line, sources)}
+        </p>
+      ),
+    )
+  }
+  flush()
+  return <>{out}</>
+}
+
+function inline(text: string, sources: Record<string, ChatSourceRef>): ReactNode[] {
+  return text.split(INLINE).map((part, i) => {
+    if (part.startsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>
+    if (part.length > 2 && part.startsWith('*') && part.endsWith('*')) return <em key={i}>{part.slice(1, -1)}</em>
+    if (part.startsWith('`')) return <code key={i} className="rounded bg-muted px-1 font-mono text-[0.85em]">{part.slice(1, -1)}</code>
+    const cite = part.match(/^\[([A-Z]{1,2}):(S\d+)\]$/)
+    if (cite) return <ChatCite key={i} letter={cite[1]} blockId={cite[2]} sources={sources} />
+    return <Fragment key={i}>{part}</Fragment>
+  })
+}
+
+function ChatCite({ letter, blockId, sources }: { letter: string; blockId: string; sources: Record<string, ChatSourceRef> }) {
+  const source = sources[letter]
+  const block = source?.blocks[blockId]
+  if (!source || !block) return null // a citation to something that doesn't exist is dropped, not shown as real
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <a className="cite-mark mx-0.5 align-[0.08em]" href={`#/s/${source.id}?b=${blockId}`}>
+          {letter} {locator({ id: blockId, ...block })}
+        </a>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs text-pretty">
+        <strong>{source.title}</strong>
+        <br />“{block.text}
+        {block.text.length >= 280 ? '…' : ''}”
+      </TooltipContent>
+    </Tooltip>
+  )
+}

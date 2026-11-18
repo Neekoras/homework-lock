@@ -1,10 +1,100 @@
-import { useEffect, useMemo, useState } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { RotateCcw } from 'lucide-react'
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 import type { ShortAnswer, StudyKit } from '../api'
 import { formatTime } from '../api'
 import { usePlayer } from '../player'
 import { Cites, useKit } from '../components/receipts'
 import type { MCQuestion, QAItem } from './items'
 import { gradeTyped, mcFromQA, qaItems, quizQuestions, shuffle, trueFalseAsMC } from './items'
+
+/* ---- Small pieces shared by the study modes ---------------------------------- */
+
+export type ChoiceState = '' | 'is-picked' | 'is-right' | 'is-wrong' | 'is-dim'
+
+/** One answer option in a multiple-choice list, with its letter or number marker. */
+export function ChoiceButton({
+  state = '',
+  marker,
+  className,
+  children,
+  ...props
+}: Omit<ComponentProps<'button'>, 'type'> & { state?: ChoiceState; marker: ReactNode }) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        'flex w-full min-w-0 items-start gap-3 rounded-lg border bg-background px-3 py-2.5 text-left text-sm leading-snug transition-colors enabled:hover:bg-muted disabled:cursor-default motion-reduce:transition-none',
+        state === 'is-picked' && 'border-foreground bg-muted',
+        state === 'is-right' && 'border-ok bg-ok-soft',
+        state === 'is-wrong' && 'border-bad bg-bad-soft',
+        state === 'is-dim' && 'opacity-50',
+        className,
+      )}
+      {...props}
+    >
+      <span
+        className={cn(
+          'flex size-5 shrink-0 items-center justify-center rounded-md border font-mono text-[0.7rem] text-muted-foreground',
+          state === 'is-picked' && 'border-foreground bg-foreground text-background',
+          state === 'is-right' && 'border-ok text-ok',
+          state === 'is-wrong' && 'border-bad text-bad',
+        )}
+      >
+        {marker}
+      </span>
+      <span className="min-w-0 flex-1 break-words">{children}</span>
+    </button>
+  )
+}
+
+/** Centered start / finish screen for a mode. */
+export function ModeDone({ title, children }: { title: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-3 px-2 py-10 text-center">
+      <h3 className="font-heading text-xl font-semibold tracking-tight text-balance">{title}</h3>
+      {children}
+    </div>
+  )
+}
+
+export function EmptyNote({ children }: { children: ReactNode }) {
+  return <p className="py-8 text-center text-sm text-muted-foreground">{children}</p>
+}
+
+/** Right / close / wrong feedback box. */
+export function Feedback({ tone, className, children }: { tone: 'right' | 'close' | 'wrong'; className?: string; children: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        'space-y-3 rounded-lg border px-3 py-2.5 text-sm leading-relaxed',
+        tone === 'right' && 'border-ok/40 bg-ok-soft [&_strong]:text-ok',
+        tone === 'close' && 'border-warn/40 bg-warn-soft [&_strong]:text-warn',
+        tone === 'wrong' && 'border-bad/40 bg-bad-soft [&_strong]:text-bad',
+        className,
+      )}
+    >
+      {children}
+    </div>
+  )
+}
+
+export function Kbd({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <kbd className={cn('rounded border border-current/25 px-1 py-px font-mono text-[0.7rem] leading-none opacity-70', className)}>
+      {children}
+    </kbd>
+  )
+}
+
+/* ---- Test ----------------------------------------------------------------- */
 
 type QType = 'mc' | 'tf' | 'typed' | 'written'
 
@@ -38,47 +128,51 @@ export function Test({ kit, defaultCount }: { kit: StudyKit; defaultCount: numbe
   const [count, setCount] = useState(defaultCount)
   const [minutes, setMinutes] = useState(0)
   const [questions, setQuestions] = useState<Question[] | null>(null)
+  const uid = useId()
 
   if (!questions) {
     const max = types.reduce((n, t) => n + available[t].length, 0)
     return (
-      <div className="test-setup">
-        <h3>Set up a practice test</h3>
-        <p className="muted">
-          Testing yourself beats rereading, and mixing question types makes you think instead of pattern-match.
-        </p>
-        <fieldset className="checks">
-          <legend>Question types</legend>
+      <div className="mx-auto w-full max-w-xl space-y-5">
+        <div className="space-y-1">
+          <h3 className="font-heading text-lg font-semibold tracking-tight">Set up a practice test</h3>
+          <p className="text-sm text-muted-foreground">
+            Testing yourself beats rereading, and mixing question types makes you think instead of pattern-match.
+          </p>
+        </div>
+        <fieldset className="min-w-0 space-y-2.5">
+          <legend className="mb-2.5 text-sm font-medium">Question types</legend>
           {(Object.keys(TYPE_LABELS) as QType[]).map((t) => (
-            <label key={t} className={available[t].length ? '' : 'is-disabled'}>
-              <input
-                type="checkbox"
+            <div key={t} className={cn('flex items-center gap-2', !available[t].length && 'opacity-45')}>
+              <Checkbox
+                id={`${uid}-${t}`}
                 checked={types.includes(t)}
                 disabled={!available[t].length}
-                onChange={(e) => setTypes(e.target.checked ? [...types, t] : types.filter((x) => x !== t))}
+                onCheckedChange={(checked) => setTypes(checked === true ? [...types, t] : types.filter((x) => x !== t))}
               />
-              {TYPE_LABELS[t]} <span className="muted">({available[t].length})</span>
-            </label>
+              <Label htmlFor={`${uid}-${t}`} className="font-normal">
+                {TYPE_LABELS[t]} <span className="font-mono text-xs text-muted-foreground">({available[t].length})</span>
+              </Label>
+            </div>
           ))}
         </fieldset>
-        <div className="row-fields">
-          <label>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label className="grid content-start gap-1.5 text-sm font-medium">
             Questions
-            <input type="number" min={1} max={max || 1} value={Math.min(count, max || 1)} onChange={(e) => setCount(Number(e.target.value))} />
+            <Input type="number" min={1} max={max || 1} value={Math.min(count, max || 1)} onChange={(e) => setCount(Number(e.target.value))} />
           </label>
-          <label>
+          <label className="grid content-start gap-1.5 text-sm font-medium">
             Time limit (minutes, 0 = none)
-            <input type="number" min={0} max={180} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
+            <Input type="number" min={0} max={180} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
           </label>
         </div>
-        <button
+        <Button
           type="button"
-          className="primary"
           disabled={!types.length || !max}
           onClick={() => setQuestions(buildTest(available, types, Math.min(count, max)))}
         >
           Start test
-        </button>
+        </Button>
       </div>
     )
   }
@@ -139,23 +233,28 @@ function TestRun({ questions, minutes, onRestart }: { questions: Question[]; min
   const pending = graded.filter((g) => g === null).length
 
   return (
-    <div className="test">
-      <div className="test-bar">
+    <div className="mx-auto w-full max-w-2xl space-y-4">
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border bg-background px-3 py-2 text-sm">
         {submitted ? (
-          <strong>
-            Score: {score} / {questions.length}
-            {pending ? <span className="muted"> · grade {pending} written answer{pending > 1 ? 's' : ''} below</span> : ''}
+          <strong className="font-medium">
+            Score:{' '}
+            <span className="font-mono">
+              {score} / {questions.length}
+            </span>
+            {pending ? <span className="font-normal text-muted-foreground"> · grade {pending} written answer{pending > 1 ? 's' : ''} below</span> : ''}
           </strong>
         ) : (
-          <span className="muted">
+          <span className="text-muted-foreground">
             {Object.keys(answers).length} of {questions.length} answered
           </span>
         )}
-        {minutes > 0 && !submitted && <span className={`timer ${left < 60 ? 'is-low' : ''}`}>{formatTime(Math.max(0, left))}</span>}
+        {minutes > 0 && !submitted && (
+          <span className={cn('font-mono text-sm font-medium tabular-nums', left < 60 && 'text-bad')}>{formatTime(Math.max(0, left))}</span>
+        )}
         {submitted && (
-          <button type="button" className="link" onClick={onRestart}>
+          <Button type="button" variant="outline" size="sm" onClick={onRestart}>
             New test
-          </button>
+          </Button>
         )}
       </div>
 
@@ -164,9 +263,9 @@ function TestRun({ questions, minutes, onRestart }: { questions: Question[]; min
       ))}
 
       {!submitted && (
-        <button type="button" className="primary wide" onClick={() => setSubmitted(true)}>
+        <Button type="button" size="lg" className="w-full" onClick={() => setSubmitted(true)}>
           Submit test
-        </button>
+        </Button>
       )}
     </div>
   )
@@ -190,95 +289,112 @@ function TestQuestion({
   const prompt = promptOf(q)
   const cites = 'q' in q ? q.q.cites : q.item.cites
   return (
-    <fieldset className={`question ${submitted ? (verdict === true ? 'is-correct' : verdict === false ? 'is-incorrect' : '') : ''}`}>
-      <legend>
-        <span className="q-num">{n}</span>
-        {prompt}
+    <fieldset
+      className={cn(
+        'min-w-0 rounded-xl border bg-background p-4',
+        submitted && verdict === true && 'border-ok',
+        submitted && verdict === false && 'border-bad',
+      )}
+    >
+      <legend className="float-left flex w-full items-baseline gap-2 p-0 text-[0.95rem] leading-snug font-medium">
+        <span className="shrink-0 font-mono text-xs text-muted-foreground">{n}</span>
+        <span className="min-w-0 break-words">{prompt}</span>
       </legend>
-      <span className="q-type">{TYPE_LABELS[q.type]}</span>
+      <div className="clear-both space-y-3 pt-1">
+        <span className="block text-xs text-muted-foreground">{TYPE_LABELS[q.type]}</span>
 
-      {(q.type === 'mc' || q.type === 'tf') && (
-        <div className="choices">
-          {q.q.choices.map((c, ci) => {
-            const state = !submitted
-              ? a?.picked === ci
-                ? 'is-picked'
-                : ''
-              : ci === q.q.answer
-                ? 'is-right'
-                : ci === a?.picked
-                  ? 'is-wrong'
-                  : 'is-dim'
-            return (
-              <button key={ci} type="button" className={`choice ${state}`} disabled={submitted} onClick={() => onAnswer({ picked: ci })}>
-                <span className="choice-letter">{String.fromCharCode(65 + ci)}</span>
-                {c}
-              </button>
-            )
-          })}
-        </div>
-      )}
+        {(q.type === 'mc' || q.type === 'tf') && (
+          <div className="grid gap-2">
+            {q.q.choices.map((c, ci) => {
+              const state: ChoiceState = !submitted
+                ? a?.picked === ci
+                  ? 'is-picked'
+                  : ''
+                : ci === q.q.answer
+                  ? 'is-right'
+                  : ci === a?.picked
+                    ? 'is-wrong'
+                    : 'is-dim'
+              return (
+                <ChoiceButton
+                  key={ci}
+                  state={state}
+                  marker={String.fromCharCode(65 + ci)}
+                  disabled={submitted}
+                  aria-pressed={!submitted ? a?.picked === ci : undefined}
+                  onClick={() => onAnswer({ picked: ci })}
+                >
+                  {c}
+                </ChoiceButton>
+              )
+            })}
+          </div>
+        )}
 
-      {q.type === 'typed' && (
-        <input
-          className="test-input"
-          value={a?.typed ?? ''}
-          disabled={submitted}
-          onChange={(e) => onAnswer({ typed: e.target.value })}
-          placeholder="Your answer"
-          aria-label={`Answer to question ${n}`}
-        />
-      )}
+        {q.type === 'typed' && (
+          <Input
+            value={a?.typed ?? ''}
+            disabled={submitted}
+            onChange={(e) => onAnswer({ typed: e.target.value })}
+            placeholder="Your answer"
+            aria-label={`Answer to question ${n}`}
+          />
+        )}
 
-      {q.type === 'written' && (
-        <textarea
-          className="test-input"
-          rows={3}
-          value={a?.typed ?? ''}
-          disabled={submitted}
-          onChange={(e) => onAnswer({ typed: e.target.value })}
-          placeholder="Explain in a sentence or two"
-          aria-label={`Answer to question ${n}`}
-        />
-      )}
+        {q.type === 'written' && (
+          <Textarea
+            rows={3}
+            value={a?.typed ?? ''}
+            disabled={submitted}
+            onChange={(e) => onAnswer({ typed: e.target.value })}
+            placeholder="Explain in a sentence or two"
+            aria-label={`Answer to question ${n}`}
+          />
+        )}
 
-      {submitted && (
-        <div className="explanation">
-          {(q.type === 'mc' || q.type === 'tf') && q.q.explanation && <p>{q.q.explanation}</p>}
-          {q.type === 'typed' && (
-            <p>
-              Answer: <strong>{q.item.answer}</strong>
-              {verdict === false && a?.typed && (
-                <button type="button" className="link" onClick={() => onAnswer({ selfGrade: true })}>
-                  {' '}
-                  Count mine as right
-                </button>
-              )}
-            </p>
-          )}
-          {q.type === 'written' && (
-            <>
+        {submitted && (
+          <div className="space-y-2 border-t pt-3 text-sm leading-relaxed">
+            {(q.type === 'mc' || q.type === 'tf') && q.q.explanation && <p>{q.q.explanation}</p>}
+            {q.type === 'typed' && (
               <p>
-                Model answer: <strong>{q.item.model_answer}</strong>
+                Answer: <strong className="font-semibold">{q.item.answer}</strong>
+                {verdict === false && a?.typed && (
+                  <Button type="button" variant="link" size="sm" className="h-auto px-1.5 py-0 underline" onClick={() => onAnswer({ selfGrade: true })}>
+                    {' '}
+                    Count mine as right
+                  </Button>
+                )}
               </p>
-              <p className="muted">A good answer mentions: {q.item.key_points.join(' · ')}</p>
-              <div className="self-grade">
-                <span>Did yours cover it?</span>
-                <button type="button" className={`chip ${a?.selfGrade === true ? 'is-on' : ''}`} onClick={() => onAnswer({ selfGrade: true })}>
-                  Yes
-                </button>
-                <button type="button" className={`chip ${a?.selfGrade === false ? 'is-on' : ''}`} onClick={() => onAnswer({ selfGrade: false })}>
-                  Not really
-                </button>
-              </div>
-            </>
-          )}
-          <p>
-            <Cites cites={cites} />
-          </p>
-          {verdict === false && <RewatchButton cites={cites} />}
-        </div>
-      )}
+            )}
+            {q.type === 'written' && (
+              <>
+                <p>
+                  Model answer: <strong className="font-semibold">{q.item.model_answer}</strong>
+                </p>
+                <p className="text-muted-foreground">A good answer mentions: {q.item.key_points.join(' · ')}</p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <span className="text-sm font-medium">Did yours cover it?</span>
+                  <div className="arc-scope">
+                    <SegmentedControl
+                      label="Did yours cover it?"
+                      options={[
+                        { value: 'yes', label: 'Yes' },
+                        { value: 'no', label: 'Not really' },
+                      ]}
+                      value={a?.selfGrade === true ? 'yes' : a?.selfGrade === false ? 'no' : ''}
+                      onValueChange={(v) => onAnswer({ selfGrade: v === 'yes' })}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+            <p className="[&:empty]:hidden">
+              <Cites cites={cites} />
+            </p>
+            {verdict === false && <RewatchButton cites={cites} />}
+          </div>
+        )}
+      </div>
     </fieldset>
   )
 }
@@ -294,8 +410,11 @@ export function RewatchButton({ cites }: { cites: string[] }) {
   const first = cites.map((c) => blocks.get(c)).find(Boolean)
   if (!first || !available) return null
   return (
-    <button type="button" className="rewatch" onClick={() => seek(Math.max(0, first.start - 2))}>
-      ↺ Rewatch the part that explains it ({formatTime(first.start)})
-    </button>
+    <Button type="button" variant="outline" size="sm" className="h-auto min-h-7 max-w-full py-1 whitespace-normal" onClick={() => seek(Math.max(0, first.start - 2))}>
+      <RotateCcw className="size-4" />
+      <span>
+        Rewatch the part that explains it (<span className="font-mono">{formatTime(first.start)}</span>)
+      </span>
+    </Button>
   )
 }

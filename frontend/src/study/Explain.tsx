@@ -1,9 +1,21 @@
 import { useMemo, useState } from 'react'
 import type { ExplainFeedback, StudyKit } from '../api'
 import { api } from '../api'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 import { Cites } from '../components/receipts'
 
 const VERDICTS = { solid: 'Solid explanation', partial: 'Getting there', off_track: 'Off track' } as const
+const VERDICT_TONE = {
+  solid: { box: 'border-ok/40', badge: 'bg-ok-soft text-ok' },
+  partial: { box: 'border-warn/40', badge: 'bg-warn-soft text-warn' },
+  off_track: { box: 'border-bad/40', badge: 'bg-bad-soft text-bad' },
+} as const
+const SUBHEAD = 'pt-1 text-sm font-medium'
+const LIST = 'list-disc space-y-1.5 pl-5 marker:text-muted-foreground'
 
 /** Self-explanation (the Feynman technique): explain it in your own words, get grounded feedback. */
 export function Explain({ kit, sourceId }: { kit: StudyKit; sourceId: string }) {
@@ -30,39 +42,54 @@ export function Explain({ kit, sourceId }: { kit: StudyKit; sourceId: string }) 
   }
 
   return (
-    <div className="explain">
-      <p className="muted">
+    <div className="mx-auto w-full max-w-2xl space-y-4">
+      <p className="text-sm text-muted-foreground">
         Pick a topic and explain it as if teaching a friend, without looking at your notes. Putting it into your own
         words shows you exactly what you don’t understand yet.
       </p>
-      <div className="topic-chips">
+      <div className="flex flex-wrap gap-1.5">
         {topics.map((t) => (
-          <button key={t} type="button" className={`chip ${t === topic ? 'is-on' : ''}`} onClick={() => setTopic(t)}>
+          <Button
+            key={t}
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-pressed={t === topic}
+            className={cn(
+              'h-auto min-h-7 max-w-full py-1 text-left whitespace-normal',
+              t === topic && 'border-foreground bg-foreground text-background hover:bg-foreground/85 hover:text-background dark:border-foreground dark:bg-foreground dark:hover:bg-foreground/85',
+            )}
+            onClick={() => setTopic(t)}
+          >
             {t}
-          </button>
+          </Button>
         ))}
       </div>
-      <label className="field">
+      <label className="grid gap-1.5 text-sm font-medium">
         Topic
-        <input value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={300} />
+        <Input value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={300} />
       </label>
-      <label className="field">
+      <label className="grid gap-1.5 text-sm font-medium">
         Your explanation
-        <textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} maxLength={6000} placeholder="Explain it in your own words…" />
+        <Textarea className="font-normal" rows={6} value={text} onChange={(e) => setText(e.target.value)} maxLength={6000} placeholder="Explain it in your own words…" />
       </label>
-      <button type="button" className="primary" disabled={busy || !topic.trim() || !text.trim()} onClick={() => void submit()}>
+      <Button type="button" disabled={busy || !topic.trim() || !text.trim()} onClick={() => void submit()}>
         {busy ? 'Reading your explanation…' : feedback ? 'Check again' : 'Get feedback'}
-      </button>
-      {error && <p className="error">{error}</p>}
+      </Button>
+      {error && <p className="rounded-lg border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">{error}</p>}
 
       {feedback && (
-        <div className={`explain-feedback verdict-${feedback.verdict}`}>
-          <h4>{VERDICTS[feedback.verdict]}</h4>
+        <div className={cn('space-y-2 rounded-xl border bg-background p-4 text-sm leading-relaxed', VERDICT_TONE[feedback.verdict].box)}>
+          <h4>
+            <Badge variant="secondary" className={VERDICT_TONE[feedback.verdict].badge}>
+              {VERDICTS[feedback.verdict]}
+            </Badge>
+          </h4>
           <p>{feedback.summary}</p>
           {feedback.got_right.length > 0 && (
             <>
-              <h5>You got right</h5>
-              <ul>
+              <h5 className={SUBHEAD}>You got right</h5>
+              <ul className={LIST}>
                 {feedback.got_right.map((g, i) => (
                   <li key={i}>{g}</li>
                 ))}
@@ -71,8 +98,8 @@ export function Explain({ kit, sourceId }: { kit: StudyKit; sourceId: string }) 
           )}
           {feedback.missing.length > 0 && (
             <>
-              <h5>You missed</h5>
-              <ul>
+              <h5 className={SUBHEAD}>You missed</h5>
+              <ul className={LIST}>
                 {feedback.missing.map((m, i) => (
                   <li key={i}>
                     {m.point} <Cites cites={m.cites} />
@@ -83,18 +110,18 @@ export function Explain({ kit, sourceId }: { kit: StudyKit; sourceId: string }) 
           )}
           {feedback.misconceptions.length > 0 && (
             <>
-              <h5>Fix this</h5>
-              <ul>
+              <h5 className={SUBHEAD}>Fix this</h5>
+              <ul className={LIST}>
                 {feedback.misconceptions.map((m, i) => (
                   <li key={i}>
-                    <s>{m.said}</s> → {m.correction} <Cites cites={m.cites} />
+                    <s className="text-muted-foreground">{m.said}</s> → {m.correction} <Cites cites={m.cites} />
                   </li>
                 ))}
               </ul>
             </>
           )}
-          <p className="follow-up">
-            <strong>Go further:</strong> {feedback.follow_up}
+          <p className="mt-3 border-t pt-3">
+            <strong className="font-semibold">Go further:</strong> {feedback.follow_up}
           </p>
         </div>
       )}

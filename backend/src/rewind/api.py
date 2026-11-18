@@ -84,6 +84,8 @@ EXPORT_INCLUDE = {"cards", "cloze", "terms", "short"}
 def public_source(source: dict, full: bool = False) -> dict:
     """Shape a DB row for the client; list views skip the heavy fields."""
     out = {k: v for k, v in source.items() if k not in ("media_path", "blocks", "kit", "receipts", "options")}
+    # What the study kit named this material; nicer than a file name or URL in lists.
+    out["kit_title"] = (source.get("kit") or {}).get("title")
     out["has_media"] = bool(source.get("media_path")) and source.get("media_type") in ("audio", "video")
     if source.get("receipts"):
         out["receipt_summary"] = source["receipts"]["summary"]

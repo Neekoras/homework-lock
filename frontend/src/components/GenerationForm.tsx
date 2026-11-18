@@ -1,4 +1,11 @@
+import { useId } from 'react'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 import type { GenerationOptions } from '../api'
+
+const FIELD = 'grid min-w-0 content-start gap-1.5 text-sm font-medium'
 
 const COUNTS: { key: keyof GenerationOptions; label: string; max: number }[] = [
   { key: 'flashcards', label: 'Flashcards', max: 100 },
@@ -13,16 +20,19 @@ const COUNTS: { key: keyof GenerationOptions; label: string; max: number }[] = [
 export function GenerationForm({ value, onChange }: { value: GenerationOptions; onChange: (v: GenerationOptions) => void }) {
   const set = <K extends keyof GenerationOptions>(key: K, v: GenerationOptions[K]) => onChange({ ...value, [key]: v })
 
+  const uid = useId()
+
   return (
-    <div className="gen-form">
-      <fieldset>
-        <legend>How many of each</legend>
-        <p className="hint">Leave blank for auto (scales with the length of the recording). 0 turns a type off.</p>
-        <div className="count-grid">
+    <div className="space-y-5">
+      <fieldset className="min-w-0 space-y-2.5">
+        <legend className="text-sm font-medium">How many of each</legend>
+        <p className="text-xs text-muted-foreground">Leave blank for auto (scales with the length of the recording). 0 turns a type off.</p>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {COUNTS.map(({ key, label, max }) => (
-            <label key={key}>
+            <label key={key} className="grid min-w-0 content-start gap-1.5 text-xs text-muted-foreground">
               {label}
-              <input
+              <Input
+                className="text-foreground"
                 type="number"
                 min={0}
                 max={max}
@@ -34,31 +44,42 @@ export function GenerationForm({ value, onChange }: { value: GenerationOptions; 
           ))}
         </div>
       </fieldset>
-      <div className="row-fields">
-        <label>
-          Difficulty
-          <select value={value.difficulty} onChange={(e) => set('difficulty', e.target.value as GenerationOptions['difficulty'])}>
-            <option value="intro">Intro: core definitions</option>
-            <option value="standard">Standard</option>
-            <option value="challenging">Challenging: apply and compare</option>
-          </select>
-        </label>
-        <label>
-          Notes detail
-          <select value={value.detail} onChange={(e) => set('detail', e.target.value as GenerationOptions['detail'])}>
-            <option value="brief">Brief</option>
-            <option value="standard">Standard</option>
-            <option value="detailed">Detailed</option>
-          </select>
-        </label>
-        <label>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className={FIELD}>
+          <Label htmlFor={`${uid}-difficulty`}>Difficulty</Label>
+          <Select value={value.difficulty} onValueChange={(v) => set('difficulty', v as GenerationOptions['difficulty'])}>
+            <SelectTrigger id={`${uid}-difficulty`} className="w-full min-w-0 font-normal">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="intro">Intro: core definitions</SelectItem>
+              <SelectItem value="standard">Standard</SelectItem>
+              <SelectItem value="challenging">Challenging: apply and compare</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className={FIELD}>
+          <Label htmlFor={`${uid}-detail`}>Notes detail</Label>
+          <Select value={value.detail} onValueChange={(v) => set('detail', v as GenerationOptions['detail'])}>
+            <SelectTrigger id={`${uid}-detail`} className="w-full min-w-0 font-normal">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="brief">Brief</SelectItem>
+              <SelectItem value="standard">Standard</SelectItem>
+              <SelectItem value="detailed">Detailed</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <label className={FIELD}>
           Language
-          <input value={value.language} maxLength={40} placeholder="Same as the recording" onChange={(e) => set('language', e.target.value)} />
+          <Input className="font-normal" value={value.language} maxLength={40} placeholder="Same as the recording" onChange={(e) => set('language', e.target.value)} />
         </label>
       </div>
-      <label className="field">
+      <label className={FIELD}>
         Anything to focus on?
-        <textarea
+        <Textarea
+          className="font-normal"
           rows={2}
           maxLength={500}
           value={value.focus}

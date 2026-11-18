@@ -1,4 +1,16 @@
 import { useState } from 'react'
+import { ChevronDown, Download } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import type { ExportFormat } from '../api'
 import { api } from '../api'
 
@@ -21,41 +33,44 @@ export function ExportMenu({ sourceId }: { sourceId: string }) {
   const [include, setInclude] = useState(['cards', 'cloze', 'terms'])
 
   return (
-    <div className="menu-wrap">
-      <button type="button" className="ghost" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        Export ▾
-      </button>
-      {open && (
-        <div className="menu" role="dialog" aria-label="Export">
-          <fieldset className="checks">
-            <legend>Include</legend>
-            {INCLUDE.map((i) => (
-              <label key={i.id}>
-                <input
-                  type="checkbox"
-                  checked={include.includes(i.id)}
-                  onChange={(e) => setInclude(e.target.checked ? [...include, i.id] : include.filter((x) => x !== i.id))}
-                />
-                {i.label}
-              </label>
-            ))}
-          </fieldset>
-          <div className="menu-formats">
-            {FORMATS.map((f) => (
-              <a
-                key={f.id}
-                className={`menu-item ${!include.length && f.id !== 'md' ? 'is-disabled' : ''}`}
-                href={api.exportUrl(sourceId, f.id, include)}
-                download
-                onClick={() => setOpen(false)}
-              >
-                <strong>{f.label}</strong>
-                <span className="muted">{f.hint}</span>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline">
+          Export
+          <ChevronDown className="size-4 text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" aria-label="Export" className="w-72 max-w-[calc(100vw-2rem)]">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Include</DropdownMenuLabel>
+          {INCLUDE.map((i) => (
+            <DropdownMenuCheckboxItem
+              key={i.id}
+              checked={include.includes(i.id)}
+              onCheckedChange={(checked) => setInclude(checked ? [...include, i.id] : include.filter((x) => x !== i.id))}
+              // Keep the menu open so several boxes can be ticked before picking a format.
+              onSelect={(e) => e.preventDefault()}
+            >
+              {i.label}
+            </DropdownMenuCheckboxItem>
+          ))}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Download as</DropdownMenuLabel>
+          {FORMATS.map((f) => (
+            <DropdownMenuItem key={f.id} asChild disabled={!include.length && f.id !== 'md'} className="items-start gap-2 py-1.5">
+              <a href={api.exportUrl(sourceId, f.id, include)} download>
+                <Download className="mt-0.5 size-4 text-muted-foreground" />
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="font-medium">{f.label}</span>
+                  <span className="text-xs text-muted-foreground">{f.hint}</span>
+                </span>
               </a>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

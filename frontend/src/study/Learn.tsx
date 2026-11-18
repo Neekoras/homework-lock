@@ -2,7 +2,11 @@ import { useMemo, useState } from 'react'
 import type { StudyKit } from '../api'
 import { Cites } from '../components/receipts'
 import type { Grade, MCQuestion, QAItem } from './items'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { gradeTyped, mcFromQA, qaItems, shuffle } from './items'
+import type { ChoiceState } from './Test'
+import { ChoiceButton, EmptyNote, Feedback, ModeDone } from './Test'
 
 type Level = 0 | 1 | 2 // 0 = new, 1 = recognized (passed multiple choice), 2 = recalled (passed typing)
 
@@ -28,16 +32,14 @@ export function Learn({ kit, roundSize }: { kit: StudyKit; roundSize: number }) 
   const mastered = pool.filter((p) => levels[p.id] === 2).length
   const step = round[pos]
 
-  if (!pool.length) return <p className="empty">This kit has nothing to learn yet.</p>
+  if (!pool.length) return <EmptyNote>This kit has nothing to learn yet.</EmptyNote>
 
   if (mastered === pool.length) {
     return (
-      <div className="mode-done">
-        <h3>You’ve mastered all {pool.length} items.</h3>
-        <p className="muted">Come back tomorrow and use Review: recalling it after a gap is what makes it stick.</p>
-        <button
+      <ModeDone title={<>You’ve mastered all {pool.length} items.</>}>
+        <p className="max-w-md text-sm text-muted-foreground">Come back tomorrow and use Review: recalling it after a gap is what makes it stick.</p>
+        <Button
           type="button"
-          className="primary"
           onClick={() => {
             setLevels({})
             setMissed(new Set())
@@ -46,19 +48,19 @@ export function Learn({ kit, roundSize }: { kit: StudyKit; roundSize: number }) 
           }}
         >
           Learn it again
-        </button>
-      </div>
+        </Button>
+      </ModeDone>
     )
   }
 
   if (!step) {
     return (
-      <div className="mode-done">
-        <h3>Round done</h3>
-        <ProgressBar levels={levels} total={pool.length} />
-        <button
+      <ModeDone title="Round done">
+        <div className="w-full max-w-md text-left">
+          <ProgressBar levels={levels} total={pool.length} />
+        </div>
+        <Button
           type="button"
-          className="primary"
           onClick={() => {
             setRound(buildRound(pool, levels, roundSize, missed))
             setPos(0)
@@ -66,8 +68,8 @@ export function Learn({ kit, roundSize }: { kit: StudyKit; roundSize: number }) 
           }}
         >
           Next round
-        </button>
-      </div>
+        </Button>
+      </ModeDone>
     )
   }
 
@@ -98,43 +100,42 @@ export function Learn({ kit, roundSize }: { kit: StudyKit; roundSize: number }) 
   }
 
   return (
-    <div className="learn">
+    <div className="mx-auto w-full max-w-xl space-y-4">
       <ProgressBar levels={levels} total={pool.length} />
-      <div className="learn-card">
-        <span className="card-label">
+      <div className="space-y-4 rounded-xl border bg-background p-4 sm:p-5">
+        <span className="block text-xs text-muted-foreground">
           {step.mc ? 'Choose the answer' : 'Type the answer'}
           {step.item.kind === 'term' ? ' · which term?' : step.item.kind === 'cloze' ? ' · fill the blank' : ''}
         </span>
-        <p className="learn-prompt">{step.item.prompt}</p>
+        <p className="text-lg leading-snug font-medium break-words">{step.item.prompt}</p>
 
         {step.mc ? (
-          <div className="choices">
+          <div className="grid gap-2">
             {step.mc.choices.map((c, i) => {
-              const state = !result ? '' : i === step.mc!.answer ? 'is-right' : i === result.picked ? 'is-wrong' : 'is-dim'
+              const state: ChoiceState = !result ? '' : i === step.mc!.answer ? 'is-right' : i === result.picked ? 'is-wrong' : 'is-dim'
               return (
-                <button
+                <ChoiceButton
                   key={i}
-                  type="button"
-                  className={`choice ${state}`}
+                  state={state}
+                  marker={i + 1}
                   disabled={!!result}
                   onClick={() => answer(i === step.mc!.answer ? 'right' : 'wrong', { picked: i })}
                 >
-                  <span className="choice-letter">{i + 1}</span>
                   {c}
-                </button>
+                </ChoiceButton>
               )
             })}
           </div>
         ) : (
           <form
-            className="typed"
+            className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault()
               if (result) return next()
               answer(gradeTyped(typed, step.item.answer), { typed })
             }}
           >
-            <input
+            <Input
               autoFocus
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
@@ -143,20 +144,18 @@ export function Learn({ kit, roundSize }: { kit: StudyKit; roundSize: number }) 
               aria-label="Your answer"
             />
             {!result && (
-              <div className="typed-actions">
-                <button type="submit" className="primary">
-                  Check
-                </button>
-                <button type="button" className="link" onClick={() => answer('wrong', { typed: '' })}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="submit">Check</Button>
+                <Button type="button" variant="ghost" onClick={() => answer('wrong', { typed: '' })}>
                   I don’t know
-                </button>
+                </Button>
               </div>
             )}
           </form>
         )}
 
         {result && (
-          <div className={`feedback feedback-${result.grade}`}>
+          <Feedback tone={result.grade}>
             <p>
               <strong>{result.grade === 'right' ? 'Correct.' : result.grade === 'close' ? 'Close.' : 'Not yet.'}</strong>{' '}
               {result.grade !== 'right' && (
@@ -166,17 +165,17 @@ export function Learn({ kit, roundSize }: { kit: StudyKit; roundSize: number }) 
               )}
               <Cites cites={step.item.cites} />
             </p>
-            <div className="feedback-actions">
-              <button type="button" className="primary" onClick={next} autoFocus={!!step.mc}>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" onClick={next} autoFocus={!!step.mc}>
                 Continue
-              </button>
+              </Button>
               {result.grade !== 'right' && !step.mc && (
-                <button type="button" className="link" onClick={overrideRight}>
+                <Button type="button" variant="ghost" onClick={overrideRight}>
                   I was right
-                </button>
+                </Button>
               )}
             </div>
-          </div>
+          </Feedback>
         )}
       </div>
     </div>
@@ -203,12 +202,12 @@ function ProgressBar({ levels, total }: { levels: Record<string, Level>; total: 
   const mastered = values.filter((l) => l === 2).length
   const familiar = values.filter((l) => l === 1).length
   return (
-    <div className="learn-progress" aria-label={`${mastered} of ${total} mastered`}>
-      <div className="bar">
-        <span className="bar-mastered" style={{ width: `${(mastered / total) * 100}%` }} />
-        <span className="bar-familiar" style={{ width: `${(familiar / total) * 100}%` }} />
+    <div className="space-y-1.5" aria-label={`${mastered} of ${total} mastered`}>
+      <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
+        <span className="block h-full bg-ok transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${(mastered / total) * 100}%` }} />
+        <span className="block h-full bg-foreground/30 transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${(familiar / total) * 100}%` }} />
       </div>
-      <span className="muted">
+      <span className="block text-xs text-muted-foreground">
         {mastered} mastered · {familiar} familiar · {total - mastered - familiar} to go
       </span>
     </div>

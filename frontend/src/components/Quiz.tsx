@@ -1,7 +1,11 @@
 import { useState } from 'react'
+import { RotateCcw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import type { QuizQuestion } from '../api'
 import { formatTime } from '../api'
 import { usePlayer } from '../player'
+import type { ChoiceState } from '../study/Test'
+import { ChoiceButton, EmptyNote, Feedback } from '../study/Test'
 import { Cites, ReceiptMark, useKit } from './receipts'
 
 export function Quiz({ questions }: { questions: QuizQuestion[] }) {
@@ -9,18 +13,20 @@ export function Quiz({ questions }: { questions: QuizQuestion[] }) {
   const answered = Object.keys(answers).length
   const correct = questions.filter((q, i) => answers[i] === q.answer_index).length
 
-  if (!questions.length) return <p className="empty">No quiz for this one.</p>
+  if (!questions.length) return <EmptyNote>No quiz for this one.</EmptyNote>
 
   return (
-    <div className="quiz">
-      <p className="quiz-score">
+    <div className="mx-auto w-full max-w-2xl space-y-4">
+      <p className="flex min-h-7 flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+        <span>
         {answered === 0
           ? `${questions.length} questions`
           : `${correct} of ${answered} right${answered < questions.length ? ` · ${questions.length - answered} to go` : ''}`}
+        </span>
         {answered > 0 && (
-          <button type="button" className="link" onClick={() => setAnswers({})}>
+          <Button type="button" variant="outline" size="sm" onClick={() => setAnswers({})}>
             Start over
-          </button>
+          </Button>
         )}
       </p>
       {questions.map((q, i) => (
@@ -48,34 +54,42 @@ function Question({
   const firstCite = q.cites.map((c) => blocks.get(c)).find(Boolean)
 
   return (
-    <fieldset className="question">
-      <legend>
-        <span className="q-num">{index + 1}</span>
-        {q.question}
+    <fieldset className="min-w-0 rounded-xl border bg-background p-4">
+      <legend className="float-left flex w-full items-baseline gap-2 p-0 text-[0.95rem] leading-snug font-medium">
+        <span className="shrink-0 font-mono text-xs text-muted-foreground">{index + 1}</span>
+        <span className="min-w-0 break-words">{q.question}</span>
       </legend>
-      <div className="choices">
+      <div className="clear-both grid gap-2 pt-3">
         {q.choices.map((choice, c) => {
-          const state = !done ? '' : c === q.answer_index ? 'is-right' : c === picked ? 'is-wrong' : 'is-dim'
+          const state: ChoiceState = !done ? '' : c === q.answer_index ? 'is-right' : c === picked ? 'is-wrong' : 'is-dim'
           return (
-            <button key={c} type="button" className={`choice ${state}`} disabled={done} onClick={() => onPick(c)}>
-              <span className="choice-letter">{String.fromCharCode(65 + c)}</span>
+            <ChoiceButton key={c} state={state} marker={String.fromCharCode(65 + c)} disabled={done} onClick={() => onPick(c)}>
               {choice}
-            </button>
+            </ChoiceButton>
           )
         })}
       </div>
       {done && (
-        <div className={`explanation ${wrong ? 'is-wrong' : 'is-right'}`}>
+        <Feedback tone={wrong ? 'wrong' : 'right'} className="mt-3">
           <p>
             <strong>{wrong ? 'Not quite.' : 'Right.'}</strong> {q.explanation} <Cites cites={q.cites} />
             <ReceiptMark claimId={`quiz.${index}`} />
           </p>
           {wrong && firstCite && (
-            <button type="button" className="rewatch" onClick={() => seek(Math.max(0, firstCite.start - 2))}>
-              ↺ Rewatch the part that explains it ({formatTime(firstCite.start)})
-            </button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-auto min-h-7 max-w-full py-1 whitespace-normal"
+              onClick={() => seek(Math.max(0, firstCite.start - 2))}
+            >
+              <RotateCcw className="size-4" />
+              <span>
+                Rewatch the part that explains it (<span className="font-mono">{formatTime(firstCite.start)}</span>)
+              </span>
+            </Button>
           )}
-        </div>
+        </Feedback>
       )}
     </fieldset>
   )
