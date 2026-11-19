@@ -22,6 +22,8 @@ AI study tools are everywhere, and they share two problems: you can't tell when 
 
 **Test prep:** the dashboard lists tests and quizzes separately from homework. Open one and it gets its own study space with a countdown: add your notes, slides, readings and lectures, then work with the chat. Ask it for flashcards or a practice test and it saves a set you can study in Flashcards, Learn or Test mode and export to Anki, Quizlet or a spreadsheet. Every card and question links to the passage it came from.
 
+**Study plans:** give a notebook a test date (it comes from Canvas for a test, or set it yourself) and Rewind builds a day-by-day plan back from that date: a cold practice test first, each source learned over the first half of the time, cards reviewed on widening gaps, a practice test mid-way, a final test the day before, and only light review on the day. Each task is 5 to 25 minutes and starts with one click. The home page shows today's tasks across all your tests, and a missed day adds at most a few tasks rather than a pile.
+
 **MCP server:** `rewind mcp` lets Claude or any MCP client list your notebooks, read a source's notes, search your transcripts and documents, and see upcoming Canvas work.
 
 **Chat with your sources:** ask questions across everything in a notebook. Answers come only from your sources, and every claim carries a citation mark: a timestamp for recordings (`A 10:57`) or a page for documents (`B p.3`). Clicking one opens the source at that moment or passage.
@@ -53,6 +55,7 @@ Rewind leans on testing and spacing because the research does. A large review of
 - **Spacing makes it last.** Review schedules each card with [FSRS](https://github.com/open-spaced-repetition/fsrs4anki), the algorithm Anki uses by default, aiming at a target recall you choose (90% by default).
 - **Mixing helps.** Review interleaves cards from every lecture; Test mixes question types instead of blocking them.
 - **Explaining exposes gaps.** Explain it asks for your own words and checks them against the lecture.
+- **Plans are built on the same evidence.** A plan starts with a cold test because pretesting helps you remember what it asked about ([St. Hilaire et al., 2023](https://doi.org/10.3758/s13423-023-02353-8)); brings cards back on several days because recalling correctly and then again later raised exam scores by at least ten percentage points in classroom experiments ([Janes et al., 2020](https://doi.org/10.1002/acp.3699)); and widens the gap between reviews when the test is further away ([Cepeda et al., 2008](https://pubmed.ncbi.nlm.nih.gov/19076480/)). The plan is rule-based, with no model call.
 - **Feedback comes with the source.** Every answer links to the moment in the recording, so a wrong answer turns into a 20-second rewatch rather than a guess.
 
 ## How it works
@@ -150,7 +153,7 @@ Tools: `list_notebooks`, `get_notes`, `search_sources`, `upcoming_assignments`. 
 cd backend && uv run pytest
 ```
 
-The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, kit generation (parallel parts, empty-list retry, options in the prompt), FSRS scheduling (interleaving, daily new-card limits, the midnight reset), settings validation, Anki/TSV/CSV/Markdown exports (the `.apkg` is opened and its notes read back), explain-mode citation filtering, and notebooks (creation, adoption of older sources, deletion), PDF, web and text sources, the Canvas connection against a fake Canvas (bad tokens, non-Canvas addresses, the token never being returned, due-date ordering, course notebooks), the MCP tools, study sets made through chat tools (validation, retry on bad input, exports, prep notebooks per test), grounded chat (streaming, saved history, the cached sources block, failures mid-stream), and the full API flow: upload → transcribe → kit → receipts, failure and retry, regeneration with new options, range requests for media, and deletion. CI runs them and builds the frontend on every push.
+The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, kit generation (parallel parts, empty-list retry, options in the prompt), FSRS scheduling (interleaving, daily new-card limits, the midnight reset), settings validation, Anki/TSV/CSV/Markdown exports (the `.apkg` is opened and its notes read back), explain-mode citation filtering, and notebooks (creation, adoption of older sources, deletion), PDF, web and text sources, the Canvas connection against a fake Canvas (bad tokens, non-Canvas addresses, the token never being returned, due-date ordering, course notebooks), the MCP tools, study plans (spacing, short-notice plans, overdue handling, rebuilding without losing progress), study sets made through chat tools (validation, retry on bad input, exports, prep notebooks per test), grounded chat (streaming, saved history, the cached sources block, failures mid-stream), and the full API flow: upload → transcribe → kit → receipts, failure and retry, regeneration with new options, range requests for media, and deletion. CI runs them and builds the frontend on every push.
 
 ## Roadmap
 
@@ -158,7 +161,6 @@ The tests run offline with a fake Claude client and a fake transcriber. They cov
 - [ ] Slide sync: detect slide changes in video frames and attach slide images to notes
 - [ ] Watch-along mode: a quick question every few minutes, with a replay of the last 30 seconds on a wrong answer
 - [ ] Topic explorer: type a topic, get a path of real, checked resources
-- [ ] A day-by-day study plan built back from each test date
 - [ ] Practice tests from an uploaded past test or study guide, matching its format
 - [ ] A blind check of generated questions (drop any that can be answered from the wording alone) and difficulty measured from your answers
 - [ ] Spaced review of sets made in chat, spaced by the test date

@@ -29,6 +29,7 @@ export function ChatPanel({
   refreshKey,
   prep = false,
   onSetsChanged,
+  request,
 }: {
   notebookId: string
   sourceCount: number
@@ -36,6 +37,8 @@ export function ChatPanel({
   /** This notebook is for one test: suggest test-prep prompts. */
   prep?: boolean
   onSetsChanged?: () => void
+  /** Ask this on the student's behalf (from a study-plan task). A new `n` sends it again. */
+  request?: { prompt: string; n: number }
 }) {
   const [state, setState] = useState<ChatState | null>(null)
   const [draft, setDraft] = useState('')
@@ -70,6 +73,15 @@ export function ChatPanel({
       setPending(null)
     }
   }
+
+  const lastRequest = useRef(0)
+  useEffect(() => {
+    if (request && request.n !== lastRequest.current && state) {
+      lastRequest.current = request.n
+      void ask(request.prompt)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, state])
 
   const messages: ChatMessage[] = [
     ...(state?.messages ?? []),

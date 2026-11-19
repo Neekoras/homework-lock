@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+from datetime import date, datetime
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,7 @@ from .ingest import IngestError, Transcriber, WhisperTranscriber, media_type_for
 from .options import SETTINGS_KEY, GenerationOptions, load_user_settings
 from .options import Settings as UserSettings
 from .pipeline import Pipeline
+from .plan import build_plan, local_date, plan_view
 
 MAX_UPLOAD_BYTES = 2 * 1024**3  # 2 GB
 
@@ -68,6 +71,16 @@ class NotebookIn(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     canvas_course_id: str | None = Field(None, max_length=40)
     canvas_item: CanvasItemIn | None = None
+
+
+class NotebookPatch(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=120)
+    # An ISO date-time for the test this notebook is for; an empty string clears it.
+    due_at: str | None = Field(None, max_length=40)
+
+
+class TaskDoneIn(BaseModel):
+    done: bool
 
 
 class CanvasConnectIn(BaseModel):
@@ -297,10 +310,77 @@ def create_app(
         raise HTTPException(422, "format must be anki, tsv or csv")
 
     @app.patch("/api/notebooks/{notebook_id}")
-    def rename_notebook(notebook_id: str, body: NotebookIn) -> dict:
+    def update_notebook(notebook_id: str, body: NotebookPatch) -> dict:
         notebook_or_404(notebook_id)
-        db.rename_notebook(notebook_id, body.title.strip())
+        if body.title:
+            db.rename_notebook(notebook_id, body.title.strip())
+        if body.due_at is not None:
+            due = body.due_at.strip() or None
+            if due:
+                try:
+                    datetime.fromisoformat(due.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise HTTPException(422, "That isn't a date and time.") from exc
+            db.set_notebook_due(notebook_id, due)
         return public_notebook(db.get_notebook(notebook_id))
+
+    # -- study plan ----------------------------------------------------------------
+
+    def plan_sources(notebook_id: str) -> list[dict]:
+        sources = sorted(db.list_sources(notebook_id), key=lambda s: s["created_at"])
+        return [{"id": s["id"], "title": (s.get("kit") or {}).get("title") or s["title"], "status": s["status"]} for s in sources]
+
+    def ensure_plan(notebook: dict, rebuild: bool = False) -> dict | None:
+        """The stored plan, building it the first time. Rebuilding keeps what was already ticked off."""
+        if not notebook.get("due_at"):
+            return None
+        plan = db.get_plan(notebook["id"])
+        if plan is None or rebuild:
+            tasks = build_plan(notebook["due_at"], plan_sources(notebook["id"]), date.today())
+            kept = [t for t in (plan or {}).get("done", []) if t in {x["id"] for x in tasks}]
+            plan = {"tasks": tasks, "done": kept, "built_at": time.time()}
+            db.save_plan(notebook["id"], plan)
+        return plan
+
+    @app.get("/api/notebooks/{notebook_id}/plan")
+    def get_plan(notebook_id: str) -> dict:
+        plan = ensure_plan(notebook_or_404(notebook_id))
+        if plan is None:
+            raise HTTPException(409, "Set a test date to get a study plan.")
+        return plan_view(plan, date.today())
+
+    @app.post("/api/notebooks/{notebook_id}/plan/rebuild")
+    def rebuild_plan(notebook_id: str) -> dict:
+        plan = ensure_plan(notebook_or_404(notebook_id), rebuild=True)
+        if plan is None:
+            raise HTTPException(409, "Set a test date to get a study plan.")
+        return plan_view(plan, date.today())
+
+    @app.post("/api/notebooks/{notebook_id}/plan/tasks/{task_id}")
+    def set_task_done(notebook_id: str, task_id: str, body: TaskDoneIn) -> dict:
+        plan = ensure_plan(notebook_or_404(notebook_id))
+        if plan is None or task_id not in {t["id"] for t in plan["tasks"]}:
+            raise HTTPException(404, "Task not found.")
+        done = [t for t in plan.get("done", []) if t != task_id] + ([task_id] if body.done else [])
+        plan["done"] = done
+        db.save_plan(notebook_id, plan)
+        return plan_view(plan, date.today())
+
+    @app.get("/api/plan/today")
+    def plan_today() -> list[dict]:
+        """What to do today across every test: each notebook's next few open tasks."""
+        out = []
+        for notebook in db.list_notebooks():
+            plan = ensure_plan(notebook)
+            if plan is None or local_date(notebook["due_at"]) < date.today():
+                continue  # no test date, or the test has already happened
+            view = plan_view(plan, date.today())
+            wanted = set(view["today_ids"])
+            for task in view["tasks"]:
+                if task["id"] in wanted:
+                    out.append({**task, "notebook_id": notebook["id"], "notebook_title": notebook["title"], "due_at": notebook["due_at"]})
+        out.sort(key=lambda t: (t["due_at"], t["day"]))
+        return out
 
     @app.delete("/api/notebooks/{notebook_id}", status_code=204)
     def delete_notebook(notebook_id: str) -> None:

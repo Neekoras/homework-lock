@@ -84,6 +84,7 @@ MIGRATIONS = [
     ("notebooks", "canvas_item_id", "TEXT"),
     ("notebooks", "due_at", "TEXT"),
     ("notebooks", "course_name", "TEXT"),
+    ("notebooks", "plan_json", "TEXT"),  # the study plan for this notebook's test: tasks plus which are done
 ]
 
 _JSON_FIELDS = {"blocks_json": "blocks", "kit_json": "kit", "receipts_json": "receipts", "options_json": "options"}
@@ -143,19 +144,46 @@ class Database:
             self._conn.commit()
         return notebook
 
+    @staticmethod
+    def _notebook_row(row: sqlite3.Row) -> dict:
+        data = dict(row)
+        data["has_plan"] = bool(data.pop("plan_json", None))
+        return data
+
     def get_notebook(self, notebook_id: str) -> dict | None:
         with self._lock:
             row = self._conn.execute("SELECT * FROM notebooks WHERE id = ?", (notebook_id,)).fetchone()
-        return dict(row) if row else None
+        return self._notebook_row(row) if row else None
 
     def list_notebooks(self) -> list[dict]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM notebooks ORDER BY updated_at DESC").fetchall()
-        return [dict(r) for r in rows]
+        return [self._notebook_row(r) for r in rows]
 
     def rename_notebook(self, notebook_id: str, title: str) -> None:
         with self._lock:
             self._conn.execute("UPDATE notebooks SET title = ?, updated_at = ? WHERE id = ?", (title, time.time(), notebook_id))
+            self._conn.commit()
+
+    def set_notebook_due(self, notebook_id: str, due_at: str | None) -> None:
+        with self._lock:
+            # A new date means a new plan; the old one no longer fits.
+            self._conn.execute(
+                "UPDATE notebooks SET due_at = ?, plan_json = NULL, updated_at = ? WHERE id = ?",
+                (due_at, time.time(), notebook_id),
+            )
+            self._conn.commit()
+
+    def get_plan(self, notebook_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT plan_json FROM notebooks WHERE id = ?", (notebook_id,)).fetchone()
+        return json.loads(row[0]) if row and row[0] else None
+
+    def save_plan(self, notebook_id: str, plan: dict | None) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE notebooks SET plan_json = ? WHERE id = ?", (json.dumps(plan) if plan else None, notebook_id)
+            )
             self._conn.commit()
 
     def touch_notebook(self, notebook_id: str) -> None:

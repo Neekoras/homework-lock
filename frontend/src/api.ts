@@ -285,6 +285,39 @@ export interface Notebook {
   review_today: number
 }
 
+export type PlanAction =
+  | { type: 'ask'; prompt: string }
+  | { type: 'source'; source_id: string }
+  | { type: 'review' }
+  | { type: 'add' }
+
+export interface PlanTask {
+  id: string
+  day: string // YYYY-MM-DD
+  kind: string
+  title: string
+  detail: string
+  minutes: number
+  action: PlanAction
+  done: boolean
+  overdue: boolean
+}
+
+export interface StudyPlan {
+  tasks: PlanTask[]
+  today: string
+  done_count: number
+  total: number
+  /** The few open tasks to do today (older missed ones first), so a missed day doesn't become a wall. */
+  today_ids: string[]
+}
+
+export interface TodayTask extends PlanTask {
+  notebook_id: string
+  notebook_title: string
+  due_at: string
+}
+
 export interface NotebookDetail extends Notebook {
   sources: SourceSummary[]
   sets: StudySetSummary[]
@@ -349,6 +382,13 @@ export const api = {
   disconnectCanvas: () => request<void>('/api/canvas', { method: 'DELETE' }),
   canvasDashboard: (refresh = false) => request<CanvasDashboard>(`/api/canvas/dashboard${refresh ? '?refresh=true' : ''}`),
   renameNotebook: (id: string, title: string) => request<Notebook>(`/api/notebooks/${id}`, json('PATCH', { title })),
+  /** Set or clear ('') the date of the test this notebook is for. */
+  setNotebookDue: (id: string, dueAt: string) => request<Notebook>(`/api/notebooks/${id}`, json('PATCH', { due_at: dueAt })),
+  plan: (id: string) => request<StudyPlan>(`/api/notebooks/${id}/plan`),
+  rebuildPlan: (id: string) => request<StudyPlan>(`/api/notebooks/${id}/plan/rebuild`, { method: 'POST' }),
+  setTaskDone: (id: string, taskId: string, done: boolean) =>
+    request<StudyPlan>(`/api/notebooks/${id}/plan/tasks/${encodeURIComponent(taskId)}`, json('POST', { done })),
+  planToday: () => request<TodayTask[]>('/api/plan/today'),
   deleteNotebook: (id: string) => request<void>(`/api/notebooks/${id}`, { method: 'DELETE' }),
   chat: (notebookId: string) => request<ChatState>(`/api/notebooks/${notebookId}/chat`),
   clearChat: (notebookId: string) => request<void>(`/api/notebooks/${notebookId}/chat`, { method: 'DELETE' }),

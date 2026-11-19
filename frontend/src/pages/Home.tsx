@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Circle, CircleAlert, CircleCheck, FileText, Globe, Mic, NotebookPen, Plus, RefreshCw, Video } from 'lucide-react'
-import type { CanvasDashboard, CanvasItem, CanvasStatus, Notebook, SourceKind } from '../api'
+import type { CanvasDashboard, CanvasItem, CanvasStatus, Notebook, SourceKind, TodayTask } from '../api'
 import { api } from '../api'
 import { ConnectCanvasDialog } from '../components/ConnectCanvasDialog'
+import { TaskRow } from '../components/StudyPlan'
 import { useShell } from '../shell/AppShell'
 import { go } from '../shell/route'
 import EmptyState from '@/components/arc/empty-state/empty-state'
@@ -29,6 +30,12 @@ export function Home() {
   const [work, setWork] = useState<CanvasDashboard | null>(null)
   const [workError, setWorkError] = useState<string | null>(null)
   const [loadingWork, setLoadingWork] = useState(false)
+  const [todayTasks, setTodayTasks] = useState<TodayTask[]>([])
+
+  const loadToday = useCallback(() => {
+    api.planToday().then(setTodayTasks, () => undefined)
+  }, [])
+  useEffect(loadToday, [loadToday])
 
   useEffect(() => {
     const onHash = () => window.location.hash.includes('new=1') && setCreating(true)
@@ -98,6 +105,23 @@ export function Home() {
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <div className="space-y-4">
+          {todayTasks.length > 0 && (
+            <WorkCard title="Do today" hint="Small steps from your study plans. Click one to start it.">
+              <ul className="p-1.5">
+                {todayTasks.map((t) => (
+                  <TaskRow
+                    key={`${t.notebook_id}:${t.id}`}
+                    task={t}
+                    today={new Date().toLocaleDateString('en-CA')}
+                    label={t.notebook_title}
+                    showDay={t.overdue}
+                    onToggle={(task) => void api.setTaskDone(t.notebook_id, task.id, !task.done).then(loadToday)}
+                    onAction={() => go(`#/n/${t.notebook_id}`)}
+                  />
+                ))}
+              </ul>
+            </WorkCard>
+          )}
           {!canvas ? (
             <WorkCard title="Tests and quizzes">
               <div className="space-y-2 p-4">
