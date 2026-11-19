@@ -78,6 +78,8 @@ export function NotebookPage({ id }: { id: string }) {
         }}
       />
 
+      {notebook.canvas_item_id && <PrepBanner notebook={notebook} />}
+
       <div className="xl:hidden">
         <div className="arc-scope">
         <SegmentedControl
@@ -99,7 +101,13 @@ export function NotebookPage({ id }: { id: string }) {
           <SourcesPanel notebook={notebook} onAdd={() => setAdding(true)} onChanged={changed} />
         </div>
         <div className={cn('min-h-0', panel !== 'chat' && 'hidden xl:block')}>
-          <ChatPanel notebookId={id} sourceCount={notebook.source_count} refreshKey={chatKey} />
+          <ChatPanel
+            notebookId={id}
+            sourceCount={notebook.source_count}
+            refreshKey={chatKey}
+            prep={!!notebook.canvas_item_id}
+            onSetsChanged={load}
+          />
         </div>
         <div className={cn('min-h-0', panel !== 'studio' && 'hidden xl:block')}>
           <StudioPanel notebook={notebook} />
@@ -107,6 +115,26 @@ export function NotebookPage({ id }: { id: string }) {
       </div>
 
       <AddSourceDialog notebookId={id} open={adding} onOpenChange={setAdding} onAdded={changed} />
+    </div>
+  )
+}
+
+/** For a notebook made to prepare for one test: what it's for and how long is left. */
+function PrepBanner({ notebook }: { notebook: NotebookDetail }) {
+  const due = notebook.due_at ? new Date(notebook.due_at) : null
+  const days = due ? Math.ceil((due.getTime() - Date.now()) / 86_400_000) : null
+  const when =
+    days == null ? null : days < 0 ? 'Already passed' : days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-background px-3 py-2 text-sm">
+      <span className="font-medium">Test prep</span>
+      {notebook.course_name && <span className="text-muted-foreground">{notebook.course_name}</span>}
+      {due && (
+        <span className={cn('ml-auto font-mono text-xs', days != null && days <= 1 ? 'text-bad' : 'text-muted-foreground')}>
+          {when} · {due.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}{' '}
+          {due.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+        </span>
+      )}
     </div>
   )
 }
@@ -268,6 +296,27 @@ function StudioPanel({ notebook }: { notebook: NotebookDetail }) {
             <GraduationCap /> Review now
           </Button>
         </div>
+
+        {notebook.sets.length > 0 && (
+          <div>
+            <h3 className="px-1 pb-1 text-xs font-medium text-muted-foreground">Made in chat</h3>
+            <ul className="space-y-1">
+              {notebook.sets.map((x) => (
+                <li key={x.id}>
+                  <a
+                    href={`#/set/${x.id}`}
+                    className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm text-foreground no-underline hover:border-foreground/40"
+                  >
+                    <span className="line-clamp-1 font-medium">{x.title}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {x.count} {x.kind === 'test' ? 'questions' : 'cards'}
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div>
           <h3 className="px-1 pb-1 text-xs font-medium text-muted-foreground">Study kits</h3>

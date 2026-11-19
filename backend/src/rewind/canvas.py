@@ -31,6 +31,14 @@ TYPE_LABELS = {
 }
 
 
+# Graded work that students prepare for, as opposed to homework they complete.
+_TEST_WORDS = re.compile(r"\b(test|exam|quiz|midterm|final|assessment|frq|unit\s+\d+\s+(test|exam))\b", re.I)
+
+
+def is_test(kind: str | None, title: str) -> bool:
+    return kind == "quiz" or bool(_TEST_WORDS.search(title or ""))
+
+
 class CanvasError(Exception):
     """A problem the student can act on (bad address, bad token, Canvas down)."""
 
@@ -121,9 +129,11 @@ def normalize_item(item: dict, base_url: str) -> dict:
     if url.startswith("/"):
         url = base_url + url
     kind = item.get("plannable_type")
+    title = plannable.get("title") or plannable.get("name") or "Untitled"
     return {
         "id": f"{kind}-{item.get('plannable_id')}",
-        "title": plannable.get("title") or plannable.get("name") or "Untitled",
+        "title": title,
+        "is_test": is_test(kind, title),
         "type": kind,
         "type_label": TYPE_LABELS.get(kind, "Item"),
         "course_id": str(item["course_id"]) if item.get("course_id") else None,

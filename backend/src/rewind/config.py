@@ -16,6 +16,9 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: Path(_env("REWIND_DATA_DIR", "./data")).resolve())
     # Claude model used to write the study kit and to check its receipts.
     model: str = field(default_factory=lambda: _env("REWIND_MODEL", "claude-opus-5-5"))
+    # Model for notebook chat and the study sets it makes. Sonnet keeps chat fast and cheap.
+    chat_model: str = field(default_factory=lambda: _env("REWIND_CHAT_MODEL", "claude-sonnet-5-5"))
+    chat_effort: str = field(default_factory=lambda: _env("REWIND_CHAT_EFFORT", "medium"))
     generate_effort: str = field(default_factory=lambda: _env("REWIND_GENERATE_EFFORT", "medium"))
     verify_effort: str = field(default_factory=lambda: _env("REWIND_VERIFY_EFFORT", "low"))
     # faster-whisper model size: tiny, base, small, medium, large-v3, ...

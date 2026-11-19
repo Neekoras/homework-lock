@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Circle, CircleAlert, CircleCheck, FileText, Globe, Mic, NotebookPen, Plus, RefreshCw, Video } from 'lucide-react'
 import type { CanvasDashboard, CanvasItem, CanvasStatus, Notebook, SourceKind } from '../api'
 import { api } from '../api'
@@ -58,6 +59,16 @@ export function Home() {
   const missing = open.filter((i) => groupOf(i) === 'Overdue').length
   const thisWeek = open.filter((i) => ['Today', 'Tomorrow', 'This week'].includes(groupOf(i))).length
 
+  const tests = work?.items.filter((i) => i.is_test) ?? []
+  const homework = work?.items.filter((i) => !i.is_test) ?? []
+
+  const prepFor = async (item: CanvasItem) => {
+    if (item.prep_notebook_id) return go(`#/n/${item.prep_notebook_id}`)
+    const nb = await api.prepNotebook(item)
+    refresh()
+    go(`#/n/${nb.id}`)
+  }
+
   const studyFor = async (courseId: string | null, courseName: string | null, notebookId: string | null) => {
     if (notebookId) return go(`#/n/${notebookId}`)
     const nb = await api.createNotebook(courseName ?? 'New notebook', courseId ?? undefined)
@@ -86,46 +97,71 @@ export function Home() {
       </header>
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]">
-        <section className="rounded-xl border bg-background" aria-label="Homework">
-          <div className="flex items-center justify-between border-b px-4 py-2.5">
-            <h2 className="font-heading text-base font-semibold tracking-tight">Homework</h2>
-            {canvas?.connected && (
-              <Button variant="ghost" size="sm" disabled={loadingWork} onClick={() => loadWork(true)}>
-                <RefreshCw className={loadingWork ? 'animate-spin' : ''} /> Refresh
-              </Button>
-            )}
-          </div>
+        <div className="space-y-4">
           {!canvas ? (
-            <div className="space-y-2 p-4">
-              <Skeleton className="h-10" />
-              <Skeleton className="h-10" />
-            </div>
+            <WorkCard title="Tests and quizzes">
+              <div className="space-y-2 p-4">
+                <Skeleton className="h-10" />
+                <Skeleton className="h-10" />
+              </div>
+            </WorkCard>
           ) : !canvas.connected ? (
-            <div className="space-y-3 p-5">
-              <p className="text-sm">
-                Connect Canvas to see every assignment, quiz and due date here, with a one-click way to study for each.
-              </p>
-              <Button onClick={() => setConnecting(true)}>Connect Canvas</Button>
-            </div>
+            <WorkCard title="Tests and homework">
+              <div className="space-y-3 p-5">
+                <p className="text-sm">
+                  Connect Canvas to see every test, quiz and assignment here. Click a test to open a study space for it.
+                </p>
+                <Button onClick={() => setConnecting(true)}>Connect Canvas</Button>
+              </div>
+            </WorkCard>
           ) : workError ? (
-            <div className="space-y-2 p-5">
-              <p className="text-sm text-bad">{workError}</p>
-              <Button variant="outline" size="sm" onClick={() => loadWork(true)}>
-                Try again
-              </Button>
-            </div>
+            <WorkCard title="Tests and homework">
+              <div className="space-y-2 p-5">
+                <p className="text-sm text-bad">{workError}</p>
+                <Button variant="outline" size="sm" onClick={() => loadWork(true)}>
+                  Try again
+                </Button>
+              </div>
+            </WorkCard>
           ) : !work ? (
-            <div className="space-y-2 p-4">
-              <Skeleton className="h-10" />
-              <Skeleton className="h-10" />
-              <Skeleton className="h-10" />
-            </div>
-          ) : work.items.length === 0 ? (
-            <p className="p-5 text-sm text-muted-foreground">Nothing due in the next four weeks.</p>
+            <WorkCard title="Tests and quizzes">
+              <div className="space-y-2 p-4">
+                <Skeleton className="h-10" />
+                <Skeleton className="h-10" />
+                <Skeleton className="h-10" />
+              </div>
+            </WorkCard>
           ) : (
-            <HomeworkList items={work.items} onStudy={(i) => void studyFor(i.course_id, i.course, i.notebook_id)} />
+            <>
+              <WorkCard
+                title="Tests and quizzes"
+                hint="Open one to gather your material and practice for it."
+                action={
+                  <Button variant="ghost" size="sm" disabled={loadingWork} onClick={() => loadWork(true)}>
+                    <RefreshCw className={loadingWork ? 'animate-spin' : ''} /> Refresh
+                  </Button>
+                }
+              >
+                {tests.length === 0 ? (
+                  <p className="p-5 text-sm text-muted-foreground">No tests or quizzes in the next four weeks.</p>
+                ) : (
+                  <WorkList items={tests} actionLabel={(i) => (i.prep_notebook_id ? 'Open prep' : 'Prep')} primary onAction={(i) => void prepFor(i)} />
+                )}
+              </WorkCard>
+              <WorkCard title="Homework">
+                {homework.length === 0 ? (
+                  <p className="p-5 text-sm text-muted-foreground">No homework due in the next four weeks.</p>
+                ) : (
+                  <WorkList
+                    items={homework}
+                    actionLabel={() => 'Study'}
+                    onAction={(i) => void studyFor(i.course_id, i.course, i.notebook_id)}
+                  />
+                )}
+              </WorkCard>
+            </>
           )}
-        </section>
+        </div>
 
         <aside className="space-y-4">
           <a
@@ -240,7 +276,32 @@ function dueLabel(item: CanvasItem, group: Group): string {
   return `${day} ${time}`
 }
 
-function HomeworkList({ items, onStudy }: { items: CanvasItem[]; onStudy: (item: CanvasItem) => void }) {
+function WorkCard({ title, hint, action, children }: { title: string; hint?: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border bg-background" aria-label={title}>
+      <div className="flex items-center justify-between gap-3 border-b px-4 py-2.5">
+        <div>
+          <h2 className="font-heading text-base font-semibold tracking-tight">{title}</h2>
+          {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function WorkList({
+  items,
+  actionLabel,
+  onAction,
+  primary,
+}: {
+  items: CanvasItem[]
+  actionLabel: (item: CanvasItem) => string
+  onAction: (item: CanvasItem) => void
+  primary?: boolean
+}) {
   const grouped = GROUPS.map((g) => [g, items.filter((i) => groupOf(i) === g)] as const).filter(([, list]) => list.length)
   return (
     <div className="divide-y">
@@ -283,9 +344,9 @@ function HomeworkList({ items, onStudy }: { items: CanvasItem[]; onStudy: (item:
                   <span className={cn('hidden shrink-0 font-mono text-xs sm:inline', group === 'Overdue' ? 'text-bad' : 'text-muted-foreground')}>
                     {dueLabel(item, group)}
                   </span>
-                  {item.course_id && !done && (
-                    <Button variant="outline" size="sm" className="shrink-0" onClick={() => onStudy(item)}>
-                      Study
+                  {(primary || item.course_id) && !done && (
+                    <Button variant={primary ? 'default' : 'outline'} size="sm" className="shrink-0" onClick={() => onAction(item)}>
+                      {actionLabel(item)}
                     </Button>
                   )}
                 </li>

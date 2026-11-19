@@ -55,9 +55,19 @@ class TextIn(BaseModel):
     notebook_id: str | None = None
 
 
+class CanvasItemIn(BaseModel):
+    """The Canvas test or quiz a prep notebook is for."""
+
+    id: str = Field(min_length=1, max_length=80)
+    due_at: str | None = Field(None, max_length=40)
+    course: str | None = Field(None, max_length=200)
+    course_id: str | None = Field(None, max_length=40)
+
+
 class NotebookIn(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     canvas_course_id: str | None = Field(None, max_length=40)
+    canvas_item: CanvasItemIn | None = None
 
 
 class CanvasConnectIn(BaseModel):
@@ -171,6 +181,13 @@ def create_app(
 
     @app.post("/api/notebooks", status_code=201)
     def create_notebook(body: NotebookIn) -> dict:
+        if body.canvas_item:  # one prep notebook per Canvas test: reuse it if it exists
+            for existing in db.list_notebooks():
+                if existing.get("canvas_item_id") == body.canvas_item.id:
+                    return public_notebook(existing)
+            item = body.canvas_item
+            created = db.create_notebook(body.title.strip(), None, item.id, item.due_at, item.course)
+            return public_notebook(created, [])
         if body.canvas_course_id:  # one notebook per Canvas course: reuse it if it exists
             for existing in db.list_notebooks():
                 if existing.get("canvas_course_id") == body.canvas_course_id:
@@ -202,11 +219,16 @@ def create_app(
             data = canvas.dashboard(refresh=refresh)
         except CanvasError as exc:
             raise HTTPException(502, str(exc)) from exc
-        by_course = {n["canvas_course_id"]: n["id"] for n in db.list_notebooks() if n.get("canvas_course_id")}
+        notebooks = db.list_notebooks()
+        by_course = {n["canvas_course_id"]: n["id"] for n in notebooks if n.get("canvas_course_id")}
+        by_item = {n["canvas_item_id"]: n["id"] for n in notebooks if n.get("canvas_item_id")}
         return {
             **data,
             "courses": [{**c, "notebook_id": by_course.get(c["id"])} for c in data["courses"]],
-            "items": [{**i, "notebook_id": by_course.get(i["course_id"])} for i in data["items"]],
+            "items": [
+                {**i, "notebook_id": by_course.get(i["course_id"]), "prep_notebook_id": by_item.get(i["id"])}
+                for i in data["items"]
+            ],
         }
 
     @app.get("/api/notebooks/{notebook_id}")
@@ -216,7 +238,63 @@ def create_app(
         letters = {e["source"]["id"]: e["letter"] for e in chat_mod.chat_sources(sources)}
         out = public_notebook(notebook, sources)
         out["sources"] = [{**public_source(s), "letter": letters.get(s["id"])} for s in sources]
+        out["sets"] = [set_summary(x) for x in db.list_study_sets(notebook_id)]
         return out
+
+    # -- study sets made in chat ---------------------------------------------------
+
+    def set_summary(study_set: dict) -> dict:
+        return {k: study_set[k] for k in ("id", "notebook_id", "kind", "title", "created_at")} | {"count": len(study_set["items"])}
+
+    def set_or_404(set_id: str) -> dict:
+        study_set = db.get_study_set(set_id)
+        if study_set is None:
+            raise HTTPException(404, "Study set not found.")
+        return study_set
+
+    def set_refs(study_set: dict) -> dict:
+        """Where each cited passage is, keyed "source_id:block_id", so the UI and exports can link to it."""
+        sources: dict[str, dict | None] = {}
+        refs: dict[str, dict] = {}
+        for item in study_set["items"]:
+            for cite in item.get("cites", []):
+                sid = cite["source_id"]
+                if sid not in sources:
+                    sources[sid] = db.get_source(sid)
+                source = sources[sid]
+                block = next((b for b in (source or {}).get("blocks") or [] if b["id"] == cite["block_id"]), None)
+                if source and block:
+                    refs[f"{sid}:{cite['block_id']}"] = {
+                        **block,
+                        "source_id": sid,
+                        "source_title": (source.get("kit") or {}).get("title") or source["title"],
+                        "youtube_id": source.get("youtube_id"),
+                    }
+        return refs
+
+    @app.get("/api/sets/{set_id}")
+    def get_set(set_id: str) -> dict:
+        study_set = set_or_404(set_id)
+        notebook = db.get_notebook(study_set["notebook_id"])
+        return {**study_set, "refs": set_refs(study_set), "notebook_title": notebook["title"] if notebook else None}
+
+    @app.delete("/api/sets/{set_id}", status_code=204)
+    def delete_set(set_id: str) -> None:
+        set_or_404(set_id)
+        db.delete_study_set(set_id)
+
+    @app.get("/api/sets/{set_id}/export")
+    def export_set(set_id: str, format: str = "anki") -> Response:
+        study_set = set_or_404(set_id)
+        refs = set_refs(study_set)
+        name = exports._slug(study_set["title"])
+        if format == "anki":
+            return download(exports.set_anki_package(study_set, refs), f"{name}.apkg", "application/octet-stream")
+        if format == "tsv":
+            return download(exports.set_tsv(study_set), f"{name}.txt", "text/plain; charset=utf-8")
+        if format == "csv":
+            return download(exports.set_csv(study_set, refs), f"{name}.csv", "text/csv; charset=utf-8")
+        raise HTTPException(422, "format must be anki, tsv or csv")
 
     @app.patch("/api/notebooks/{notebook_id}")
     def rename_notebook(notebook_id: str, body: NotebookIn) -> dict:
@@ -242,6 +320,7 @@ def create_app(
         entries = chat_mod.chat_sources(db.list_sources(notebook_id))
         return {
             "messages": db.get_chat(notebook_id),
+            "sets": {x["id"]: set_summary(x) for x in db.list_study_sets(notebook_id)},
             # What the UI needs to turn [A:S12] into a link: where each cited block is.
             "sources": {
                 e["letter"]: {
@@ -279,7 +358,11 @@ def create_app(
         def generate():
             answer = ""
             try:
-                for piece in chat_mod.stream_answer(client, settings.model, settings.verify_effort, entries, history):
+                titles = {x["id"]: x["title"] for x in db.list_study_sets(notebook_id)}
+                save = lambda kind, title, items: db.create_study_set(notebook_id, kind, title, items)  # noqa: E731
+                for piece in chat_mod.stream_answer(
+                    client, settings.chat_model, settings.chat_effort, entries, history, save, titles
+                ):
                     answer += piece
                     yield piece
             except Exception:  # noqa: BLE001 - the stream has started, so report in-band
@@ -287,6 +370,7 @@ def create_app(
                 note = "\n\n[Couldn't finish this answer. Check the API key and connection, then ask again.]"
                 answer += note
                 yield note
+            answer = chat_mod.WORKING_MARKER.sub("\n\n", answer)  # progress notes aren't part of the saved answer
             if answer.strip():
                 db.save_chat(notebook_id, history + [{"role": "assistant", "content": answer}])
                 db.touch_notebook(notebook_id)

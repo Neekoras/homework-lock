@@ -4,6 +4,7 @@ export type Route =
   | { page: 'home' }
   | { page: 'notebook'; id: string }
   | { page: 'source'; id: string; block: string | null }
+  | { page: 'set'; id: string }
   | { page: 'review' }
   | { page: 'settings' }
 
@@ -13,6 +14,8 @@ export function parseRoute(hash: string): Route {
   if (notebook) return { page: 'notebook', id: notebook[1] }
   const source = path.match(/^\/s\/([\w-]+)/)
   if (source) return { page: 'source', id: source[1], block: new URLSearchParams(query).get('b') }
+  const set = path.match(/^\/set\/([\w-]+)/)
+  if (set) return { page: 'set', id: set[1] }
   if (path.startsWith('/review')) return { page: 'review' }
   if (path.startsWith('/settings')) return { page: 'settings' }
   return { page: 'home' }

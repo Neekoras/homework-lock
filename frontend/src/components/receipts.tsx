@@ -13,6 +13,8 @@ interface KitCtx {
   youtubeId?: string | null
   /** For documents: scroll the reader to a passage. Recordings seek the player instead. */
   jumpToBlock?: (block: Block) => void
+  /** When set, a citation is a link (used where items cite several sources). The key is the citation string. */
+  hrefFor?: (cite: string) => string | undefined
 }
 
 export const KitContext = createContext<KitCtx>({ blocks: new Map(), receipts: {}, showReceipts: true })
@@ -26,18 +28,22 @@ export function useKit() {
  * comes from. Clicking one goes back to that moment or passage.
  */
 export function Cites({ cites }: { cites: string[] }) {
-  const { blocks, youtubeId, jumpToBlock } = useKit()
+  const { blocks, youtubeId, jumpToBlock, hrefFor } = useKit()
   const { seek, available } = usePlayer()
-  const cited = cites.map((id) => blocks.get(id)).filter((b): b is Block => Boolean(b))
+  const cited = cites.map((id) => [id, blocks.get(id)] as const).filter((pair): pair is readonly [string, Block] => Boolean(pair[1]))
   if (!cited.length) return null
 
   return (
     <span className="inline-flex flex-wrap gap-1 align-[0.08em]">
-      {cited.map((b) => {
+      {cited.map(([cite, b]) => {
         const label = locator(b)
         const tip = `“${b.text.slice(0, 180)}${b.text.length > 180 ? '…' : ''}”`
-        const mark =
-          !b.is_document && !available && youtubeId ? (
+        const href = hrefFor?.(cite)
+        const mark = href ? (
+          <a className="cite-mark" href={href}>
+            {label}
+          </a>
+        ) : !b.is_document && !available && youtubeId ? (
             <a
               className="cite-mark"
               href={`https://www.youtube.com/watch?v=${youtubeId}&t=${Math.floor(b.start)}s`}
@@ -57,7 +63,7 @@ export function Cites({ cites }: { cites: string[] }) {
             </button>
           )
         return (
-          <Tooltip key={b.id}>
+          <Tooltip key={cite}>
             <TooltipTrigger asChild>{mark}</TooltipTrigger>
             <TooltipContent className="max-w-xs text-pretty">{tip}</TooltipContent>
           </Tooltip>

@@ -20,6 +20,8 @@ AI study tools are everywhere, and they share two problems: you can't tell when 
 
 **Home dashboard with Canvas:** connect your school's Canvas (its address plus a personal access token) and the home page greets you by name and lists everything due across your classes, grouped as overdue, today, tomorrow, this week and later, with submitted work crossed off. Each item has a Study button that opens that class's notebook, creating it the first time. Rewind only reads from Canvas; the token stays in the local database and is never sent to the browser.
 
+**Test prep:** the dashboard lists tests and quizzes separately from homework. Open one and it gets its own study space with a countdown: add your notes, slides, readings and lectures, then work with the chat. Ask it for flashcards or a practice test and it saves a set you can study in Flashcards, Learn or Test mode and export to Anki, Quizlet or a spreadsheet. Every card and question links to the passage it came from.
+
 **MCP server:** `rewind mcp` lets Claude or any MCP client list your notebooks, read a source's notes, search your transcripts and documents, and see upcoming Canvas work.
 
 **Chat with your sources:** ask questions across everything in a notebook. Answers come only from your sources, and every claim carries a citation mark: a timestamp for recordings (`A 10:57`) or a page for documents (`B p.3`). Clicking one opens the source at that moment or passage.
@@ -77,6 +79,8 @@ Documents skip transcription: PDFs are read page by page with pypdf, web pages a
 
 **Notebook chat** gives each source a letter and shows the model every block as `[A:S12 4:31] text`. The model cites inline as `[A:S12]`, and the UI turns each citation into a link to that moment or passage; citations to blocks that don't exist are dropped rather than shown. A whole notebook fits in Claude's 1M-token context, so there is no retrieval step to miss things, and the sources are prompt-cached between turns.
 
+**Chat that makes study sets.** Notebook chat runs on Claude Sonnet (set `REWIND_CHAT_MODEL` to change it) with two tools, `create_flashcards` and `create_practice_test`. The tool input is validated before saving: a multiple-choice question without a valid answer, for example, goes back to the model as an error to fix, and citations to passages that don't exist are dropped. The chat is prompted as a tutor rather than an answer machine: it answers questions about the material directly, but when the student is practicing it asks one question at a time and gives a hint before the answer. That follows the evidence that unguided chatbot help raises practice scores and lowers later exam scores, while guided tutoring avoids the harm ([Bastani et al., 2025](https://www.pnas.org/doi/10.1073/pnas.2422633122)), and that feedback which explains beats feedback which only marks right or wrong ([Van der Kleij et al., 2015](https://doi.org/10.3102/0034654314564881)).
+
 **Frontend:** React 19, Tailwind v4 and shadcn/ui, with animated components from [Arc UI](https://uiarc.dev) (segmented control, confirm button, file upload, counters, empty states). The one loud color, highlighter yellow, is reserved for citations.
 
 ### Design decisions
@@ -132,6 +136,7 @@ Tools: `list_notebooks`, `get_notes`, `search_sources`, `upcoming_assignments`. 
 |---|---|---|
 | `ANTHROPIC_API_KEY` | (required) | Claude API key |
 | `REWIND_MODEL` | `claude-opus-5-5` | Model that writes the kit and checks receipts |
+| `REWIND_CHAT_MODEL` | `claude-sonnet-5-5` | Model for notebook chat and the sets it makes |
 | `REWIND_GENERATE_EFFORT` | `medium` | Effort for writing the kit |
 | `REWIND_VERIFY_EFFORT` | `low` | Effort for checking receipts |
 | `REWIND_WHISPER_MODEL` | `small` | `tiny`, `base`, `small`, `medium`, `large-v3`, … |
@@ -145,7 +150,7 @@ Tools: `list_notebooks`, `get_notes`, `search_sources`, `upcoming_assignments`. 
 cd backend && uv run pytest
 ```
 
-The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, kit generation (parallel parts, empty-list retry, options in the prompt), FSRS scheduling (interleaving, daily new-card limits, the midnight reset), settings validation, Anki/TSV/CSV/Markdown exports (the `.apkg` is opened and its notes read back), explain-mode citation filtering, and notebooks (creation, adoption of older sources, deletion), PDF, web and text sources, the Canvas connection against a fake Canvas (bad tokens, non-Canvas addresses, the token never being returned, due-date ordering, course notebooks), the MCP tools, grounded chat (streaming, saved history, the cached sources block, failures mid-stream), and the full API flow: upload → transcribe → kit → receipts, failure and retry, regeneration with new options, range requests for media, and deletion. CI runs them and builds the frontend on every push.
+The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, kit generation (parallel parts, empty-list retry, options in the prompt), FSRS scheduling (interleaving, daily new-card limits, the midnight reset), settings validation, Anki/TSV/CSV/Markdown exports (the `.apkg` is opened and its notes read back), explain-mode citation filtering, and notebooks (creation, adoption of older sources, deletion), PDF, web and text sources, the Canvas connection against a fake Canvas (bad tokens, non-Canvas addresses, the token never being returned, due-date ordering, course notebooks), the MCP tools, study sets made through chat tools (validation, retry on bad input, exports, prep notebooks per test), grounded chat (streaming, saved history, the cached sources block, failures mid-stream), and the full API flow: upload → transcribe → kit → receipts, failure and retry, regeneration with new options, range requests for media, and deletion. CI runs them and builds the frontend on every push.
 
 ## Roadmap
 
@@ -153,7 +158,10 @@ The tests run offline with a fake Claude client and a fake transcriber. They cov
 - [ ] Slide sync: detect slide changes in video frames and attach slide images to notes
 - [ ] Watch-along mode: a quick question every few minutes, with a replay of the last 30 seconds on a wrong answer
 - [ ] Topic explorer: type a topic, get a path of real, checked resources
-- [ ] Practice tests from an exam blueprint, with difficulty measured from your answers and per-topic mastery
+- [ ] A day-by-day study plan built back from each test date
+- [ ] Practice tests from an uploaded past test or study guide, matching its format
+- [ ] A blind check of generated questions (drop any that can be answered from the wording alone) and difficulty measured from your answers
+- [ ] Spaced review of sets made in chat, spaced by the test date
 - [ ] Mind maps and audio overviews
 - [ ] OCR for scanned PDFs
 - [ ] Review history and streak stats
