@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowUp, ClipboardCheck, Eraser, Layers } from 'lucide-react'
+import { ArrowUp, ClipboardCheck, Eraser, ExternalLink, Globe, Layers } from 'lucide-react'
 import type { ChatMessage, ChatSourceRef, ChatState, StudySetSummary } from '../api'
 import { api, locator } from '../api'
 import { Button } from '@/components/ui/button'
@@ -44,6 +44,8 @@ export function ChatPanel({
   const [draft, setDraft] = useState('')
   const [pending, setPending] = useState<{ question: string; answer: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Off by default: answers come only from the notebook unless the student asks to look things up.
+  const [lookup, setLookup] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
 
   const load = useCallback(() => {
@@ -63,7 +65,7 @@ export function ChatPanel({
     setError(null)
     setPending({ question, answer: '' })
     try {
-      const answer = await api.ask(notebookId, question, (soFar) => setPending({ question, answer: soFar }))
+      const answer = await api.ask(notebookId, question, (soFar) => setPending({ question, answer: soFar }), lookup)
       setState(await api.chat(notebookId))
       if (answer.includes('[[set:')) onSetsChanged?.()
     } catch (e) {
@@ -87,7 +89,8 @@ export function ChatPanel({
     ...(state?.messages ?? []),
     ...(pending ? [{ role: 'user' as const, content: pending.question }, { role: 'assistant' as const, content: pending.answer }] : []),
   ]
-  const ready = Object.keys(state?.sources ?? {}).length > 0
+  const hasSources = Object.keys(state?.sources ?? {}).length > 0
+  const ready = hasSources || lookup
 
   return (
     <section className="flex h-full min-h-0 flex-col rounded-xl border bg-background" aria-label="Chat">
@@ -112,16 +115,18 @@ export function ChatPanel({
         {messages.length === 0 && (
           <div className="mx-auto max-w-md py-6 text-center">
             <h3 className="font-heading text-lg font-semibold tracking-tight">
-              {ready ? 'Ask anything about your sources' : sourceCount ? 'Reading your sources…' : 'Add a source to start'}
+              {hasSources ? 'Ask anything about your sources' : lookup ? 'Ask anything' : sourceCount ? 'Reading your sources…' : 'Add a source to start'}
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              {ready
+              {hasSources
                 ? 'Answers come only from what you added, and every claim is marked with where it came from. You can also ask for flashcards or a practice test.'
+                : lookup
+                  ? 'Web lookup is on, so answers come from pages on the web, each linked. Add your own material to get answers from it.'
                 : sourceCount
                   ? 'Chat opens as soon as the first source is read.'
                   : 'Add a lecture, a reading or your notes, then ask questions across all of them.'}
             </p>
-            {ready && (
+            {hasSources && (
               <div className="mt-4 grid gap-2">
                 {(prep ? PREP_STARTERS : STARTERS).map((s) => (
                   <Button key={s} variant="outline" className="h-auto justify-start py-2 text-left whitespace-normal" onClick={() => void ask(s)}>
@@ -159,11 +164,30 @@ export function ChatPanel({
           void ask(draft)
         }}
       >
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant={lookup ? 'default' : 'outline'}
+              size="icon"
+              aria-pressed={lookup}
+              aria-label="Look things up on the web"
+              onClick={() => setLookup((v) => !v)}
+            >
+              <Globe />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-56 text-pretty">
+            {lookup
+              ? 'Web lookup is on: the chat can search the web for what your sources don’t cover. Click to turn off.'
+              : 'Look things up: let the chat search the web for what your sources don’t cover.'}
+          </TooltipContent>
+        </Tooltip>
         <Textarea
           value={draft}
           rows={1}
           disabled={!ready}
-          placeholder={ready ? 'Ask about your sources' : 'Add a source first'}
+          placeholder={lookup ? 'Ask anything, or look something up' : ready ? 'Ask about your sources' : 'Add a source first'}
           aria-label="Your question"
           className="max-h-40 min-h-9 resize-none"
           onChange={(e) => setDraft(e.target.value)}
@@ -184,7 +208,7 @@ export function ChatPanel({
 
 // ---- answer rendering: paragraphs, lists, bold, and [A:S12] citations ---------
 
-const INLINE = /(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`|\[[A-Z]{1,2}:S\d+\])/g
+const INLINE = /(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`|\[[A-Z]{1,2}:S\d+\]|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g
 
 function Answer({
   text,
@@ -233,6 +257,19 @@ function Answer({
       continue
     }
     const making = line.trim().match(/^\[\[making:(\w+)\]\]$/)
+    if (making && making[1] === 'search') {
+      // Shown only while searching: once the answer text arrives after it, it disappears.
+      const after = lines.slice(lines.indexOf(raw) + 1).some((l) => l.trim() && !/^\[\[making:/.test(l.trim()))
+      const alreadyShown = out.some((node) => (node as { key?: string } | null)?.key === 'searching')
+      if (!after && !alreadyShown)
+        out.push(
+          <p key="searching" className="my-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
+            <span className="size-2 animate-pulse rounded-full bg-foreground/60" />
+            Searching the web…
+          </p>,
+        )
+      continue
+    }
     if (making) {
       // Shown only while the set is being written; replaced by the card once it's saved.
       if (!text.includes('[[set:'))
@@ -266,6 +303,14 @@ function inline(text: string, sources: Record<string, ChatSourceRef>): ReactNode
     if (part.startsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>
     if (part.length > 2 && part.startsWith('*') && part.endsWith('*')) return <em key={i}>{part.slice(1, -1)}</em>
     if (part.startsWith('`')) return <code key={i} className="rounded bg-muted px-1 font-mono text-[0.85em]">{part.slice(1, -1)}</code>
+    const link = part.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/)
+    if (link)
+      return (
+        <a key={i} href={link[2]} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">
+          {link[1]}
+          <ExternalLink className="ml-0.5 inline size-3 align-[-0.05em]" aria-label="(opens the web page)" />
+        </a>
+      )
     const cite = part.match(/^\[([A-Z]{1,2}):(S\d+)\]$/)
     if (cite) return <ChatCite key={i} letter={cite[1]} blockId={cite[2]} sources={sources} />
     return <Fragment key={i}>{part}</Fragment>

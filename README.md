@@ -26,7 +26,7 @@ AI study tools are everywhere, and they share two problems: you can't tell when 
 
 **MCP server:** `rewind mcp` lets Claude or any MCP client list your notebooks, read a source's notes, search your transcripts and documents, and see upcoming Canvas work.
 
-**Chat with your sources:** ask questions across everything in a notebook. Answers come only from your sources, and every claim carries a citation mark: a timestamp for recordings (`A 10:57`) or a page for documents (`B p.3`). Clicking one opens the source at that moment or passage.
+**Chat with your sources:** ask questions across everything in a notebook. A globe button turns on web lookup for when your material doesn't cover something: the chat then searches the web, links each page it used, and keeps what it looked up apart from what your sources say. With lookup off (the default), answers come only from your sources, and every claim carries a citation mark: a timestamp for recordings (`A 10:57`) or a page for documents (`B p.3`). Clicking one opens the source at that moment or passage.
 
 **What gets written for each source:** notes by topic, key terms, flashcards, fill-in-the-blank (Anki cloze) sentences, multiple choice, true/false, written questions with model answers and key points, and **On the test**: moments the speaker or author stressed. Receipts on every item, with an overall "% backed" score.
 

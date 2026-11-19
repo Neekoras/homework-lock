@@ -121,7 +121,7 @@ def test_history_markers_and_test_detection():
     history = [{"role": "assistant", "content": "Here.\n\n[[set:abc123]]\n\nEnjoy."}, {"role": "assistant", "content": "[[set:ffff]]"}]
     out = history_for_model(history, {"abc123": "Deck"})
     assert out[0]["content"] == 'Here.\n\n(I saved the study set "Deck" here.)\n\nEnjoy.'
-    assert "untitled" in out[1]["content"]
+    assert "since deleted it" in out[1]["content"] and "untitled" not in out[1]["content"]
     assert is_test("quiz", "Chapter 3") and is_test("assignment", "Unit 4 Exam") and is_test("assignment", "Midterm")
     assert not is_test("assignment", "Lab report") and not is_test("assignment", "Protest essay")
 
@@ -142,3 +142,46 @@ def test_a_canvas_test_gets_its_own_prep_notebook(settings):
 
         again = http.get("/api/canvas/dashboard").json()["items"]
         assert next(i for i in again if i["id"] == quiz["id"])["prep_notebook_id"] == nb["id"]
+
+
+def test_web_lookup_is_opt_in_and_works_without_sources(settings):
+    messages = FakeMessages()
+    with TestClient(create_app(settings=settings, transcriber=FakeTranscriber(), client=FakeClient(messages))) as http:
+        nb, _ = notebook_with_source(http)
+        http.post(f"/api/notebooks/{nb['id']}/chat", json={"message": "what is a derivative?"})
+        plain = messages.stream_calls[-1]
+        assert "web_search" not in {t["name"] for t in plain["tools"]}
+        assert "web lookup" not in plain["system"][0]["text"]
+
+        http.post(f"/api/notebooks/{nb['id']}/chat", json={"message": "who invented calculus?", "lookup": True})
+        looked = messages.stream_calls[-1]
+        assert {t["name"] for t in looked["tools"]} == {"create_flashcards", "create_practice_test", "web_search"}
+        assert "turned on web lookup" in looked["system"][0]["text"]
+        assert looked["system"][1]["text"] == plain["system"][1]["text"]  # sources block unchanged, so it stays cached
+
+        empty = http.post("/api/notebooks", json={"title": "Empty"}).json()
+        assert http.post(f"/api/notebooks/{empty['id']}/chat", json={"message": "hi"}).status_code == 409
+        ok = http.post(f"/api/notebooks/{empty['id']}/chat", json={"message": "what is ATP?", "lookup": True})
+        assert ok.status_code == 200 and "no sources yet" in messages.stream_calls[-1]["system"][1]["text"]
+
+
+def test_a_paused_web_search_is_continued(settings):
+    from types import SimpleNamespace
+
+    from conftest import FakeStream
+
+    class Pausing(FakeMessages):
+        def stream(self, **kwargs):
+            self.stream_calls.append({**kwargs, "messages": list(kwargs["messages"])})
+            if len(self.stream_calls) == 1:
+                stream = FakeStream(["Searching. "])
+                stream.get_final_message = lambda: SimpleNamespace(stop_reason="pause_turn", content=[SimpleNamespace(type="text", text="Searching. ")])
+                return stream
+            return FakeStream(["Found it."])
+
+    messages = Pausing()
+    with TestClient(create_app(settings=settings, transcriber=FakeTranscriber(), client=FakeClient(messages))) as http:
+        nb, _ = notebook_with_source(http)
+        text = http.post(f"/api/notebooks/{nb['id']}/chat", json={"message": "look this up", "lookup": True}).text
+        assert text == "Searching. Found it."
+        assert messages.stream_calls[1]["messages"][-1]["role"] == "assistant"  # the paused turn was sent back

@@ -90,6 +90,8 @@ class CanvasConnectIn(BaseModel):
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
+    # Let the chat search the web for what the notebook's sources don't cover.
+    lookup: bool = False
 
 
 class RegenerateIn(BaseModel):
@@ -431,8 +433,8 @@ def create_app(
     def post_chat(notebook_id: str, body: ChatIn) -> StreamingResponse:
         notebook_or_404(notebook_id)
         entries = chat_mod.chat_sources(db.list_sources(notebook_id))
-        if not entries:
-            raise HTTPException(409, "Add a source to this notebook before asking questions.")
+        if not entries and not body.lookup:
+            raise HTTPException(409, "Add a source to this notebook before asking questions, or turn on web lookup.")
         history = db.get_chat(notebook_id) + [{"role": "user", "content": body.message.strip()}]
 
         def generate():
@@ -441,7 +443,7 @@ def create_app(
                 titles = {x["id"]: x["title"] for x in db.list_study_sets(notebook_id)}
                 save = lambda kind, title, items: db.create_study_set(notebook_id, kind, title, items)  # noqa: E731
                 for piece in chat_mod.stream_answer(
-                    client, settings.chat_model, settings.chat_effort, entries, history, save, titles
+                    client, settings.chat_model, settings.chat_effort, entries, history, save, titles, body.lookup
                 ):
                     answer += piece
                     yield piece

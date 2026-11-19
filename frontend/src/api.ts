@@ -393,8 +393,8 @@ export const api = {
   chat: (notebookId: string) => request<ChatState>(`/api/notebooks/${notebookId}/chat`),
   clearChat: (notebookId: string) => request<void>(`/api/notebooks/${notebookId}/chat`, { method: 'DELETE' }),
   /** Ask a question; `onText` receives the answer so far each time more arrives. */
-  ask: async (notebookId: string, message: string, onText: (soFar: string) => void): Promise<string> => {
-    const res = await fetch(`/api/notebooks/${notebookId}/chat`, json('POST', { message }))
+  ask: async (notebookId: string, message: string, onText: (soFar: string) => void, lookup = false): Promise<string> => {
+    const res = await fetch(`/api/notebooks/${notebookId}/chat`, json('POST', { message, lookup }))
     if (!res.ok || !res.body) {
       const body = await res.json().catch(() => null)
       throw new Error(typeof body?.detail === 'string' ? body.detail : `Request failed (${res.status})`)
