@@ -16,15 +16,21 @@ AI study tools are everywhere, and they share two problems: you can't tell when 
 
 ## Features
 
-**Inputs:** a YouTube link, or an audio or video file (MP3, M4A, WAV, MP4, MOV, …). A transcript that follows playback, with click-to-seek timestamps.
+**Notebooks:** one per class or topic, like NotebookLM. Each holds any mix of sources: YouTube videos, audio and video files (MP3, M4A, WAV, MP4, MOV, …), PDFs, web pages, and pasted text or Markdown.
 
-**What gets written:** notes by topic, key terms, flashcards, fill-in-the-blank (Anki cloze) sentences, multiple choice, true/false, written questions with model answers and key points, and **On the test**: moments the speaker stressed. Receipts on every item, with an overall "% backed" score.
+**Home dashboard with Canvas:** connect your school's Canvas (its address plus a personal access token) and the home page greets you by name and lists everything due across your classes, grouped as overdue, today, tomorrow, this week and later, with submitted work crossed off. Each item has a Study button that opens that class's notebook, creating it the first time. Rewind only reads from Canvas; the token stays in the local database and is never sent to the browser.
+
+**MCP server:** `rewind mcp` lets Claude or any MCP client list your notebooks, read a source's notes, search your transcripts and documents, and see upcoming Canvas work.
+
+**Chat with your sources:** ask questions across everything in a notebook. Answers come only from your sources, and every claim carries a citation mark: a timestamp for recordings (`A 10:57`) or a page for documents (`B p.3`). Clicking one opens the source at that moment or passage.
+
+**What gets written for each source:** notes by topic, key terms, flashcards, fill-in-the-blank (Anki cloze) sentences, multiple choice, true/false, written questions with model answers and key points, and **On the test**: moments the speaker or author stressed. Receipts on every item, with an overall "% backed" score.
 
 **Eight study modes**
 
 | Mode | What you do | Technique |
 |---|---|---|
-| Review | Anki-style cards (Again / Hard / Good / Easy) scheduled with FSRS, mixed across all your lectures | Spaced repetition, interleaving |
+| Review | Anki-style cards (Again / Hard / Good / Easy) scheduled with FSRS, mixed across a notebook or your whole library | Spaced repetition, interleaving |
 | Learn | Recognize each idea (multiple choice), then recall it (type it) until it's mastered; misses come back | Retrieval practice, mastery learning |
 | Test | A practice exam: pick question types, count and a time limit; graded at the end with links to rewatch | Practice testing, interleaving |
 | Flashcards | Flip cards, shuffle, answer-first, sort into "know it" / "still learning" | Retrieval practice |
@@ -35,7 +41,7 @@ AI study tools are everywhere, and they share two problems: you can't tell when 
 
 **Customizable:** per recording or as defaults, set how many of each item type (or auto, scaled to length; 0 turns a type off), difficulty (intro / standard / challenging), notes detail, output language, and free-text focus ("focus on formulas, skip the history"). Study settings cover new cards per day, target recall, which items go into review, and per-mode options.
 
-**Exports:** an Anki deck (`.apkg`) whose cards link back to the moment in the video and quote the transcript (stable note ids, so re-importing updates instead of duplicating), Quizlet/Knowt import text, CSV, and Markdown notes. Plus a one-click Anki package of your whole library.
+**Exports:** per source or per notebook: an Anki deck (`.apkg`) whose cards link back to the moment in the video and quote the transcript (stable note ids, so re-importing updates instead of duplicating), Quizlet/Knowt import text, CSV, and Markdown notes. Plus a one-click Anki package of your whole library.
 
 ## The study science
 
@@ -66,6 +72,12 @@ Uploaded file ──────────────────────
                                                                 │
                               SQLite ──► FastAPI ──► React UI ──┘
 ```
+
+Documents skip transcription: PDFs are read page by page with pypdf, web pages are reduced to their article text with trafilatura, and both become blocks cited by page or paragraph instead of by timestamp.
+
+**Notebook chat** gives each source a letter and shows the model every block as `[A:S12 4:31] text`. The model cites inline as `[A:S12]`, and the UI turns each citation into a link to that moment or passage; citations to blocks that don't exist are dropped rather than shown. A whole notebook fits in Claude's 1M-token context, so there is no retrieval step to miss things, and the sources are prompt-cached between turns.
+
+**Frontend:** React 19, Tailwind v4 and shadcn/ui, with animated components from [Arc UI](https://uiarc.dev) (segmented control, confirm button, file upload, counters, empty states). The one loud color, highlighter yellow, is reserved for citations.
 
 ### Design decisions
 
@@ -102,6 +114,18 @@ uv run rewind kit lecture.m4a > kit.json
 
 Prints the study kit and receipts as JSON; the receipt summary goes to stderr.
 
+### Connect Canvas
+
+On the home page choose **Connect Canvas**, then enter your school's Canvas address (for example `school.instructure.com`) and an access token. To make a token: in Canvas open Account → Settings, and under Approved Integrations choose New Access Token. Signing in "with Canvas" isn't offered because that needs a developer key issued by each school's Canvas admin. Some schools turn personal tokens off; if yours has, this won't work there.
+
+### Use it from Claude (MCP)
+
+```bash
+claude mcp add rewind -- uv run --directory /path/to/rewind/backend rewind mcp
+```
+
+Tools: `list_notebooks`, `get_notes`, `search_sources`, `upcoming_assignments`. All read-only.
+
 ### Configuration
 
 | Variable | Default | What it does |
@@ -121,17 +145,18 @@ Prints the study kit and receipts as JSON; the receipt summary goes to stderr.
 cd backend && uv run pytest
 ```
 
-The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, kit generation (parallel parts, empty-list retry, options in the prompt), FSRS scheduling (interleaving, daily new-card limits, the midnight reset), settings validation, Anki/TSV/CSV/Markdown exports (the `.apkg` is opened and its notes read back), explain-mode citation filtering, and the full API flow: upload → transcribe → kit → receipts, failure and retry, regeneration with new options, range requests for media, and deletion. CI runs them and builds the frontend on every push.
+The tests run offline with a fake Claude client and a fake transcriber. They cover caption parsing (including YouTube's rolling auto-captions), block merging, URL parsing, citation cleanup, receipt scoring, kit generation (parallel parts, empty-list retry, options in the prompt), FSRS scheduling (interleaving, daily new-card limits, the midnight reset), settings validation, Anki/TSV/CSV/Markdown exports (the `.apkg` is opened and its notes read back), explain-mode citation filtering, and notebooks (creation, adoption of older sources, deletion), PDF, web and text sources, the Canvas connection against a fake Canvas (bad tokens, non-Canvas addresses, the token never being returned, due-date ordering, course notebooks), the MCP tools, grounded chat (streaming, saved history, the cached sources block, failures mid-stream), and the full API flow: upload → transcribe → kit → receipts, failure and retry, regeneration with new options, range requests for media, and deletion. CI runs them and builds the frontend on every push.
 
 ## Roadmap
 
 - [ ] `rewind eval`: run a set of lectures and report the receipt score over time, to measure prompt changes
 - [ ] Slide sync: detect slide changes in video frames and attach slide images to notes
 - [ ] Watch-along mode: a quick question every few minutes, with a replay of the last 30 seconds on a wrong answer
-- [ ] PDF and document inputs (lecture slides, readings)
+- [ ] Topic explorer: type a topic, get a path of real, checked resources
+- [ ] Practice tests from an exam blueprint, with difficulty measured from your answers and per-topic mastery
+- [ ] Mind maps and audio overviews
+- [ ] OCR for scanned PDFs
 - [ ] Review history and streak stats
-- [ ] Notebooks: group sources by class and ask questions across all of them
-- [ ] MCP server so Claude and other assistants can search your lectures
 - [ ] Live recording from the microphone
 - [ ] Desktop app with Tauri
 

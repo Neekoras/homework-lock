@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import type { Source, StudyOptions } from '../api'
+import { ArrowLeft } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Flashcards } from '../components/Flashcards'
 import { Quiz } from '../components/Quiz'
 import { Blitz } from './Blitz'
@@ -29,32 +32,37 @@ export function StudyHub({ source, study }: { source: Source; study: StudyOption
 
   if (!mode) {
     return (
-      <div className="hub">
+      <div className="space-y-4">
         {srs && srs.total > 0 && (
-          <div className="hub-srs">
-            <div>
-              <strong>{srs.due + Math.min(srs.new, study.new_cards_per_day)}</strong> cards to review today
-              <span className="muted">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-background p-4">
+            <div className="min-w-0 text-sm">
+              <strong className="font-mono text-base font-semibold">{srs.due + Math.min(srs.new, study.new_cards_per_day)}</strong> cards to review today
+              <span className="text-muted-foreground">
                 {' '}
                 · {srs.learned} of {srs.total} started
               </span>
             </div>
-            <button type="button" className="primary" onClick={() => setMode('review')}>
+            <Button type="button" onClick={() => setMode('review')}>
               Review now
-            </button>
+            </Button>
           </div>
         )}
-        <div className="mode-grid">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {MODES.map((m) => (
-            <button key={m.id} type="button" className="mode-card" onClick={() => setMode(m.id)}>
-              <span className="mode-strategy">{m.strategy}</span>
-              <span className="mode-name">{m.name}</span>
-              <span className="mode-what">{m.what}</span>
+            <button
+              key={m.id}
+              type="button"
+              className="flex min-w-0 flex-col items-start gap-1.5 rounded-xl border bg-background p-4 text-left transition-colors hover:border-foreground/50 hover:bg-muted/40 motion-reduce:transition-none"
+              onClick={() => setMode(m.id)}
+            >
+              <span className="font-heading text-base font-semibold tracking-tight">{m.name}</span>
+              <span className="text-sm leading-snug text-muted-foreground">{m.what}</span>
+              <span className="mt-auto pt-1.5 text-xs text-muted-foreground/80">{m.strategy}</span>
             </button>
           ))}
         </div>
-        <details className="science">
-          <summary>Why these modes? The study science</summary>
+        <details className="group rounded-xl border bg-background px-4 py-3 text-sm leading-relaxed [&_p]:mt-3 [&_strong]:font-semibold">
+          <summary className="cursor-pointer font-medium select-none">Why these modes? The study science</summary>
           <p>
             A large review of learning research (Dunlosky et al., 2013) rated <strong>practice testing</strong> and{' '}
             <strong>spaced practice</strong> as the two most effective study techniques, effective across ages, subjects
@@ -67,7 +75,7 @@ export function StudyHub({ source, study }: { source: Source; study: StudyOption
             Test make you retrieve answers instead of recognizing them, and Explain it makes you put ideas in your own
             words. Every answer links back to the moment in the lecture, so feedback comes with the source.
           </p>
-          <p className="hint">
+          <p className="text-xs text-muted-foreground [&_a]:underline [&_a]:underline-offset-4 [&_a:hover]:text-foreground">
             <a href="https://doi.org/10.1177/1529100612453266" target="_blank" rel="noreferrer">
               Dunlosky et al., “Improving Students’ Learning With Effective Learning Techniques” (2013)
             </a>
@@ -83,13 +91,17 @@ export function StudyHub({ source, study }: { source: Source; study: StudyOption
 
   const meta = MODES.find((m) => m.id === mode)!
   return (
-    <div className="mode">
-      <div className="mode-head">
-        <button type="button" className="link" onClick={() => setMode(null)}>
-          ← All modes
-        </button>
-        <span className="mode-title">
-          {meta.name} <span className="mode-strategy">{meta.strategy}</span>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b pb-3">
+        <Button type="button" variant="ghost" size="sm" className="-ml-2" onClick={() => setMode(null)}>
+          <ArrowLeft className="size-4" />
+          All modes
+        </Button>
+        <span className="flex min-w-0 flex-wrap items-center gap-2 font-heading text-base font-semibold tracking-tight">
+          {meta.name}
+          <Badge variant="secondary" className="font-sans font-normal tracking-normal">
+            {meta.strategy}
+          </Badge>
         </span>
       </div>
       {mode === 'review' && <Review sourceIds={[source.id]} />}

@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ArrowLeft, ArrowRight, Shuffle } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import type { StudyKit } from '../api'
 import type { QAItem } from '../study/items'
 import { clozeFilled, qaItems, shuffle } from '../study/items'
+import { EmptyNote, Kbd, ModeDone } from '../study/Test'
 import { Cites, ReceiptMark } from './receipts'
 
 type Kind = QAItem['kind']
 const KIND_LABELS: Record<Kind, string> = { card: 'Flashcards', term: 'Key terms', cloze: 'Fill-in-the-blank' }
+
+const CHIP =
+  'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border bg-background px-2.5 text-[0.8rem] font-medium whitespace-nowrap transition-colors select-none hover:bg-muted motion-reduce:transition-none'
+const CHIP_ON = 'border-foreground bg-foreground text-background hover:bg-foreground/85'
+const FACE =
+  'absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto rounded-xl border p-5 text-center text-lg leading-snug break-words [backface-visibility:hidden] transition-transform duration-500 ease-out motion-reduce:transition-none sm:p-8 sm:text-xl'
 
 /** Flip cards, then sort them into "know it" and "still learning", like Quizlet. */
 export function Flashcards({ kit }: { kit: StudyKit }) {
@@ -74,12 +84,16 @@ export function Flashcards({ kit }: { kit: StudyKit }) {
   const available = (Object.keys(KIND_LABELS) as Kind[]).filter((k) => qaItems(kit, [k]).length > 0)
 
   return (
-    <div className="flashcards">
-      <div className="deck-options">
+    <div className="flex flex-col items-center gap-4">
+      <div className="flex w-full flex-wrap items-center gap-1.5">
         {available.map((k) => (
-          <label key={k} className={`chip ${kinds.includes(k) ? 'is-on' : ''}`}>
+          <label
+            key={k}
+            className={cn(CHIP, 'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-foreground', kinds.includes(k) && CHIP_ON)}
+          >
             <input
               type="checkbox"
+              className="sr-only"
               checked={kinds.includes(k)}
               onChange={(e) => {
                 const next = e.target.checked ? [...kinds, k] : kinds.filter((x) => x !== k)
@@ -92,75 +106,88 @@ export function Flashcards({ kit }: { kit: StudyKit }) {
             {KIND_LABELS[k]}
           </label>
         ))}
-        <span className="deck-spacer" />
-        <button type="button" className={`chip ${shuffled ? 'is-on' : ''}`} onClick={() => (shuffled ? setShuffled(false) : (setShuffled(true), setSeed((s) => s + 1)))}>
+        <span className="flex-1" />
+        <button
+          type="button"
+          aria-pressed={shuffled}
+          className={cn(CHIP, shuffled && CHIP_ON)}
+          onClick={() => (shuffled ? setShuffled(false) : (setShuffled(true), setSeed((s) => s + 1)))}
+        >
+          <Shuffle className="size-3.5" />
           Shuffle
         </button>
-        <button type="button" className={`chip ${swapped ? 'is-on' : ''}`} onClick={() => setSwapped((s) => !s)}>
+        <button type="button" aria-pressed={swapped} className={cn(CHIP, swapped && CHIP_ON)} onClick={() => setSwapped((s) => !s)}>
           Answer first
         </button>
       </div>
 
       {finished ? (
-        <div className="mode-done">
-          <h3>
-            {know.size} known · {learning.size} still learning
-          </h3>
-          <div className="feedback-actions center">
+        <ModeDone
+          title={
+            <>
+              {know.size} known · {learning.size} still learning
+            </>
+          }
+        >
+          <div className="flex flex-wrap items-center justify-center gap-2">
             {learning.size > 0 && (
-              <button type="button" className="primary" onClick={() => setOnlyLearning(new Set(learning))}>
+              <Button type="button" onClick={() => setOnlyLearning(new Set(learning))}>
                 Study the {learning.size} I’m still learning
-              </button>
+              </Button>
             )}
-            <button
+            <Button
               type="button"
-              className={learning.size ? 'link' : 'primary'}
+              variant={learning.size ? 'outline' : 'default'}
               onClick={() => {
                 setOnlyLearning(null)
                 setSeed((s) => s + 1)
               }}
             >
               Restart the whole deck
-            </button>
+            </Button>
           </div>
-        </div>
+        </ModeDone>
       ) : card ? (
         <>
-          <button type="button" className={`card ${flipped ? 'is-flipped' : ''}`} onClick={() => setFlipped((f) => !f)}>
-            <span className="card-face card-front">
-              <span className="card-label">{swapped ? 'Answer' : card.kind === 'term' ? 'Definition' : 'Question'}</span>
+          <button
+            type="button"
+            className="relative aspect-[3/2] min-h-56 w-full max-w-xl rounded-xl [perspective:1200px]"
+            onClick={() => setFlipped((f) => !f)}
+          >
+            <span className={cn(FACE, 'bg-background', flipped ? '[transform:rotateY(-180deg)]' : '[transform:rotateY(0deg)]')}>
+              <span className="text-xs font-normal text-muted-foreground">{swapped ? 'Answer' : card.kind === 'term' ? 'Definition' : 'Question'}</span>
               {swapped ? card.answer : card.prompt}
             </span>
-            <span className="card-face card-back">
-              <span className="card-label">{swapped ? 'Question' : card.kind === 'term' ? 'Term' : 'Answer'}</span>
+            <span className={cn(FACE, 'bg-muted', flipped ? '[transform:rotateY(0deg)]' : '[transform:rotateY(180deg)]')}>
+              <span className="text-xs font-normal text-muted-foreground">{swapped ? 'Question' : card.kind === 'term' ? 'Term' : 'Answer'}</span>
               {swapped ? card.prompt : card.answer}
             </span>
           </button>
-          <div className="card-meta">
+          <div className="flex min-h-6 flex-wrap items-center justify-center gap-1.5">
             <Cites cites={card.cites} />
             <ReceiptMark claimId={card.claimId} />
           </div>
-          <div className="card-nav">
-            <button type="button" onClick={() => go(-1)} aria-label="Previous card">
-              ←
-            </button>
-            <button type="button" className="sort sort-learning" onClick={() => sort(false)}>
-              Still learning <kbd>L</kbd>
-            </button>
-            <span>
+          <div className="flex w-full max-w-xl flex-wrap items-center justify-center gap-2">
+            <Button type="button" variant="outline" size="icon" onClick={() => go(-1)} aria-label="Previous card">
+              <ArrowLeft className="size-4" />
+            </Button>
+            <Button type="button" variant="outline" className="hover:border-warn hover:bg-warn-soft hover:text-warn" onClick={() => sort(false)}>
+              Still learning <Kbd>L</Kbd>
+            </Button>
+            <span className="min-w-14 text-center font-mono text-sm text-muted-foreground tabular-nums">
               {index + 1} / {deck.length}
             </span>
-            <button type="button" className="sort sort-know" onClick={() => sort(true)}>
-              Know it <kbd>K</kbd>
-            </button>
-            <button type="button" onClick={() => go(1)} aria-label="Next card">
-              →
-            </button>
+            <Button type="button" variant="outline" className="hover:border-ok hover:bg-ok-soft hover:text-ok" onClick={() => sort(true)}>
+              Know it <Kbd>K</Kbd>
+            </Button>
+            <Button type="button" variant="outline" size="icon" onClick={() => go(1)} aria-label="Next card">
+              <ArrowRight className="size-4" />
+            </Button>
           </div>
-          <p className="hint center">Space flips · arrows move · K / L sort</p>
+          <p className="text-center text-xs text-muted-foreground">Space flips · arrows move · K / L sort</p>
         </>
       ) : (
-        <p className="empty">No cards in this deck.</p>
+        <EmptyNote>No cards in this deck.</EmptyNote>
       )}
     </div>
   )

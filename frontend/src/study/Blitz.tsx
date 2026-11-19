@@ -1,10 +1,20 @@
+import type { CSSProperties } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatedCounter } from '@/components/arc/animated-counter/animated-counter'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import type { StudyKit } from '../api'
 import { Cites } from '../components/receipts'
 import type { MCQuestion } from './items'
 import { loadLocal, mcFromQA, qaItems, quizQuestions, saveLocal, shuffle, trueFalseAsMC } from './items'
+import { EmptyNote, Feedback, ModeDone } from './Test'
 
 const ROUND = 10
+
+// Four fixed answer colors: telling the buttons apart at a glance is the point of the game.
+const CHOICE_COLORS = ['bg-[#c23a4b]', 'bg-[#2563c9]', 'bg-[#7a4bc2]', 'bg-[#1a7f52]']
+// The Arc counter reads its own type variables; point them at our mono face and a compact size.
+const COUNTER_VARS = { '--font-display': 'var(--font-mono)', '--text-3xl': '1.5rem', '--tracking-display': '0' } as CSSProperties
 
 /** A fast, game-style quiz (like Quizizz): a timer per question, points for speed, streak bonuses. */
 export function Blitz({ kit, sourceId, seconds }: { kit: StudyKit; sourceId: string; seconds: number }) {
@@ -81,79 +91,106 @@ export function Blitz({ kit, sourceId, seconds }: { kit: StudyKit; sourceId: str
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [i, questions])
 
-  if (pool.length < 3) return <p className="empty">Not enough questions for a blitz yet.</p>
+  if (pool.length < 3) return <EmptyNote>Not enough questions for a blitz yet.</EmptyNote>
 
   if (!questions) {
     return (
-      <div className="mode-done">
-        <h3>Blitz</h3>
-        <p className="muted">
+      <ModeDone title="Blitz">
+        <p className="max-w-md text-sm text-muted-foreground">
           {ROUND} questions, {seconds} seconds each. Faster answers score more, and streaks multiply your points.
         </p>
-        {best > 0 && <p className="hint">Your best: {best.toLocaleString()} points</p>}
-        <button type="button" className="primary" onClick={() => start(shuffle(pool).slice(0, ROUND))}>
+        {best > 0 && (
+          <p className="text-xs text-muted-foreground">
+            Your best: <span className="font-mono">{best.toLocaleString()}</span> points
+          </p>
+        )}
+        <Button type="button" size="lg" className="px-6" onClick={() => start(shuffle(pool).slice(0, ROUND))}>
           Start
-        </button>
-      </div>
+        </Button>
+      </ModeDone>
     )
   }
 
   if (!q) {
     const correct = questions.length - missed.length
     return (
-      <div className="mode-done">
-        <h3>{score.toLocaleString()} points</h3>
-        <p className="muted">
+      <ModeDone
+        title={
+          <>
+            <span className="font-mono">{score.toLocaleString()}</span> points
+          </>
+        }
+      >
+        <p className="text-sm text-muted-foreground">
           {correct}/{questions.length} right · best streak {maxStreak}
           {score >= best && score > 0 ? ' · new best' : ''}
         </p>
-        <div className="feedback-actions center">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           {missed.length > 0 && (
-            <button type="button" className="primary" onClick={() => start(shuffle(missed))}>
+            <Button type="button" onClick={() => start(shuffle(missed))}>
               Redemption round ({missed.length} missed)
-            </button>
+            </Button>
           )}
-          <button type="button" className={missed.length ? 'link' : 'primary'} onClick={() => start(shuffle(pool).slice(0, ROUND))}>
+          <Button type="button" variant={missed.length ? 'outline' : 'default'} onClick={() => start(shuffle(pool).slice(0, ROUND))}>
             New blitz
-          </button>
+          </Button>
         </div>
-      </div>
+      </ModeDone>
     )
   }
 
   return (
-    <div className="blitz">
-      <div className="blitz-bar">
-        <span>
+    <div className="mx-auto w-full max-w-2xl space-y-4">
+      <div className="grid grid-cols-[1fr_auto_1fr] items-baseline gap-3">
+        <span className="font-mono text-sm text-muted-foreground tabular-nums">
           {i + 1}/{questions.length}
         </span>
-        <span className="blitz-score">{score.toLocaleString()}</span>
-        <span className={`streak ${streak >= 2 ? 'is-hot' : ''}`}>{streak >= 2 ? `Streak ×${streak}` : ' '}</span>
+        <span className="arc-scope" style={COUNTER_VARS}>
+          <AnimatedCounter value={score} />
+        </span>
+        <span className={cn('text-right font-mono text-sm text-muted-foreground', streak >= 2 && 'font-semibold text-foreground')}>
+          {streak >= 2 ? `Streak ×${streak}` : ' '}
+        </span>
       </div>
-      <div className="blitz-timer">
-        <span style={{ width: `${(Math.max(0, left) / seconds) * 100}%` }} className={left < seconds * 0.3 ? 'is-low' : ''} />
+      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <span
+          style={{ width: `${(Math.max(0, left) / seconds) * 100}%` }}
+          className={cn('block h-full rounded-full bg-foreground transition-[width] duration-100 ease-linear motion-reduce:transition-none', left < seconds * 0.3 && 'bg-bad')}
+        />
       </div>
-      <p className="blitz-prompt">{q.prompt}</p>
-      <div className={`blitz-choices n${q.choices.length}`}>
+      <p className="py-2 font-heading text-xl leading-snug font-semibold tracking-tight break-words">{q.prompt}</p>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {q.choices.map((c, ci) => {
           const state = picked === null ? '' : ci === q.answer ? 'is-right' : ci === picked ? 'is-wrong' : 'is-dim'
           return (
-            <button key={ci} type="button" className={`blitz-choice c${ci} ${state}`} disabled={picked !== null} onClick={() => choose(ci)}>
+            <button
+              key={ci}
+              type="button"
+              className={cn(
+                'min-h-18 min-w-0 rounded-lg p-3 text-sm font-semibold break-words text-white transition-[transform,opacity] duration-100 enabled:hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:enabled:hover:translate-y-0',
+                CHOICE_COLORS[ci % CHOICE_COLORS.length],
+                state === 'is-dim' && 'opacity-30',
+                state === 'is-wrong' && 'line-through opacity-50',
+                state === 'is-right' && 'outline-[3px] outline-offset-2 outline-foreground outline-solid',
+              )}
+              disabled={picked !== null}
+              onClick={() => choose(ci)}
+            >
               {c}
             </button>
           )
         })}
       </div>
       {picked !== null && (
-        <div className={`feedback ${picked === q.answer ? 'feedback-right' : 'feedback-wrong'}`}>
+        <Feedback tone={picked === q.answer ? 'right' : 'wrong'}>
           <p>
             <strong>{picked === q.answer ? `+${gain}` : picked === -1 ? 'Time’s up.' : 'Missed.'}</strong>{' '}
             {q.explanation} <Cites cites={q.cites} />
           </p>
-          <button type="button" className="primary" onClick={next} autoFocus>
+          <Button type="button" onClick={next} autoFocus>
             Next
-          </button>
-        </div>
+          </Button>
+        </Feedback>
       )}
     </div>
   )

@@ -13,14 +13,14 @@ from typing import Any
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sources (
     id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,              -- youtube | file
+    kind TEXT NOT NULL,              -- youtube | file | pdf | text | web
     title TEXT NOT NULL,
     url TEXT,                        -- YouTube URL
     youtube_id TEXT,
     media_path TEXT,                 -- local file path, for uploads
-    media_type TEXT,                 -- audio | video
+    media_type TEXT,                 -- audio | video | document
     status TEXT NOT NULL,            -- queued | running | done | error
-    stage TEXT NOT NULL,             -- queued | fetching | transcribing | writing | checking | done
+    stage TEXT NOT NULL,             -- queued | fetching | transcribing | reading | writing | checking | done
     progress REAL NOT NULL DEFAULT 0,
     error TEXT,
     transcript_source TEXT,          -- captions | whisper
@@ -31,6 +31,19 @@ CREATE TABLE IF NOT EXISTS sources (
     options_json TEXT,               -- generation options this kit was written with
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notebooks (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+-- One saved conversation per notebook.
+CREATE TABLE IF NOT EXISTS chats (
+    notebook_id TEXT PRIMARY KEY,
+    messages_json TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -53,7 +66,11 @@ CREATE INDEX IF NOT EXISTS cards_source ON cards(source_id);
 """
 
 # Columns added after the first release; created on old databases at startup.
-MIGRATIONS = [("sources", "options_json", "TEXT")]
+MIGRATIONS = [
+    ("sources", "options_json", "TEXT"),
+    ("sources", "notebook_id", "TEXT"),
+    ("notebooks", "canvas_course_id", "TEXT"),  # the Canvas course this notebook is for, if any
+]
 
 _JSON_FIELDS = {"blocks_json": "blocks", "kit_json": "kit", "receipts_json": "receipts", "options_json": "options"}
 
@@ -70,6 +87,79 @@ class Database:
                 if column not in existing:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
             self._conn.commit()
+        self._adopt_orphan_sources()
+
+    def _adopt_orphan_sources(self) -> None:
+        """Sources from before notebooks existed go into a first notebook."""
+        with self._lock:
+            orphans = self._conn.execute("SELECT COUNT(*) FROM sources WHERE notebook_id IS NULL").fetchone()[0]
+        if orphans:
+            notebook = self.create_notebook("My lectures")
+            with self._lock:
+                self._conn.execute("UPDATE sources SET notebook_id = ? WHERE notebook_id IS NULL", (notebook["id"],))
+                self._conn.commit()
+
+    # -- notebooks ---------------------------------------------------------------
+
+    def create_notebook(self, title: str, canvas_course_id: str | None = None) -> dict:
+        now = time.time()
+        notebook = {
+            "id": uuid.uuid4().hex[:12],
+            "title": title,
+            "created_at": now,
+            "updated_at": now,
+            "canvas_course_id": canvas_course_id,
+        }
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO notebooks (id, title, created_at, updated_at, canvas_course_id) "
+                "VALUES (:id, :title, :created_at, :updated_at, :canvas_course_id)",
+                notebook,
+            )
+            self._conn.commit()
+        return notebook
+
+    def get_notebook(self, notebook_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM notebooks WHERE id = ?", (notebook_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_notebooks(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM notebooks ORDER BY updated_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def rename_notebook(self, notebook_id: str, title: str) -> None:
+        with self._lock:
+            self._conn.execute("UPDATE notebooks SET title = ?, updated_at = ? WHERE id = ?", (title, time.time(), notebook_id))
+            self._conn.commit()
+
+    def touch_notebook(self, notebook_id: str) -> None:
+        with self._lock:
+            self._conn.execute("UPDATE notebooks SET updated_at = ? WHERE id = ?", (time.time(), notebook_id))
+            self._conn.commit()
+
+    def delete_notebook(self, notebook_id: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM notebooks WHERE id = ?", (notebook_id,))
+            self._conn.execute("DELETE FROM chats WHERE notebook_id = ?", (notebook_id,))
+            self._conn.commit()
+
+    def get_chat(self, notebook_id: str) -> list[dict]:
+        with self._lock:
+            row = self._conn.execute("SELECT messages_json FROM chats WHERE notebook_id = ?", (notebook_id,)).fetchone()
+        return json.loads(row[0]) if row else []
+
+    def save_chat(self, notebook_id: str, messages: list[dict]) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO chats (notebook_id, messages_json) VALUES (?, ?) "
+                "ON CONFLICT(notebook_id) DO UPDATE SET messages_json = excluded.messages_json",
+                (notebook_id, json.dumps(messages)),
+            )
+            self._conn.commit()
+
+    # -- sources -----------------------------------------------------------------
 
     def create_source(self, *, kind: str, title: str, **fields: Any) -> dict:
         now = time.time()
@@ -111,9 +201,12 @@ class Database:
             row = self._conn.execute("SELECT * FROM sources WHERE id = ?", (source_id,)).fetchone()
         return _row_to_dict(row) if row else None
 
-    def list_sources(self) -> list[dict]:
+    def list_sources(self, notebook_id: str | None = None) -> list[dict]:
+        query, args = "SELECT * FROM sources", ()
+        if notebook_id:
+            query, args = query + " WHERE notebook_id = ?", (notebook_id,)
         with self._lock:
-            rows = self._conn.execute("SELECT * FROM sources ORDER BY created_at DESC").fetchall()
+            rows = self._conn.execute(query + " ORDER BY created_at DESC", args).fetchall()
         return [_row_to_dict(r) for r in rows]
 
     def delete_source(self, source_id: str) -> None:

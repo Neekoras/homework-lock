@@ -30,4 +30,4 @@ def test_media_type_for():
     assert media_type_for("lecture.MP3") == "audio"
     assert media_type_for("class.mov") == "video"
     with pytest.raises(IngestError):
-        media_type_for("notes.pdf")
+        media_type_for("setup.exe")

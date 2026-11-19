@@ -115,7 +115,7 @@ export function YouTubeEmbed({ videoId }: { videoId: string }) {
     }
   }, [videoId, register])
 
-  return <div className="player-frame" ref={host} />
+  return <div className="aspect-video overflow-hidden rounded-xl bg-black [&_iframe]:size-full" ref={host} />
 }
 
 // ---- Local audio / video ---------------------------------------------------
@@ -137,12 +137,12 @@ export function MediaEmbed({ src, kind }: { src: string; kind: 'audio' | 'video'
   }, [register, src])
 
   return kind === 'video' ? (
-    <div className="player-frame">
-      <video ref={el} src={src} controls preload="metadata" />
+    <div className="aspect-video overflow-hidden rounded-xl bg-black">
+      <video ref={el} src={src} controls preload="metadata" className="size-full" />
     </div>
   ) : (
-    <div className="player-audio">
-      <audio ref={el} src={src} controls preload="metadata" />
+    <div className="rounded-xl border bg-background p-3">
+      <audio ref={el} src={src} controls preload="metadata" className="w-full" />
     </div>
   )
 }

@@ -18,6 +18,7 @@ import anthropic
 from .blocks import Block, merge_into_blocks
 from .config import Settings
 from .db import Database
+from .documents import fetch_web_page, read_file, read_text
 from .ingest import IngestError, Transcriber, ingest_youtube
 from .kit import GenerationError, generate_kit
 from .options import GenerationOptions, load_user_settings
@@ -74,8 +75,23 @@ class Pipeline:
             log.exception("job %s failed", source_id)
             self._fail(source_id, "Something went wrong while processing. See the server log for details.")
 
+    def _read_document(self, source: dict, progress: "_ProgressWriter") -> list[Block]:
+        sid = source["id"]
+        progress.stage("reading")
+        if source["kind"] == "web":
+            title, blocks = fetch_web_page(source["url"])
+            self.db.update_source(sid, title=title)
+        elif source["kind"] == "text":
+            blocks = read_text(Path(source["media_path"]).read_text(encoding="utf-8"))
+        else:
+            blocks = read_file(Path(source["media_path"]))
+        self.db.update_source(sid, blocks=[b.to_dict() for b in blocks], transcript_source="document")
+        return blocks
+
     def _transcribe(self, source: dict, progress: "_ProgressWriter") -> list[Block]:
         sid = source["id"]
+        if source["kind"] in ("pdf", "text", "web"):
+            return self._read_document(source, progress)
         if source["kind"] == "youtube":
             progress.stage("fetching")
             result = ingest_youtube(

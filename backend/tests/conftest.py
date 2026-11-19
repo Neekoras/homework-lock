@@ -53,6 +53,12 @@ class FakeMessages:
     # Decides each claim's verdict from its id; default: everything supported.
     judge: Callable[[str], str] = lambda claim_id: "supported"
     calls: list[dict] = field(default_factory=list)
+    chat_pieces: list[str] = field(default_factory=lambda: ["A derivative is a rate ", "of change [A:S1]."])
+    stream_calls: list[dict] = field(default_factory=list)
+
+    def stream(self, **kwargs: Any):
+        self.stream_calls.append(kwargs)
+        return FakeStream(list(self.chat_pieces))
 
     def parse(self, **kwargs: Any):
         self.calls.append(kwargs)
@@ -67,6 +73,22 @@ class FakeMessages:
             verdicts = [{"id": i, "verdict": self.judge(i), "reason": "test"} for i in ids]
             return SimpleNamespace(stop_reason="end_turn", parsed_output=VerdictList(verdicts=verdicts))
         raise AssertionError(f"unexpected output_format {fmt}")
+
+
+class FakeStream:
+    """Stands in for client.beta.messages.stream(...): a context manager with text_stream."""
+
+    def __init__(self, pieces: list[str]):
+        self.text_stream = iter(pieces)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get_final_message(self):
+        return SimpleNamespace(stop_reason="end_turn")
 
 
 class FakeClient:
