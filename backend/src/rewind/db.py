@@ -46,6 +46,16 @@ CREATE TABLE IF NOT EXISTS chats (
     messages_json TEXT NOT NULL
 );
 
+-- Flashcard decks and practice tests the student asked the chat to make.
+CREATE TABLE IF NOT EXISTS study_sets (
+    id TEXT PRIMARY KEY,
+    notebook_id TEXT NOT NULL,
+    kind TEXT NOT NULL,              -- flashcards | test
+    title TEXT NOT NULL,
+    items_json TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
@@ -70,6 +80,11 @@ MIGRATIONS = [
     ("sources", "options_json", "TEXT"),
     ("sources", "notebook_id", "TEXT"),
     ("notebooks", "canvas_course_id", "TEXT"),  # the Canvas course this notebook is for, if any
+    # A notebook made to prepare for one Canvas test or quiz:
+    ("notebooks", "canvas_item_id", "TEXT"),
+    ("notebooks", "due_at", "TEXT"),
+    ("notebooks", "course_name", "TEXT"),
+    ("notebooks", "plan_json", "TEXT"),  # the study plan for this notebook's test: tasks plus which are done
 ]
 
 _JSON_FIELDS = {"blocks_json": "blocks", "kit_json": "kit", "receipts_json": "receipts", "options_json": "options"}
@@ -101,7 +116,14 @@ class Database:
 
     # -- notebooks ---------------------------------------------------------------
 
-    def create_notebook(self, title: str, canvas_course_id: str | None = None) -> dict:
+    def create_notebook(
+        self,
+        title: str,
+        canvas_course_id: str | None = None,
+        canvas_item_id: str | None = None,
+        due_at: str | None = None,
+        course_name: str | None = None,
+    ) -> dict:
         now = time.time()
         notebook = {
             "id": uuid.uuid4().hex[:12],
@@ -109,29 +131,59 @@ class Database:
             "created_at": now,
             "updated_at": now,
             "canvas_course_id": canvas_course_id,
+            "canvas_item_id": canvas_item_id,
+            "due_at": due_at,
+            "course_name": course_name,
         }
         with self._lock:
             self._conn.execute(
-                "INSERT INTO notebooks (id, title, created_at, updated_at, canvas_course_id) "
-                "VALUES (:id, :title, :created_at, :updated_at, :canvas_course_id)",
+                "INSERT INTO notebooks (id, title, created_at, updated_at, canvas_course_id, canvas_item_id, due_at, course_name) "
+                "VALUES (:id, :title, :created_at, :updated_at, :canvas_course_id, :canvas_item_id, :due_at, :course_name)",
                 notebook,
             )
             self._conn.commit()
         return notebook
 
+    @staticmethod
+    def _notebook_row(row: sqlite3.Row) -> dict:
+        data = dict(row)
+        data["has_plan"] = bool(data.pop("plan_json", None))
+        return data
+
     def get_notebook(self, notebook_id: str) -> dict | None:
         with self._lock:
             row = self._conn.execute("SELECT * FROM notebooks WHERE id = ?", (notebook_id,)).fetchone()
-        return dict(row) if row else None
+        return self._notebook_row(row) if row else None
 
     def list_notebooks(self) -> list[dict]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM notebooks ORDER BY updated_at DESC").fetchall()
-        return [dict(r) for r in rows]
+        return [self._notebook_row(r) for r in rows]
 
     def rename_notebook(self, notebook_id: str, title: str) -> None:
         with self._lock:
             self._conn.execute("UPDATE notebooks SET title = ?, updated_at = ? WHERE id = ?", (title, time.time(), notebook_id))
+            self._conn.commit()
+
+    def set_notebook_due(self, notebook_id: str, due_at: str | None) -> None:
+        with self._lock:
+            # A new date means a new plan; the old one no longer fits.
+            self._conn.execute(
+                "UPDATE notebooks SET due_at = ?, plan_json = NULL, updated_at = ? WHERE id = ?",
+                (due_at, time.time(), notebook_id),
+            )
+            self._conn.commit()
+
+    def get_plan(self, notebook_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT plan_json FROM notebooks WHERE id = ?", (notebook_id,)).fetchone()
+        return json.loads(row[0]) if row and row[0] else None
+
+    def save_plan(self, notebook_id: str, plan: dict | None) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE notebooks SET plan_json = ? WHERE id = ?", (json.dumps(plan) if plan else None, notebook_id)
+            )
             self._conn.commit()
 
     def touch_notebook(self, notebook_id: str) -> None:
@@ -143,6 +195,48 @@ class Database:
         with self._lock:
             self._conn.execute("DELETE FROM notebooks WHERE id = ?", (notebook_id,))
             self._conn.execute("DELETE FROM chats WHERE notebook_id = ?", (notebook_id,))
+            self._conn.execute("DELETE FROM study_sets WHERE notebook_id = ?", (notebook_id,))
+            self._conn.commit()
+
+    # -- study sets made in chat -------------------------------------------------
+
+    def create_study_set(self, notebook_id: str, kind: str, title: str, items: list[dict]) -> dict:
+        row = {
+            "id": uuid.uuid4().hex[:12],
+            "notebook_id": notebook_id,
+            "kind": kind,
+            "title": title,
+            "items_json": json.dumps(items),
+            "created_at": time.time(),
+        }
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO study_sets VALUES (:id, :notebook_id, :kind, :title, :items_json, :created_at)", row
+            )
+            self._conn.commit()
+        return self.get_study_set(row["id"])  # type: ignore[return-value]
+
+    @staticmethod
+    def _set_row(row: sqlite3.Row) -> dict:
+        data = dict(row)
+        data["items"] = json.loads(data.pop("items_json"))
+        return data
+
+    def get_study_set(self, set_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM study_sets WHERE id = ?", (set_id,)).fetchone()
+        return self._set_row(row) if row else None
+
+    def list_study_sets(self, notebook_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM study_sets WHERE notebook_id = ? ORDER BY created_at DESC", (notebook_id,)
+            ).fetchall()
+        return [self._set_row(r) for r in rows]
+
+    def delete_study_set(self, set_id: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM study_sets WHERE id = ?", (set_id,))
             self._conn.commit()
 
     def get_chat(self, notebook_id: str) -> list[dict]:

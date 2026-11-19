@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+from datetime import date, datetime
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,7 @@ from .ingest import IngestError, Transcriber, WhisperTranscriber, media_type_for
 from .options import SETTINGS_KEY, GenerationOptions, load_user_settings
 from .options import Settings as UserSettings
 from .pipeline import Pipeline
+from .plan import build_plan, local_date, plan_view
 
 MAX_UPLOAD_BYTES = 2 * 1024**3  # 2 GB
 
@@ -55,9 +58,29 @@ class TextIn(BaseModel):
     notebook_id: str | None = None
 
 
+class CanvasItemIn(BaseModel):
+    """The Canvas test or quiz a prep notebook is for."""
+
+    id: str = Field(min_length=1, max_length=80)
+    due_at: str | None = Field(None, max_length=40)
+    course: str | None = Field(None, max_length=200)
+    course_id: str | None = Field(None, max_length=40)
+
+
 class NotebookIn(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     canvas_course_id: str | None = Field(None, max_length=40)
+    canvas_item: CanvasItemIn | None = None
+
+
+class NotebookPatch(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=120)
+    # An ISO date-time for the test this notebook is for; an empty string clears it.
+    due_at: str | None = Field(None, max_length=40)
+
+
+class TaskDoneIn(BaseModel):
+    done: bool
 
 
 class CanvasConnectIn(BaseModel):
@@ -171,6 +194,13 @@ def create_app(
 
     @app.post("/api/notebooks", status_code=201)
     def create_notebook(body: NotebookIn) -> dict:
+        if body.canvas_item:  # one prep notebook per Canvas test: reuse it if it exists
+            for existing in db.list_notebooks():
+                if existing.get("canvas_item_id") == body.canvas_item.id:
+                    return public_notebook(existing)
+            item = body.canvas_item
+            created = db.create_notebook(body.title.strip(), None, item.id, item.due_at, item.course)
+            return public_notebook(created, [])
         if body.canvas_course_id:  # one notebook per Canvas course: reuse it if it exists
             for existing in db.list_notebooks():
                 if existing.get("canvas_course_id") == body.canvas_course_id:
@@ -202,11 +232,16 @@ def create_app(
             data = canvas.dashboard(refresh=refresh)
         except CanvasError as exc:
             raise HTTPException(502, str(exc)) from exc
-        by_course = {n["canvas_course_id"]: n["id"] for n in db.list_notebooks() if n.get("canvas_course_id")}
+        notebooks = db.list_notebooks()
+        by_course = {n["canvas_course_id"]: n["id"] for n in notebooks if n.get("canvas_course_id")}
+        by_item = {n["canvas_item_id"]: n["id"] for n in notebooks if n.get("canvas_item_id")}
         return {
             **data,
             "courses": [{**c, "notebook_id": by_course.get(c["id"])} for c in data["courses"]],
-            "items": [{**i, "notebook_id": by_course.get(i["course_id"])} for i in data["items"]],
+            "items": [
+                {**i, "notebook_id": by_course.get(i["course_id"]), "prep_notebook_id": by_item.get(i["id"])}
+                for i in data["items"]
+            ],
         }
 
     @app.get("/api/notebooks/{notebook_id}")
@@ -216,13 +251,136 @@ def create_app(
         letters = {e["source"]["id"]: e["letter"] for e in chat_mod.chat_sources(sources)}
         out = public_notebook(notebook, sources)
         out["sources"] = [{**public_source(s), "letter": letters.get(s["id"])} for s in sources]
+        out["sets"] = [set_summary(x) for x in db.list_study_sets(notebook_id)]
         return out
 
+    # -- study sets made in chat ---------------------------------------------------
+
+    def set_summary(study_set: dict) -> dict:
+        return {k: study_set[k] for k in ("id", "notebook_id", "kind", "title", "created_at")} | {"count": len(study_set["items"])}
+
+    def set_or_404(set_id: str) -> dict:
+        study_set = db.get_study_set(set_id)
+        if study_set is None:
+            raise HTTPException(404, "Study set not found.")
+        return study_set
+
+    def set_refs(study_set: dict) -> dict:
+        """Where each cited passage is, keyed "source_id:block_id", so the UI and exports can link to it."""
+        sources: dict[str, dict | None] = {}
+        refs: dict[str, dict] = {}
+        for item in study_set["items"]:
+            for cite in item.get("cites", []):
+                sid = cite["source_id"]
+                if sid not in sources:
+                    sources[sid] = db.get_source(sid)
+                source = sources[sid]
+                block = next((b for b in (source or {}).get("blocks") or [] if b["id"] == cite["block_id"]), None)
+                if source and block:
+                    refs[f"{sid}:{cite['block_id']}"] = {
+                        **block,
+                        "source_id": sid,
+                        "source_title": (source.get("kit") or {}).get("title") or source["title"],
+                        "youtube_id": source.get("youtube_id"),
+                    }
+        return refs
+
+    @app.get("/api/sets/{set_id}")
+    def get_set(set_id: str) -> dict:
+        study_set = set_or_404(set_id)
+        notebook = db.get_notebook(study_set["notebook_id"])
+        return {**study_set, "refs": set_refs(study_set), "notebook_title": notebook["title"] if notebook else None}
+
+    @app.delete("/api/sets/{set_id}", status_code=204)
+    def delete_set(set_id: str) -> None:
+        set_or_404(set_id)
+        db.delete_study_set(set_id)
+
+    @app.get("/api/sets/{set_id}/export")
+    def export_set(set_id: str, format: str = "anki") -> Response:
+        study_set = set_or_404(set_id)
+        refs = set_refs(study_set)
+        name = exports._slug(study_set["title"])
+        if format == "anki":
+            return download(exports.set_anki_package(study_set, refs), f"{name}.apkg", "application/octet-stream")
+        if format == "tsv":
+            return download(exports.set_tsv(study_set), f"{name}.txt", "text/plain; charset=utf-8")
+        if format == "csv":
+            return download(exports.set_csv(study_set, refs), f"{name}.csv", "text/csv; charset=utf-8")
+        raise HTTPException(422, "format must be anki, tsv or csv")
+
     @app.patch("/api/notebooks/{notebook_id}")
-    def rename_notebook(notebook_id: str, body: NotebookIn) -> dict:
+    def update_notebook(notebook_id: str, body: NotebookPatch) -> dict:
         notebook_or_404(notebook_id)
-        db.rename_notebook(notebook_id, body.title.strip())
+        if body.title:
+            db.rename_notebook(notebook_id, body.title.strip())
+        if body.due_at is not None:
+            due = body.due_at.strip() or None
+            if due:
+                try:
+                    datetime.fromisoformat(due.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise HTTPException(422, "That isn't a date and time.") from exc
+            db.set_notebook_due(notebook_id, due)
         return public_notebook(db.get_notebook(notebook_id))
+
+    # -- study plan ----------------------------------------------------------------
+
+    def plan_sources(notebook_id: str) -> list[dict]:
+        sources = sorted(db.list_sources(notebook_id), key=lambda s: s["created_at"])
+        return [{"id": s["id"], "title": (s.get("kit") or {}).get("title") or s["title"], "status": s["status"]} for s in sources]
+
+    def ensure_plan(notebook: dict, rebuild: bool = False) -> dict | None:
+        """The stored plan, building it the first time. Rebuilding keeps what was already ticked off."""
+        if not notebook.get("due_at"):
+            return None
+        plan = db.get_plan(notebook["id"])
+        if plan is None or rebuild:
+            tasks = build_plan(notebook["due_at"], plan_sources(notebook["id"]), date.today())
+            kept = [t for t in (plan or {}).get("done", []) if t in {x["id"] for x in tasks}]
+            plan = {"tasks": tasks, "done": kept, "built_at": time.time()}
+            db.save_plan(notebook["id"], plan)
+        return plan
+
+    @app.get("/api/notebooks/{notebook_id}/plan")
+    def get_plan(notebook_id: str) -> dict:
+        plan = ensure_plan(notebook_or_404(notebook_id))
+        if plan is None:
+            raise HTTPException(409, "Set a test date to get a study plan.")
+        return plan_view(plan, date.today())
+
+    @app.post("/api/notebooks/{notebook_id}/plan/rebuild")
+    def rebuild_plan(notebook_id: str) -> dict:
+        plan = ensure_plan(notebook_or_404(notebook_id), rebuild=True)
+        if plan is None:
+            raise HTTPException(409, "Set a test date to get a study plan.")
+        return plan_view(plan, date.today())
+
+    @app.post("/api/notebooks/{notebook_id}/plan/tasks/{task_id}")
+    def set_task_done(notebook_id: str, task_id: str, body: TaskDoneIn) -> dict:
+        plan = ensure_plan(notebook_or_404(notebook_id))
+        if plan is None or task_id not in {t["id"] for t in plan["tasks"]}:
+            raise HTTPException(404, "Task not found.")
+        done = [t for t in plan.get("done", []) if t != task_id] + ([task_id] if body.done else [])
+        plan["done"] = done
+        db.save_plan(notebook_id, plan)
+        return plan_view(plan, date.today())
+
+    @app.get("/api/plan/today")
+    def plan_today() -> list[dict]:
+        """What to do today across every test: each notebook's next few open tasks."""
+        out = []
+        for notebook in db.list_notebooks():
+            plan = ensure_plan(notebook)
+            if plan is None or local_date(notebook["due_at"]) < date.today():
+                continue  # no test date, or the test has already happened
+            view = plan_view(plan, date.today())
+            wanted = set(view["today_ids"])
+            for task in view["tasks"]:
+                if task["id"] in wanted:
+                    out.append({**task, "notebook_id": notebook["id"], "notebook_title": notebook["title"], "due_at": notebook["due_at"]})
+        out.sort(key=lambda t: (t["due_at"], t["day"]))
+        return out
 
     @app.delete("/api/notebooks/{notebook_id}", status_code=204)
     def delete_notebook(notebook_id: str) -> None:
@@ -242,6 +400,7 @@ def create_app(
         entries = chat_mod.chat_sources(db.list_sources(notebook_id))
         return {
             "messages": db.get_chat(notebook_id),
+            "sets": {x["id"]: set_summary(x) for x in db.list_study_sets(notebook_id)},
             # What the UI needs to turn [A:S12] into a link: where each cited block is.
             "sources": {
                 e["letter"]: {
@@ -279,7 +438,11 @@ def create_app(
         def generate():
             answer = ""
             try:
-                for piece in chat_mod.stream_answer(client, settings.model, settings.verify_effort, entries, history):
+                titles = {x["id"]: x["title"] for x in db.list_study_sets(notebook_id)}
+                save = lambda kind, title, items: db.create_study_set(notebook_id, kind, title, items)  # noqa: E731
+                for piece in chat_mod.stream_answer(
+                    client, settings.chat_model, settings.chat_effort, entries, history, save, titles
+                ):
                     answer += piece
                     yield piece
             except Exception:  # noqa: BLE001 - the stream has started, so report in-band
@@ -287,6 +450,7 @@ def create_app(
                 note = "\n\n[Couldn't finish this answer. Check the API key and connection, then ask again.]"
                 answer += note
                 yield note
+            answer = chat_mod.WORKING_MARKER.sub("\n\n", answer)  # progress notes aren't part of the saved answer
             if answer.strip():
                 db.save_chat(notebook_id, history + [{"role": "assistant", "content": answer}])
                 db.touch_notebook(notebook_id)

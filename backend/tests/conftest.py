@@ -56,8 +56,14 @@ class FakeMessages:
     chat_pieces: list[str] = field(default_factory=lambda: ["A derivative is a rate ", "of change [A:S1]."])
     stream_calls: list[dict] = field(default_factory=list)
 
+    # Optional script of rounds, each (pieces, tool). Without one, every call replies with chat_pieces.
+    rounds: list[tuple[list[str], tuple[str, dict] | None]] = field(default_factory=list)
+
     def stream(self, **kwargs: Any):
-        self.stream_calls.append(kwargs)
+        self.stream_calls.append({**kwargs, "messages": list(kwargs["messages"])})
+        if self.rounds:
+            pieces, tool = self.rounds.pop(0)
+            return FakeStream(pieces, tool)
         return FakeStream(list(self.chat_pieces))
 
     def parse(self, **kwargs: Any):
@@ -76,10 +82,14 @@ class FakeMessages:
 
 
 class FakeStream:
-    """Stands in for client.beta.messages.stream(...): a context manager with text_stream."""
+    """Stands in for client.beta.messages.stream(...): yields events, then a final message.
 
-    def __init__(self, pieces: list[str]):
-        self.text_stream = iter(pieces)
+    ``tool`` is an optional (name, input) pair: the round then ends in a tool call.
+    """
+
+    def __init__(self, pieces: list[str], tool: tuple[str, dict] | None = None):
+        self.pieces = pieces
+        self.tool = tool
 
     def __enter__(self):
         return self
@@ -87,8 +97,17 @@ class FakeStream:
     def __exit__(self, *exc):
         return False
 
+    def __iter__(self):
+        for piece in self.pieces:
+            yield SimpleNamespace(type="content_block_delta", delta=SimpleNamespace(type="text_delta", text=piece))
+        if self.tool:
+            yield SimpleNamespace(type="content_block_start", content_block=SimpleNamespace(type="tool_use", name=self.tool[0]))
+
     def get_final_message(self):
-        return SimpleNamespace(stop_reason="end_turn")
+        content = [SimpleNamespace(type="text", text="".join(self.pieces))]
+        if self.tool:
+            content.append(SimpleNamespace(type="tool_use", id="toolu_1", name=self.tool[0], input=self.tool[1]))
+        return SimpleNamespace(stop_reason="tool_use" if self.tool else "end_turn", content=content)
 
 
 class FakeClient:

@@ -246,3 +246,79 @@ def markdown_export(source: dict) -> str:
 def export_filename(source: dict, ext: str) -> str:
     title = (source.get("kit") or {}).get("title") or source["title"]
     return f"{_slug(title)}.{ext}"
+
+
+# ---- study sets made in chat ------------------------------------------------------
+
+
+def set_rows(study_set: dict) -> list[dict]:
+    """Front/back pairs for a custom flashcard deck or practice test."""
+    rows = []
+    for item in study_set["items"]:
+        if study_set["kind"] == "flashcards":
+            front, back = item["front"], item["back"]
+        elif item["type"] == "multiple_choice":
+            letters = "ABCDEFGH"
+            options = "\n".join(f"{letters[i]}. {c}" for i, c in enumerate(item["choices"]))
+            front = f"{item['question']}\n{options}"
+            back = f"{letters[item['answer_index']]}. {item['choices'][item['answer_index']]}"
+        elif item["type"] == "true_false":
+            front, back = f"True or false: {item['question']}", "True" if item["is_true"] else "False"
+        else:
+            front, back = item["question"], item["model_answer"]
+        if study_set["kind"] == "test" and item.get("explanation"):
+            back = f"{back}\n{item['explanation']}"
+        rows.append({"front": front, "back": back, "cites": item.get("cites", [])})
+    return rows
+
+
+def _ref_link(cites: list[dict], refs: dict) -> tuple[str, str, str]:
+    """(label, url, quote) for the first citation that still exists."""
+    for cite in cites:
+        ref = refs.get(f"{cite['source_id']}:{cite['block_id']}")
+        if ref:
+            where = (f"p.{ref['page']}" if ref.get("page") else "") if ref.get("is_document") else format_timestamp(ref["start"])
+            url = (
+                f"https://www.youtube.com/watch?v={ref['youtube_id']}&t={int(ref['start'])}s"
+                if ref.get("youtube_id") and not ref.get("is_document")
+                else ""
+            )
+            label = " · ".join(x for x in (where, ref["source_title"]) if x)
+            return label, url, ref["text"]
+    return "", "", ""
+
+
+def set_anki_package(study_set: dict, refs: dict) -> bytes:
+    deck = genanki.Deck(_stable_id(f"rewind-set:{study_set['id']}"), f"Rewind::{study_set['title']}")
+    for i, row in enumerate(set_rows(study_set)):
+        label, url, quote = _ref_link(row["cites"], refs)
+        source = f'<a href="{url}">▸ {html.escape(label)}</a>' if url else html.escape(label)
+        quote = html.escape(quote if len(quote) <= 280 else quote[:279].rsplit(" ", 1)[0] + "…")
+        key = f"set:{study_set['id']}:{i}"
+        deck.add_note(
+            genanki.Note(
+                model=BASIC_MODEL,
+                fields=[html.escape(row["front"]).replace("\n", "<br>"), html.escape(row["back"]).replace("\n", "<br>"), source, quote, key],
+                tags=["rewind", _slug(study_set["title"])],
+                guid=genanki.guid_for(key),
+            )
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "set.apkg"
+        genanki.Package([deck]).write_to_file(str(path))
+        return path.read_bytes()
+
+
+def set_tsv(study_set: dict) -> str:
+    clean = lambda s: re.sub(r"[\t\r\n]+", " ", s).strip()  # noqa: E731
+    return "\n".join(f"{clean(r['front'])}\t{clean(r['back'])}" for r in set_rows(study_set)) + "\n"
+
+
+def set_csv(study_set: dict, refs: dict) -> str:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["front", "back", "where", "link"])
+    for row in set_rows(study_set):
+        label, url, _ = _ref_link(row["cites"], refs)
+        writer.writerow([row["front"], row["back"], label, url])
+    return buf.getvalue()

@@ -205,7 +205,55 @@ export interface CanvasItem {
   url: string | null
   status: 'todo' | 'missing' | 'done'
   late: boolean
+  /** A test, quiz or exam: something to prepare for rather than hand in. */
+  is_test: boolean
   notebook_id: string | null
+  /** The notebook made to prepare for this test, if there is one. */
+  prep_notebook_id: string | null
+}
+
+export interface StudySetSummary {
+  id: string
+  notebook_id: string
+  kind: 'flashcards' | 'test'
+  title: string
+  count: number
+  created_at: number
+}
+
+export interface SetCite {
+  source_id: string
+  block_id: string
+}
+
+export interface SetCard {
+  front: string
+  back: string
+  cites: SetCite[]
+}
+
+export interface SetQuestion {
+  type: 'multiple_choice' | 'true_false' | 'short_answer'
+  question: string
+  choices?: string[]
+  answer_index?: number
+  is_true?: boolean
+  model_answer?: string
+  key_points?: string[]
+  explanation: string
+  cites: SetCite[]
+}
+
+export interface SetRef extends Block {
+  source_id: string
+  source_title: string
+  youtube_id: string | null
+}
+
+export interface StudySet extends Omit<StudySetSummary, 'count'> {
+  items: (SetCard | SetQuestion)[]
+  refs: Record<string, SetRef>
+  notebook_title: string | null
 }
 
 export interface CanvasCourse {
@@ -225,6 +273,10 @@ export interface Notebook {
   id: string
   title: string
   canvas_course_id?: string | null
+  /** Set when this notebook is for preparing for one Canvas test. */
+  canvas_item_id?: string | null
+  due_at?: string | null
+  course_name?: string | null
   created_at: number
   updated_at: number
   source_count: number
@@ -233,8 +285,42 @@ export interface Notebook {
   review_today: number
 }
 
+export type PlanAction =
+  | { type: 'ask'; prompt: string }
+  | { type: 'source'; source_id: string }
+  | { type: 'review' }
+  | { type: 'add' }
+
+export interface PlanTask {
+  id: string
+  day: string // YYYY-MM-DD
+  kind: string
+  title: string
+  detail: string
+  minutes: number
+  action: PlanAction
+  done: boolean
+  overdue: boolean
+}
+
+export interface StudyPlan {
+  tasks: PlanTask[]
+  today: string
+  done_count: number
+  total: number
+  /** The few open tasks to do today (older missed ones first), so a missed day doesn't become a wall. */
+  today_ids: string[]
+}
+
+export interface TodayTask extends PlanTask {
+  notebook_id: string
+  notebook_title: string
+  due_at: string
+}
+
 export interface NotebookDetail extends Notebook {
   sources: SourceSummary[]
+  sets: StudySetSummary[]
 }
 
 export interface ChatMessage {
@@ -252,6 +338,7 @@ export interface ChatSourceRef {
 
 export interface ChatState {
   messages: ChatMessage[]
+  sets: Record<string, StudySetSummary>
   sources: Record<string, ChatSourceRef>
 }
 
@@ -281,11 +368,27 @@ export const api = {
   notebook: (id: string) => request<NotebookDetail>(`/api/notebooks/${id}`),
   createNotebook: (title: string, canvasCourseId?: string) =>
     request<Notebook>('/api/notebooks', json('POST', { title, canvas_course_id: canvasCourseId })),
+  /** The notebook for preparing for one Canvas test; made the first time, reused after. */
+  prepNotebook: (item: CanvasItem) =>
+    request<Notebook>(
+      '/api/notebooks',
+      json('POST', { title: item.title, canvas_item: { id: item.id, due_at: item.due_at, course: item.course, course_id: item.course_id } }),
+    ),
+  studySet: (id: string) => request<StudySet>(`/api/sets/${id}`),
+  deleteStudySet: (id: string) => request<void>(`/api/sets/${id}`, { method: 'DELETE' }),
+  setExportUrl: (id: string, format: 'anki' | 'tsv' | 'csv') => `/api/sets/${id}/export?format=${format}`,
   canvas: () => request<CanvasStatus>('/api/canvas'),
   connectCanvas: (url: string, token: string) => request<CanvasStatus>('/api/canvas/connect', json('POST', { url, token })),
   disconnectCanvas: () => request<void>('/api/canvas', { method: 'DELETE' }),
   canvasDashboard: (refresh = false) => request<CanvasDashboard>(`/api/canvas/dashboard${refresh ? '?refresh=true' : ''}`),
   renameNotebook: (id: string, title: string) => request<Notebook>(`/api/notebooks/${id}`, json('PATCH', { title })),
+  /** Set or clear ('') the date of the test this notebook is for. */
+  setNotebookDue: (id: string, dueAt: string) => request<Notebook>(`/api/notebooks/${id}`, json('PATCH', { due_at: dueAt })),
+  plan: (id: string) => request<StudyPlan>(`/api/notebooks/${id}/plan`),
+  rebuildPlan: (id: string) => request<StudyPlan>(`/api/notebooks/${id}/plan/rebuild`, { method: 'POST' }),
+  setTaskDone: (id: string, taskId: string, done: boolean) =>
+    request<StudyPlan>(`/api/notebooks/${id}/plan/tasks/${encodeURIComponent(taskId)}`, json('POST', { done })),
+  planToday: () => request<TodayTask[]>('/api/plan/today'),
   deleteNotebook: (id: string) => request<void>(`/api/notebooks/${id}`, { method: 'DELETE' }),
   chat: (notebookId: string) => request<ChatState>(`/api/notebooks/${notebookId}/chat`),
   clearChat: (notebookId: string) => request<void>(`/api/notebooks/${notebookId}/chat`, { method: 'DELETE' }),

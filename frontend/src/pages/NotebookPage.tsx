@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download, EllipsisVertical, GraduationCap, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
-import type { NotebookDetail, SourceSummary } from '../api'
+import { CalendarClock, Download, EllipsisVertical, GraduationCap, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import type { NotebookDetail, PlanTask, SourceSummary } from '../api'
 import { api, formatTime, STAGE_LABELS } from '../api'
 import { AddSourceDialog } from '../components/AddSourceDialog'
 import { ChatPanel } from '../components/ChatPanel'
+import { StudyPlan } from '../components/StudyPlan'
 import { useShell } from '../shell/AppShell'
 import { go } from '../shell/route'
 import { Review } from '../study/Review'
@@ -11,7 +12,8 @@ import { KIND_ICONS } from './Home'
 import ConfirmMorph from '@/components/arc/confirm-morph/confirm-morph'
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
@@ -27,6 +29,8 @@ export function NotebookPage({ id }: { id: string }) {
   const [adding, setAdding] = useState(false)
   const [panel, setPanel] = useState<Panel>('chat')
   const [chatKey, setChatKey] = useState(0)
+  const [askRequest, setAskRequest] = useState<{ prompt: string; n: number } | undefined>()
+  const [settingDate, setSettingDate] = useState(false)
   const readyCount = useRef(0)
 
   const load = useCallback(() => {
@@ -72,11 +76,14 @@ export function NotebookPage({ id }: { id: string }) {
       <NotebookTitle
         notebook={notebook}
         onChanged={changed}
+        onSetDate={() => setSettingDate(true)}
         onDeleted={() => {
           refreshShell()
           go('#/')
         }}
       />
+
+      {notebook.due_at && <PrepBanner notebook={notebook} onChange={() => setSettingDate(true)} />}
 
       <div className="xl:hidden">
         <div className="arc-scope">
@@ -99,14 +106,54 @@ export function NotebookPage({ id }: { id: string }) {
           <SourcesPanel notebook={notebook} onAdd={() => setAdding(true)} onChanged={changed} />
         </div>
         <div className={cn('min-h-0', panel !== 'chat' && 'hidden xl:block')}>
-          <ChatPanel notebookId={id} sourceCount={notebook.source_count} refreshKey={chatKey} />
+          <ChatPanel
+            notebookId={id}
+            sourceCount={notebook.source_count}
+            refreshKey={chatKey}
+            prep={!!notebook.due_at}
+            onSetsChanged={load}
+            request={askRequest}
+          />
         </div>
         <div className={cn('min-h-0', panel !== 'studio' && 'hidden xl:block')}>
-          <StudioPanel notebook={notebook} />
+          <StudioPanel
+            notebook={notebook}
+            onAdd={() => setAdding(true)}
+            onAsk={(prompt) => {
+              setAskRequest((r) => ({ prompt, n: (r?.n ?? 0) + 1 }))
+              setPanel('chat')
+            }}
+          />
         </div>
       </div>
 
       <AddSourceDialog notebookId={id} open={adding} onOpenChange={setAdding} onAdded={changed} />
+      <TestDateDialog notebook={notebook} open={settingDate} onOpenChange={setSettingDate} onSaved={changed} />
+    </div>
+  )
+}
+
+/** For a notebook made to prepare for one test: what it's for and how long is left. */
+function PrepBanner({ notebook, onChange }: { notebook: NotebookDetail; onChange: () => void }) {
+  const due = notebook.due_at ? new Date(notebook.due_at) : null
+  const days = due ? Math.ceil((due.getTime() - Date.now()) / 86_400_000) : null
+  const when =
+    days == null ? null : days < 0 ? 'Already passed' : days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-background px-3 py-2 text-sm">
+      <span className="font-medium">Test prep</span>
+      {notebook.course_name && <span className="text-muted-foreground">{notebook.course_name}</span>}
+      {due && (
+        <span className={cn('ml-auto font-mono text-xs', days != null && days <= 1 ? 'text-bad' : 'text-muted-foreground')}>
+          {when} · {due.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}{' '}
+          {due.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+        </span>
+      )}
+      {!notebook.canvas_item_id && (
+        <button type="button" className="text-xs font-medium underline underline-offset-2" onClick={onChange}>
+          Change
+        </button>
+      )}
     </div>
   )
 }
@@ -115,10 +162,12 @@ function NotebookTitle({
   notebook,
   onChanged,
   onDeleted,
+  onSetDate,
 }: {
   notebook: NotebookDetail
   onChanged: () => void
   onDeleted: () => void
+  onSetDate: () => void
 }) {
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(notebook.title)
@@ -130,7 +179,12 @@ function NotebookTitle({
         <Button variant="ghost" size="icon" aria-label="Rename notebook" onClick={() => { setTitle(notebook.title); setEditing(true) }}>
           <Pencil />
         </Button>
-        <div className="ml-auto shrink-0">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {!notebook.due_at && (
+            <Button variant="outline" size="sm" onClick={onSetDate}>
+              <CalendarClock /> Set a test date
+            </Button>
+          )}
           <div className="arc-scope">
             <ConfirmMorph
               tone="danger"
@@ -248,8 +302,85 @@ function SourceRow({ source: s, onChanged }: { source: SourceSummary; onChanged:
   )
 }
 
-function StudioPanel({ notebook }: { notebook: NotebookDetail }) {
+function TestDateDialog({
+  notebook,
+  open,
+  onOpenChange,
+  onSaved,
+}: {
+  notebook: NotebookDetail
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onSaved: () => void
+}) {
+  const toLocalInput = (iso: string) => {
+    const d = new Date(iso)
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+  }
+  const [value, setValue] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (open) setValue(notebook.due_at ? toLocalInput(notebook.due_at) : '')
+  }, [open, notebook.due_at])
+
+  const save = async (dueAt: string) => {
+    try {
+      await api.setNotebookDue(notebook.id, dueAt)
+      onSaved()
+      onOpenChange(false)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (value) void save(new Date(value).toISOString())
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>When is the test?</DialogTitle>
+            <DialogDescription>Rewind builds a day-by-day study plan back from this date, using what’s in this notebook.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="test-date">Test date and time</Label>
+            <Input id="test-date" type="datetime-local" required value={value} onChange={(e) => setValue(e.target.value)} />
+            {error && <p className="text-sm text-bad">{error}</p>}
+          </div>
+          <DialogFooter>
+            {notebook.due_at && (
+              <Button type="button" variant="ghost" className="mr-auto" onClick={() => void save('')}>
+                Remove date
+              </Button>
+            )}
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!value}>
+              Save and build plan
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function StudioPanel({ notebook, onAdd, onAsk }: { notebook: NotebookDetail; onAdd: () => void; onAsk: (prompt: string) => void }) {
   const [reviewing, setReviewing] = useState(false)
+  const onPlanAction = (task: PlanTask) => {
+    const a = task.action
+    if (a.type === 'ask') onAsk(a.prompt)
+    else if (a.type === 'add') onAdd()
+    else if (a.type === 'source') go(`#/s/${a.source_id}`)
+    else setReviewing(true)
+  }
   const ready = useMemo(() => notebook.sources.filter((s) => s.status === 'done'), [notebook.sources])
   const readyIds = useMemo(() => ready.map((s) => s.id), [ready])
 
@@ -259,6 +390,10 @@ function StudioPanel({ notebook }: { notebook: NotebookDetail }) {
         <h2 className="font-heading text-base font-semibold tracking-tight">Study</h2>
       </header>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+        {notebook.due_at && (
+          <StudyPlan key={notebook.due_at} notebookId={notebook.id} readySourceIds={readyIds} onAction={onPlanAction} />
+        )}
+
         <div className="rounded-lg bg-ok-soft p-3">
           <p className="text-sm">
             <strong className="font-mono text-base">{notebook.review_today}</strong> cards to review today
@@ -268,6 +403,27 @@ function StudioPanel({ notebook }: { notebook: NotebookDetail }) {
             <GraduationCap /> Review now
           </Button>
         </div>
+
+        {notebook.sets.length > 0 && (
+          <div>
+            <h3 className="px-1 pb-1 text-xs font-medium text-muted-foreground">Made in chat</h3>
+            <ul className="space-y-1">
+              {notebook.sets.map((x) => (
+                <li key={x.id}>
+                  <a
+                    href={`#/set/${x.id}`}
+                    className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm text-foreground no-underline hover:border-foreground/40"
+                  >
+                    <span className="line-clamp-1 font-medium">{x.title}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {x.count} {x.kind === 'test' ? 'questions' : 'cards'}
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div>
           <h3 className="px-1 pb-1 text-xs font-medium text-muted-foreground">Study kits</h3>

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowUp, Eraser } from 'lucide-react'
-import type { ChatMessage, ChatSourceRef, ChatState } from '../api'
+import { ArrowUp, ClipboardCheck, Eraser, Layers } from 'lucide-react'
+import type { ChatMessage, ChatSourceRef, ChatState, StudySetSummary } from '../api'
 import { api, locator } from '../api'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -12,11 +12,34 @@ const STARTERS = [
   'Summarize the key ideas across my sources',
   'What is most likely to be on the test?',
   'Quiz me with five questions, one at a time',
-  'Explain the hardest idea here simply',
+  'Make flashcards for the most important ideas',
+]
+
+const PREP_STARTERS = [
+  'Write a 10-question practice test from my material',
+  'Make flashcards for everything I need to know',
+  'What should I focus on first?',
+  'Quiz me one question at a time',
 ]
 
 /** Chat grounded in every source in the notebook. Citations are highlighter marks that open the source at that spot. */
-export function ChatPanel({ notebookId, sourceCount, refreshKey }: { notebookId: string; sourceCount: number; refreshKey: number }) {
+export function ChatPanel({
+  notebookId,
+  sourceCount,
+  refreshKey,
+  prep = false,
+  onSetsChanged,
+  request,
+}: {
+  notebookId: string
+  sourceCount: number
+  refreshKey: number
+  /** This notebook is for one test: suggest test-prep prompts. */
+  prep?: boolean
+  onSetsChanged?: () => void
+  /** Ask this on the student's behalf (from a study-plan task). A new `n` sends it again. */
+  request?: { prompt: string; n: number }
+}) {
   const [state, setState] = useState<ChatState | null>(null)
   const [draft, setDraft] = useState('')
   const [pending, setPending] = useState<{ question: string; answer: string } | null>(null)
@@ -40,8 +63,9 @@ export function ChatPanel({ notebookId, sourceCount, refreshKey }: { notebookId:
     setError(null)
     setPending({ question, answer: '' })
     try {
-      await api.ask(notebookId, question, (answer) => setPending({ question, answer }))
+      const answer = await api.ask(notebookId, question, (soFar) => setPending({ question, answer: soFar }))
       setState(await api.chat(notebookId))
+      if (answer.includes('[[set:')) onSetsChanged?.()
     } catch (e) {
       setError((e as Error).message)
       setDraft(question)
@@ -49,6 +73,15 @@ export function ChatPanel({ notebookId, sourceCount, refreshKey }: { notebookId:
       setPending(null)
     }
   }
+
+  const lastRequest = useRef(0)
+  useEffect(() => {
+    if (request && request.n !== lastRequest.current && state) {
+      lastRequest.current = request.n
+      void ask(request.prompt)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, state])
 
   const messages: ChatMessage[] = [
     ...(state?.messages ?? []),
@@ -83,14 +116,14 @@ export function ChatPanel({ notebookId, sourceCount, refreshKey }: { notebookId:
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
               {ready
-                ? 'Answers come only from what you added, and every claim is marked with where it came from.'
+                ? 'Answers come only from what you added, and every claim is marked with where it came from. You can also ask for flashcards or a practice test.'
                 : sourceCount
                   ? 'Chat opens as soon as the first source is read.'
                   : 'Add a lecture, a reading or your notes, then ask questions across all of them.'}
             </p>
             {ready && (
               <div className="mt-4 grid gap-2">
-                {STARTERS.map((s) => (
+                {(prep ? PREP_STARTERS : STARTERS).map((s) => (
                   <Button key={s} variant="outline" className="h-auto justify-start py-2 text-left whitespace-normal" onClick={() => void ask(s)}>
                     {s}
                   </Button>
@@ -107,7 +140,7 @@ export function ChatPanel({ notebookId, sourceCount, refreshKey }: { notebookId:
           ) : (
             <div key={i} className="max-w-[68ch] text-[0.95rem] leading-relaxed">
               {m.content ? (
-                <Answer text={m.content} sources={state?.sources ?? {}} />
+                <Answer text={m.content} sources={state?.sources ?? {}} sets={state?.sets ?? {}} />
               ) : (
                 <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                   <span className="size-2 animate-pulse rounded-full bg-foreground/60" /> Reading your sources…
@@ -153,7 +186,15 @@ export function ChatPanel({ notebookId, sourceCount, refreshKey }: { notebookId:
 
 const INLINE = /(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`|\[[A-Z]{1,2}:S\d+\])/g
 
-function Answer({ text, sources }: { text: string; sources: Record<string, ChatSourceRef> }) {
+function Answer({
+  text,
+  sources,
+  sets,
+}: {
+  text: string
+  sources: Record<string, ChatSourceRef>
+  sets: Record<string, StudySetSummary>
+}) {
   const lines = text.split('\n')
   const out: ReactNode[] = []
   let list: { ordered: boolean; items: string[] } | null = null
@@ -186,6 +227,23 @@ function Answer({ text, sources }: { text: string; sources: Record<string, ChatS
     }
     flush()
     if (!line.trim()) continue
+    const made = line.trim().match(/^\[\[set:([0-9a-f]+)\]\]$/)
+    if (made) {
+      out.push(<SetCard key={out.length} set={sets[made[1]]} />)
+      continue
+    }
+    const making = line.trim().match(/^\[\[making:(\w+)\]\]$/)
+    if (making) {
+      // Shown only while the set is being written; replaced by the card once it's saved.
+      if (!text.includes('[[set:'))
+        out.push(
+          <p key={out.length} className="my-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
+            <span className="size-2 animate-pulse rounded-full bg-foreground/60" />
+            {making[1] === 'test' ? 'Writing your practice test…' : 'Writing your flashcards…'}
+          </p>,
+        )
+      continue
+    }
     const heading = line.match(/^#{1,4}\s+(.*)/)
     out.push(
       heading ? (
@@ -212,6 +270,29 @@ function inline(text: string, sources: Record<string, ChatSourceRef>): ReactNode
     if (cite) return <ChatCite key={i} letter={cite[1]} blockId={cite[2]} sources={sources} />
     return <Fragment key={i}>{part}</Fragment>
   })
+}
+
+function SetCard({ set }: { set: StudySetSummary | undefined }) {
+  if (!set)
+    return <p className="my-2 rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">A study set was made here and later deleted.</p>
+  const Icon = set.kind === 'test' ? ClipboardCheck : Layers
+  return (
+    <a
+      href={`#/set/${set.id}`}
+      className="my-3 flex items-center gap-3 rounded-xl border bg-background p-3 text-foreground no-underline transition-colors hover:border-foreground/40"
+    >
+      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted">
+        <Icon className="size-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{set.title}</span>
+        <span className="block text-xs text-muted-foreground">
+          {set.count} {set.kind === 'test' ? (set.count === 1 ? 'question' : 'questions') : set.count === 1 ? 'card' : 'cards'}
+        </span>
+      </span>
+      <span className="shrink-0 text-sm font-medium underline underline-offset-4">{set.kind === 'test' ? 'Take test' : 'Study'}</span>
+    </a>
+  )
 }
 
 function ChatCite({ letter, blockId, sources }: { letter: string; blockId: string; sources: Record<string, ChatSourceRef> }) {
