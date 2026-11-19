@@ -51,7 +51,9 @@ export function StudyPlan({
   const today = plan.tasks.filter((t) => plan.today_ids.includes(t.id))
   const planned = plan.tasks.filter((t) => t.kind === 'learn').map((t) => t.id.replace(/^learn:/, ''))
   const stale = planned.length !== readySourceIds.length || planned.some((id) => !readySourceIds.includes(id))
-  const days = [...new Set(plan.tasks.map((t) => t.day))]
+  // Everything not already listed under "Do today", so nothing appears twice.
+  const rest = plan.tasks.filter((t) => !plan.today_ids.includes(t.id))
+  const days = [...new Set(rest.map((t) => t.day))]
 
   return (
     <div className="rounded-lg border">
@@ -96,7 +98,7 @@ export function StudyPlan({
           aria-expanded={showAll}
           onClick={() => setShowAll((s) => !s)}
         >
-          Whole plan
+          {rest.length ? `Rest of the plan (${rest.length})` : 'Plan options'}
           <ChevronDown className={cn('size-3.5 transition-transform', showAll && 'rotate-180')} />
         </button>
         {showAll && (
@@ -105,7 +107,7 @@ export function StudyPlan({
               <div key={day}>
                 <h4 className="px-1.5 py-0.5 font-mono text-xs text-muted-foreground">{dayLabel(day, plan.today)}</h4>
                 <ul>
-                  {plan.tasks
+                  {rest
                     .filter((t) => t.day === day)
                     .map((t) => (
                       <TaskRow key={t.id} task={t} today={plan.today} onToggle={toggle} onAction={onAction} compact />

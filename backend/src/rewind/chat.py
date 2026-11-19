@@ -48,6 +48,19 @@ Making study sets:
 - If the student names a number of items, use it; otherwise about 12 flashcards or 10 questions.
 - After a tool call, say in one or two lines what you made and suggest how to use it. Don't repeat its contents."""
 
+LOOKUP = """
+
+Looking things up:
+The student has turned on web lookup for this message, so you may search the web for information their sources don't cover.
+- Use their sources first, and cite them with block ids as usual. Search when the sources don't answer the question, or when the student asks for something outside them.
+- Keep the two kinds of information apart: say which parts come from their material and which you looked up.
+- After each fact from the web, give the page as a Markdown link, like [Khan Academy](https://www.khanacademy.org/...). Only link pages you actually read in the search results. Never use a block id for web information.
+- Prefer reliable pages: textbooks, universities, official documentation, well-known reference sites. If good sources disagree, say so.
+- Study sets are still built only from the student's own sources."""
+
+# Anthropic-hosted web search. Results come back inside the same response; nothing runs on this machine.
+WEB_SEARCH_TOOL = {"type": "web_search_20260209", "name": "web_search", "max_uses": 4}
+
 KIND_LABELS = {"youtube": "video", "file": "recording", "pdf": "PDF", "web": "web page", "text": "notes"}
 
 _CITES = {"type": "array", "items": {"type": "string"}, "description": 'Block ids this comes from, like "A:S12".'}
@@ -210,7 +223,14 @@ def history_for_model(history: list[dict], set_titles: dict[str, str]) -> list[d
 
     def clean(text: str) -> str:
         text = WORKING_MARKER.sub("\n", text)
-        return SET_MARKER.sub(lambda m: f'(I saved the study set "{set_titles.get(m[1], "untitled")}" here.)', text).strip()
+
+        def note(m: re.Match) -> str:
+            title = set_titles.get(m[1])
+            if title is None:  # saying "untitled" here makes the model doubt it ever made the set
+                return "(I saved a study set here. The student has since deleted it.)"
+            return f'(I saved the study set "{title}" here.)'
+
+        return SET_MARKER.sub(note, text).strip()
 
     return [{"role": m["role"], "content": clean(m["content"]) or "(no text)"} for m in history]
 
@@ -226,18 +246,22 @@ def stream_answer(
     history: list[dict],
     save_set: SaveSet,
     set_titles: dict[str, str] | None = None,
+    lookup: bool = False,
 ) -> Iterator[str]:
     """Yield the answer as it is written. ``history`` ends with the student's new message.
 
     When the model calls a tool, the set is saved through ``save_set(kind, title, items)``
-    and a ``[[set:<id>]]`` marker is yielded in its place.
+    and a ``[[set:<id>]]`` marker is yielded in its place. With ``lookup``, the model may
+    also search the web for what the sources don't cover.
     """
     messages: list[dict] = history_for_model(history, set_titles or {})
+    sources_text = render_sources(entries) or "(The notebook has no sources yet.)"
     system = [
-        {"type": "text", "text": SYSTEM},
+        {"type": "text", "text": SYSTEM + (LOOKUP if lookup else "")},
         # Stable across turns, so follow-up questions read it from the cache.
-        {"type": "text", "text": render_sources(entries), "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": sources_text, "cache_control": {"type": "ephemeral"}},
     ]
+    tools = TOOLS + ([WEB_SEARCH_TOOL] if lookup else [])
     for _ in range(MAX_TOOL_ROUNDS):
         with client.beta.messages.stream(
             model=model,
@@ -246,7 +270,7 @@ def stream_answer(
             fallbacks="default",
             output_config={"effort": effort},
             system=system,
-            tools=TOOLS,
+            tools=tools,
             messages=messages,
         ) as stream:
             for event in stream:
@@ -255,6 +279,8 @@ def stream_answer(
                 elif event.type == "content_block_start" and event.content_block.type == "tool_use":
                     kind = "test" if event.content_block.name == "create_practice_test" else "flashcards"
                     yield f"\n\n[[making:{kind}]]\n\n"
+                elif event.type == "content_block_start" and event.content_block.type == "server_tool_use":
+                    yield "\n\n[[making:search]]\n\n"
             final = stream.get_final_message()
 
         if final.stop_reason == "refusal":
@@ -263,6 +289,10 @@ def stream_answer(
         if final.stop_reason == "max_tokens":
             yield "\n\n[That got cut off because it was too long. Ask for a smaller set.]"
             return
+        if final.stop_reason == "pause_turn":
+            # A long web search paused the turn; send it back as-is and the model carries on.
+            messages.append({"role": "assistant", "content": final.content})
+            continue
         if final.stop_reason != "tool_use":
             return
 

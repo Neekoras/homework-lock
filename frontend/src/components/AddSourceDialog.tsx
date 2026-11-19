@@ -1,8 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
-import type { GenerationOptions } from '../api'
+import { useState } from 'react'
 import { api } from '../api'
-import { DEFAULT_OPTIONS, GenerationForm } from './GenerationForm'
 import FileUpload from '@/components/arc/file-upload/file-upload'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -13,7 +10,10 @@ import { Textarea } from '@/components/ui/textarea'
 
 const ACCEPT = 'audio/*,video/*,.pdf,.txt,.md,.markdown'
 
-/** Add sources to a notebook: a link, files, or pasted text. */
+/**
+ * Add sources to a notebook: a link, files, or pasted text. New kits use the
+ * defaults from Settings; a kit can be customized afterwards from its own page.
+ */
 export function AddSourceDialog({
   notebookId,
   open,
@@ -30,14 +30,6 @@ export function AddSourceDialog({
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [customize, setCustomize] = useState(false)
-  const [options, setOptions] = useState<GenerationOptions>(DEFAULT_OPTIONS)
-
-  useEffect(() => {
-    if (open) api.settings().then((s) => setOptions(s.generation), () => undefined)
-  }, [open])
-
-  const chosen = customize ? options : undefined
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true)
@@ -76,7 +68,7 @@ export function AddSourceDialog({
               className="space-y-3 pt-2"
               onSubmit={(e) => {
                 e.preventDefault()
-                if (url.trim()) void run(() => api.addLink(url.trim(), notebookId, chosen))
+                if (url.trim()) void run(() => api.addLink(url.trim(), notebookId))
               }}
             >
               <div className="space-y-2">
@@ -101,7 +93,7 @@ export function AddSourceDialog({
                 label="Drop files here or choose them"
                 description="Audio, video, PDF, text or Markdown. Recordings are transcribed on your computer."
                 onUpload={async (file) => {
-                  await api.addFile(file, notebookId, chosen)
+                  await api.addFile(file, notebookId)
                   onAdded()
                 }}
               />
@@ -113,7 +105,7 @@ export function AddSourceDialog({
               className="space-y-3 pt-2"
               onSubmit={(e) => {
                 e.preventDefault()
-                void run(() => api.addText(title.trim(), text, notebookId, chosen))
+                void run(() => api.addText(title.trim(), text, notebookId))
               }}
             >
               <div className="space-y-2">
@@ -141,22 +133,6 @@ export function AddSourceDialog({
 
         {error && <p className="text-sm text-bad">{error}</p>}
 
-        <div className="border-t pt-3">
-          <button
-            type="button"
-            className="flex items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground"
-            aria-expanded={customize}
-            onClick={() => setCustomize((c) => !c)}
-          >
-            <ChevronDown className={`size-4 transition-transform ${customize ? '' : '-rotate-90'}`} />
-            Customize the study kit
-          </button>
-          {customize && (
-            <div className="pt-3">
-              <GenerationForm value={options} onChange={setOptions} />
-            </div>
-          )}
-        </div>
       </DialogContent>
     </Dialog>
   )
