@@ -218,7 +218,16 @@ export interface StudySetSummary {
   kind: 'flashcards' | 'test'
   title: string
   count: number
+  /** How many items passed the check against the sources, and how many were kept but flagged. */
+  ok: number
+  flagged: number
   created_at: number
+}
+
+/** The result of checking one item against the passages it cites. */
+export interface ItemCheck {
+  status: 'ok' | 'flagged' | 'unchecked'
+  note: string
 }
 
 export interface SetCite {
@@ -230,6 +239,7 @@ export interface SetCard {
   front: string
   back: string
   cites: SetCite[]
+  check?: ItemCheck
 }
 
 export interface SetQuestion {
@@ -242,6 +252,7 @@ export interface SetQuestion {
   key_points?: string[]
   explanation: string
   cites: SetCite[]
+  check?: ItemCheck
 }
 
 export interface SetRef extends Block {
@@ -250,7 +261,7 @@ export interface SetRef extends Block {
   youtube_id: string | null
 }
 
-export interface StudySet extends Omit<StudySetSummary, 'count'> {
+export interface StudySet extends Omit<StudySetSummary, 'count' | 'ok' | 'flagged'> {
   items: (SetCard | SetQuestion)[]
   refs: Record<string, SetRef>
   notebook_title: string | null
@@ -375,6 +386,7 @@ export const api = {
       json('POST', { title: item.title, canvas_item: { id: item.id, due_at: item.due_at, course: item.course, course_id: item.course_id } }),
     ),
   studySet: (id: string) => request<StudySet>(`/api/sets/${id}`),
+  removeSetItem: (id: string, index: number) => request<StudySet>(`/api/sets/${id}/items/${index}`, { method: 'DELETE' }),
   deleteStudySet: (id: string) => request<void>(`/api/sets/${id}`, { method: 'DELETE' }),
   setExportUrl: (id: string, format: 'anki' | 'tsv' | 'csv') => `/api/sets/${id}/export?format=${format}`,
   canvas: () => request<CanvasStatus>('/api/canvas'),

@@ -13,6 +13,7 @@ from rewind.blocks import Cue
 from rewind.config import Settings
 from rewind.kit import DrillsPart, NotesPart, PracticePart
 from rewind.receipts import VerdictList
+from rewind.setcheck import SetReview
 
 
 def sample_kit(cite: str = "S1") -> dict:
@@ -58,6 +59,7 @@ class FakeMessages:
 
     # Optional script of rounds, each (pieces, tool). Without one, every call replies with chat_pieces.
     rounds: list[tuple[list[str], tuple[str, dict] | None]] = field(default_factory=list)
+    set_reviews: list[dict] = field(default_factory=list)
 
     def stream(self, **kwargs: Any):
         self.stream_calls.append({**kwargs, "messages": list(kwargs["messages"])})
@@ -78,6 +80,9 @@ class FakeMessages:
             ids = re.findall(r'<claim id="([^"]+)">', kwargs["messages"][0]["content"])
             verdicts = [{"id": i, "verdict": self.judge(i), "reason": "test"} for i in ids]
             return SimpleNamespace(stop_reason="end_turn", parsed_output=VerdictList(verdicts=verdicts))
+        if fmt is SetReview:
+            # Tests script the checker through set_reviews; by default it returns nothing ("unchecked").
+            return SimpleNamespace(stop_reason="end_turn", parsed_output=SetReview(reviews=self.set_reviews))
         raise AssertionError(f"unexpected output_format {fmt}")
 
 

@@ -234,6 +234,11 @@ class Database:
             ).fetchall()
         return [self._set_row(r) for r in rows]
 
+    def update_study_set_items(self, set_id: str, items: list[dict]) -> None:
+        with self._lock:
+            self._conn.execute("UPDATE study_sets SET items_json = ? WHERE id = ?", (json.dumps(items), set_id))
+            self._conn.commit()
+
     def delete_study_set(self, set_id: str) -> None:
         with self._lock:
             self._conn.execute("DELETE FROM study_sets WHERE id = ?", (set_id,))

@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterator, Literal
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from .blocks import Block, blocks_for_prompt
+from .setcheck import report_sentence
 
 CITATION = re.compile(r"\[([A-Z]{1,2}):(S\d+)\]")
 SET_MARKER = re.compile(r"\[\[set:([0-9a-f]+)\]\]")
@@ -47,6 +48,14 @@ Making study sets:
 - Practice tests: mix question types unless asked otherwise. Wrong choices must be plausible misunderstandings, never jokes or obviously shorter/longer than the right answer. Include questions that make the student apply or compare ideas, not only recall them. Every question needs an explanation of the right answer.
 - If the student names a number of items, use it; otherwise about 12 flashcards or 10 questions.
 - After a tool call, say in one or two lines what you made and suggest how to use it. Don't repeat its contents."""
+
+HISTORY_NOTE = """
+
+About earlier messages:
+Your earlier replies in this conversation are an accurate record, so don't retract or doubt them. The student can turn web lookup on and off for each message: if an earlier reply cites web pages, that search really happened, even if you can't search right now. A note that you saved a study set means it was saved, and a note that the student deleted one means only that."""
+
+NO_LOOKUP = """
+Web lookup is off for this message. If the student asks for something their sources don't cover, say the sources don't cover it and that they can turn on web lookup with the globe button next to the message box."""
 
 LOOKUP = """
 
@@ -236,6 +245,8 @@ def history_for_model(history: list[dict], set_titles: dict[str, str]) -> list[d
 
 
 SaveSet = Callable[[str, str, list[dict]], dict]
+# (kind, items) -> (items to keep, each with a "check"; a report with ok/flagged/unchecked/removed counts)
+CheckSet = Callable[[str, list[dict]], tuple[list[dict], dict]]
 
 
 def stream_answer(
@@ -247,6 +258,7 @@ def stream_answer(
     save_set: SaveSet,
     set_titles: dict[str, str] | None = None,
     lookup: bool = False,
+    check_set: CheckSet | None = None,
 ) -> Iterator[str]:
     """Yield the answer as it is written. ``history`` ends with the student's new message.
 
@@ -257,7 +269,7 @@ def stream_answer(
     messages: list[dict] = history_for_model(history, set_titles or {})
     sources_text = render_sources(entries) or "(The notebook has no sources yet.)"
     system = [
-        {"type": "text", "text": SYSTEM + (LOOKUP if lookup else "")},
+        {"type": "text", "text": SYSTEM + HISTORY_NOTE + (LOOKUP if lookup else NO_LOOKUP)},
         # Stable across turns, so follow-up questions read it from the cache.
         {"type": "text", "text": sources_text, "cache_control": {"type": "ephemeral"}},
     ]
@@ -306,13 +318,18 @@ def stream_answer(
                 problem = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:5])
                 results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True, "content": f"Invalid input, fix and call again: {problem}"})
                 continue
+            checked = ""
+            if check_set is not None:
+                yield "\n\n[[making:check]]\n\n"
+                items, report = check_set(kind, items)
+                checked = " " + report_sentence(report)
             saved = save_set(kind, title, items)
             yield f"\n\n[[set:{saved['id']}]]\n\n"
             results.append(
                 {
                     "type": "tool_result",
                     "tool_use_id": block.id,
-                    "content": f'Saved "{title}" with {len(items)} items. The student now sees a card for it in the chat.',
+                    "content": f'Saved "{title}" with {len(items)} items. The student now sees a card for it in the chat.{checked}',
                 }
             )
         messages.append({"role": "assistant", "content": final.content})

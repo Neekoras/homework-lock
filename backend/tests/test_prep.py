@@ -151,12 +151,16 @@ def test_web_lookup_is_opt_in_and_works_without_sources(settings):
         http.post(f"/api/notebooks/{nb['id']}/chat", json={"message": "what is a derivative?"})
         plain = messages.stream_calls[-1]
         assert "web_search" not in {t["name"] for t in plain["tools"]}
-        assert "web lookup" not in plain["system"][0]["text"]
+        assert "turned on web lookup" not in plain["system"][0]["text"]
+        # With lookup off, the model is told so, and told that earlier web answers were real.
+        assert "Web lookup is off for this message" in plain["system"][0]["text"]
+        assert "that search really happened" in plain["system"][0]["text"]
 
         http.post(f"/api/notebooks/{nb['id']}/chat", json={"message": "who invented calculus?", "lookup": True})
         looked = messages.stream_calls[-1]
         assert {t["name"] for t in looked["tools"]} == {"create_flashcards", "create_practice_test", "web_search"}
         assert "turned on web lookup" in looked["system"][0]["text"]
+        assert "Web lookup is off" not in looked["system"][0]["text"]
         assert looked["system"][1]["text"] == plain["system"][1]["text"]  # sources block unchanged, so it stays cached
 
         empty = http.post("/api/notebooks", json={"title": "Empty"}).json()

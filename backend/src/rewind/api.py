@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 from . import chat as chat_mod
-from . import exports, srs
+from . import exports, setcheck, srs
 from .blocks import Block
 from .canvas import CanvasError, CanvasService
 from .config import Settings, load_settings
@@ -259,7 +259,12 @@ def create_app(
     # -- study sets made in chat ---------------------------------------------------
 
     def set_summary(study_set: dict) -> dict:
-        return {k: study_set[k] for k in ("id", "notebook_id", "kind", "title", "created_at")} | {"count": len(study_set["items"])}
+        statuses = [(i.get("check") or {}).get("status") for i in study_set["items"]]
+        return {k: study_set[k] for k in ("id", "notebook_id", "kind", "title", "created_at")} | {
+            "count": len(statuses),
+            "ok": statuses.count("ok"),
+            "flagged": statuses.count("flagged"),
+        }
 
     def set_or_404(set_id: str) -> dict:
         study_set = db.get_study_set(set_id)
@@ -292,6 +297,18 @@ def create_app(
         study_set = set_or_404(set_id)
         notebook = db.get_notebook(study_set["notebook_id"])
         return {**study_set, "refs": set_refs(study_set), "notebook_title": notebook["title"] if notebook else None}
+
+    @app.delete("/api/sets/{set_id}/items/{index}")
+    def delete_set_item(set_id: str, index: int) -> dict:
+        """Remove one card or question the student decided is wrong."""
+        study_set = set_or_404(set_id)
+        if not 0 <= index < len(study_set["items"]):
+            raise HTTPException(404, "Item not found.")
+        if len(study_set["items"]) == 1:
+            raise HTTPException(409, "That's the last item. Delete the whole set instead.")
+        items = study_set["items"][:index] + study_set["items"][index + 1 :]
+        db.update_study_set_items(set_id, items)
+        return get_set(set_id)
 
     @app.delete("/api/sets/{set_id}", status_code=204)
     def delete_set(set_id: str) -> None:
@@ -442,8 +459,11 @@ def create_app(
             try:
                 titles = {x["id"]: x["title"] for x in db.list_study_sets(notebook_id)}
                 save = lambda kind, title, items: db.create_study_set(notebook_id, kind, title, items)  # noqa: E731
+                # Passages by "source_id:block_id", so the check can read what each item cites.
+                refs = {f"{e['source']['id']}:{b['id']}": b for e in entries for b in e["source"]["blocks"]}
+                check = lambda kind, items: setcheck.check_items(client, settings.chat_model, kind, items, refs)  # noqa: E731
                 for piece in chat_mod.stream_answer(
-                    client, settings.chat_model, settings.chat_effort, entries, history, save, titles, body.lookup
+                    client, settings.chat_model, settings.chat_effort, entries, history, save, titles, body.lookup, check
                 ):
                     answer += piece
                     yield piece

@@ -272,11 +272,17 @@ function Answer({
     }
     if (making) {
       // Shown only while the set is being written; replaced by the card once it's saved.
-      if (!text.includes('[[set:'))
+      // Only the latest step shows, so "Writing…" gives way to "Checking…".
+      const laterStep = lines.slice(lines.lastIndexOf(raw) + 1).some((l) => /^\[\[making:/.test(l.trim()))
+      if (!text.includes('[[set:') && !laterStep)
         out.push(
           <p key={out.length} className="my-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
             <span className="size-2 animate-pulse rounded-full bg-foreground/60" />
-            {making[1] === 'test' ? 'Writing your practice test…' : 'Writing your flashcards…'}
+            {making[1] === 'check'
+              ? 'Checking each one against your sources…'
+              : making[1] === 'test'
+                ? 'Writing your practice test…'
+                : 'Writing your flashcards…'}
           </p>,
         )
       continue
@@ -333,6 +339,12 @@ function SetCard({ set }: { set: StudySetSummary | undefined }) {
         <span className="block truncate text-sm font-medium">{set.title}</span>
         <span className="block text-xs text-muted-foreground">
           {set.count} {set.kind === 'test' ? (set.count === 1 ? 'question' : 'questions') : set.count === 1 ? 'card' : 'cards'}
+          {set.ok + set.flagged > 0 && (
+            <>
+              {' · '}
+              {set.flagged ? <span className="text-warn">{set.flagged} to double-check</span> : <span className="text-ok">all checked</span>}
+            </>
+          )}
         </span>
       </span>
       <span className="shrink-0 text-sm font-medium underline underline-offset-4">{set.kind === 'test' ? 'Take test' : 'Study'}</span>
