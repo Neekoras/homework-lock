@@ -13,6 +13,7 @@ const WAIT_SECONDS = 20
 
 // Pause style: the wait starts when this page opens and isn't restarted by redraws.
 let pauseEndsAt = null
+let pauseTotal = 1
 let passMinutes = null
 const quote = pickQuote()
 const pauseLeft = () => Math.max(0, Math.ceil((pauseEndsAt - Date.now()) / 1000))
@@ -29,7 +30,7 @@ async function render(view) {
     const next = rankedList(view.items, { view, onToggle: toggle, limit: 4 })
     app.append(
       heading,
-      el('p', { class: 'lede' }, 'Focus time. ', el('strong', { class: 'mono', 'data-until': view.lock.focusUntil, text: timeLeft(view.lock.focusUntil) }), ' left, then you get a break.'),
+      el('p', { class: 'lede' }, 'Focus time. ', el('strong', { class: 'focus-clock', 'data-until': view.lock.focusUntil, text: timeLeft(view.lock.focusUntil) }), ' left, then you get a break.'),
       next.shown ? el('div', { class: 'card' }, el('h2', { class: 'section-title', text: 'Work on this' }), next.node) : null,
       el(
         'div',
@@ -59,7 +60,10 @@ async function render(view) {
 
   if (view.settings.blockStyle === 'pause') {
     // A pause, not a wall: wait a few seconds looking at what's due, then choose.
-    pauseEndsAt ??= Date.now() + view.pauseWait * 1000
+    if (pauseEndsAt === null) {
+      pauseTotal = view.pauseWait * 1000
+      pauseEndsAt = Date.now() + pauseTotal
+    }
     passMinutes ??= view.settings.passMinutes
     const lengths = [...new Set([1, 5, 10, 15, view.settings.passMinutes])].sort((a, b) => a - b)
     const opened = view.passesToday
@@ -123,6 +127,7 @@ function paintPause(view = lastView) {
   if (!go || !view) return
   const left = pauseLeft()
   go.disabled = left > 0
+  go.style.setProperty('--waited', String(Math.min(1, 1 - (pauseEndsAt - Date.now()) / pauseTotal)))
   go.textContent = left > 0 ? `Continue to ${site} in ${left}s` : `Continue to ${site}`
 }
 setInterval(paintPause, 250)

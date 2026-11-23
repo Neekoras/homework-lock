@@ -18,7 +18,7 @@ const ext = path.join(work, 'ext')
 const shots = path.join(work, 'shots')
 rmSync(work, { recursive: true, force: true })
 mkdirSync(shots, { recursive: true })
-for (const entry of ['manifest.json', 'src', 'icons', 'dev']) cpSync(path.join(root, entry), path.join(ext, entry), { recursive: true })
+for (const entry of ['manifest.json', 'src', 'icons', 'fonts', 'dev']) cpSync(path.join(root, entry), path.join(ext, entry), { recursive: true })
 const manifest = JSON.parse(readFileSync(path.join(ext, 'manifest.json'), 'utf8'))
 manifest.host_permissions = ['<all_urls>']
 writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(manifest, null, 2))
@@ -115,6 +115,9 @@ try {
     await plan.getByText('About 2 h 45 min').waitFor()
     assert.equal((await state()).estimates['assignment-3'], 90)
     await dash.screenshot({ path: path.join(shots, '2-dashboard.png'), fullPage: true })
+    await dash.emulateMedia({ colorScheme: 'dark' })
+    await dash.screenshot({ path: path.join(shots, '2-dashboard-dark.png'), fullPage: true })
+    await dash.emulateMedia({ colorScheme: 'light' })
   })
 
   await step('the toolbar badge counts what is blocking', async () => {

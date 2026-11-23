@@ -1,7 +1,7 @@
 #app {
   max-width: 1040px;
   margin: 0 auto;
-  padding: 28px 16px 56px;
+  padding: 36px 16px 56px;
 }
 
 .top {
@@ -10,11 +10,17 @@
   align-items: end;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 22px;
 }
 
 .top h1 {
-  font-size: 30px;
+  font-size: 40px;
+  font-weight: 800;
+}
+
+.top .muted {
+  margin-top: 4px;
+  font-size: 15px;
 }
 
 .layout {
@@ -46,7 +52,7 @@
 }
 
 .panel h2 {
-  font-size: 15px;
+  font-size: 18px;
 }
 
 .panel p {
@@ -72,10 +78,11 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 4px 3px 9px;
+  padding: 3px 4px 3px 11px;
   border-radius: 999px;
-  background: var(--sunken);
+  border: 1.5px solid var(--line);
   font-size: 13px;
+  font-weight: 600;
 }
 
 .sites button {
@@ -161,8 +168,8 @@ details .field {
 }
 
 .focus-log {
-  padding: 0 14px 12px;
-  font-size: 12px;
+  padding: 0 16px 16px;
+  font-size: 12.5px;
 }
 
 .settings {
@@ -175,8 +182,9 @@ details .field {
 .sub-settings {
   display: grid;
   gap: 12px;
-  padding-left: 12px;
-  border-left: 2px solid var(--line);
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg);
 }
 
 .card > .section-title:first-child,
@@ -190,8 +198,20 @@ details .field {
 
 /* Tonight's plan */
 .plan-total {
-  padding: 0 14px 6px;
-  font-size: 15px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 16px 8px;
+  color: var(--ink-2);
+}
+
+.plan-total strong {
+  font-family: var(--display);
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink);
 }
 
 .work.plan li {
@@ -208,7 +228,111 @@ details .field {
   font-size: 13px;
 }
 
+
 .plan-note {
-  padding: 4px 14px 12px;
+  padding: 4px 16px 14px;
   font-size: 12.5px;
+}
+
+.estimate {
+  min-height: 30px;
+  padding-left: 10px;
+  border-radius: 999px;
+}
+
+.work.plan li {
+  padding: 6px 8px;
+}
+
+/* The focus panel is the one dark surface: the timer lives here, in pink. */
+.focus-card {
+  background: var(--panel);
+  border-color: var(--panel);
+  color: var(--panel-ink);
+}
+
+.focus-card .strip {
+  padding: 16px 16px 0;
+}
+
+.focus-card .strip .sub,
+.focus-card .muted,
+.focus-card .focus-label {
+  color: color-mix(in srgb, var(--panel-ink) 68%, transparent);
+}
+
+.focus-card .focus {
+  padding: 14px 16px;
+}
+
+.focus-card .focus.idle {
+  display: grid;
+  justify-content: stretch;
+  gap: 12px;
+}
+
+.focus-card .focus-label {
+  margin-bottom: 4px;
+}
+
+.focus-card .timer {
+  font-size: 64px;
+  color: var(--hl);
+}
+
+.focus-card .focus.resting .timer {
+  color: var(--panel-ink);
+}
+
+.focus-card select {
+  background-color: transparent;
+  border-color: var(--panel-line);
+  color: var(--panel-ink);
+}
+
+.focus-card option {
+  color: #1c1733;
+}
+
+.focus-card .btn {
+  border-color: var(--panel-line);
+  color: var(--panel-ink);
+}
+
+.focus-card .btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.08);
+}
+
+.focus-card .btn.primary {
+  flex: 1;
+  background: var(--hl);
+  border-color: var(--hl);
+  color: #1c1733;
+}
+
+.focus-card .btn.primary:hover:not(:disabled) {
+  background: var(--hl);
+  box-shadow: 3px 3px 0 var(--panel-ink);
+}
+
+.focus-card .focus-start {
+  gap: 8px;
+}
+
+.connect h1 {
+  font-size: 32px;
+  font-weight: 800;
+}
+
+.notice {
+  background: var(--late-soft);
+}
+
+.estimate {
+  padding-right: 28px;
+  min-width: 108px;
+}
+
+.row {
+  align-items: end;
 }

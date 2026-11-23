@@ -12,7 +12,8 @@ header {
 }
 
 header h1 {
-  font-size: 18px;
+  font-size: 22px;
+  font-weight: 800;
 }
 
 .scroll {
@@ -60,9 +61,35 @@ footer {
 }
 
 .plan-line {
-  margin: 10px 14px 0;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--surface-2, rgba(127, 127, 127, 0.1));
+  margin: 12px 14px 0;
   font-size: 13px;
+  color: var(--ink-2);
+}
+
+.plan-line strong {
+  padding: 0 0.25em;
+  border-radius: 0.5em 0.2em 0.45em 0.25em;
+  background: var(--hl-soft);
+  color: var(--ink);
+}
+
+.strip {
+  margin: 0 14px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.focus .timer {
+  color: var(--ink);
+}
+
+.focus.running .timer {
+  background: var(--hl-soft);
+  padding: 0 0.15em;
+  border-radius: 0.3em 0.12em 0.28em 0.15em;
+}
+
+.section-title {
+  font-size: 15px;
 }

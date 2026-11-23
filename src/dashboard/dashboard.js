@@ -166,7 +166,7 @@ function overview(view) {
       { class: 'stack' },
       el(
         'section',
-        { class: 'card', 'aria-label': 'Focus' },
+        { class: 'card focus-card', 'aria-label': 'Focus' },
         strip(view),
         focusControl(view, { send, rerender }),
         el('p', { class: 'focus-log muted', text: log.sessions ? `${log.sessions} focus session${log.sessions === 1 ? '' : 's'} today · ${log.minutes} min` : 'No focus sessions yet today.' }),
@@ -190,7 +190,7 @@ function planCard(view, rerender) {
     'section',
     { class: 'card', 'aria-label': 'Tonight’s plan' },
     el('h2', { class: 'section-title' }, 'Tonight’s plan', el('span', { class: 'muted hint', text: 'Late, due today or due tomorrow' })),
-    el('p', { class: 'plan-total' }, el('strong', { text: `About ${minutesLabel(plan.minutes)}` }), ` · ${sessions}`),
+    el('p', { class: 'plan-total' }, el('strong', { text: `About ${minutesLabel(plan.minutes)}` }), el('span', { text: sessions })),
     el(
       'ul',
       { class: 'work plan' },

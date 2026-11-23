@@ -72,6 +72,7 @@ A few decisions worth knowing:
 - **Blocking is done with `declarativeNetRequest` redirect rules**, added only while the lock is on. Chrome enforces them itself, so there's no content script reading the pages you visit. Tabs already open on a blocked site are moved when the lock comes on.
 - **The rules are pure functions.** "Is it locked right now, and why?" takes the items, settings and a clock, and returns an answer. That makes the behaviour easy to test without a browser.
 - **Permissions are asked for one site at a time**, when you connect Canvas or add a site, instead of "read and change all your data on all websites" at install.
+- **One colour idea.** Two base colours (a pale lilac paper and a deep aubergine ink) and one highlighter pink that marks what matters now: the top of the list, the timer, what's new. Orange means late and nothing else. The typefaces (Bricolage Grotesque, Instrument Sans) are bundled in `fonts/` under the SIL Open Font License, so nothing loads from the network.
 - **The off switch is slow on purpose.** A break needs a 20-second wait, and the wait has no shortcut.
 - **A pause rather than a wall, by default.** A field study of the one sec app found that a short wait with a way to back out cut app opens by about half, while hard locks tend to get abandoned. The wait here grows with use instead of being a fixed limit.
 
