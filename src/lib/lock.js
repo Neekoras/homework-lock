@@ -142,6 +142,16 @@ export function whyImportant(item, now) {
 }
 
 /** Open items, most important first. */
+/** A test or quiz whose time has passed. Unlike late homework, it can't be done any more. */
+export function hasPassed(item, now) {
+  return Boolean(item.isTest && item.dueAt && new Date(item.dueAt).getTime() < now.getTime())
+}
+
+/** What's worth showing: everything except tests and quizzes that have already happened. */
+export function current(items, now) {
+  return items.filter((item) => !hasPassed(item, now))
+}
+
 export function ranked(items, manualDone, now) {
   return items.filter((item) => !isDone(item, manualDone, now)).sort((a, b) => importance(b, now) - importance(a, now))
 }

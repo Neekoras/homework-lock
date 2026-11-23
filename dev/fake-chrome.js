@@ -58,6 +58,7 @@ export async function send(type, payload) {
     state.canvas = undefined
     state.items = []
   }
+  if (type === 'test-notification') return { ...viewOf(state), notifyTest: { ok: true, level: 'granted' } }
   if (type !== 'get-state') queueMicrotask(changed)
   return viewOf(state)
 }

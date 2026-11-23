@@ -70,7 +70,7 @@ try {
     const s = await state()
     assert.equal(s.canvas.baseUrl, CANVAS)
     assert.equal(s.canvas.token, undefined) // no token involved
-    assert.equal(s.items.length, 6) // six pieces of work; the announcement is dropped
+    assert.equal(s.items.length, 7) // seven pieces of work; the announcement is dropped
   })
 
   await step('the dashboard ranks homework most important first, lists tests, and shows the lock', async () => {
@@ -78,6 +78,7 @@ try {
     const tests = dash.getByLabel('Tests and quizzes', { exact: true })
     await tests.getByText('Quiz 3: Neural network structure').waitFor()
     await tests.getByText('Unit 5 test').waitFor()
+    assert.equal(await dash.getByText('Quiz 2: Unit circle').count(), 0) // a quiz that already happened isn't listed
     const rows = dash.getByLabel('Homework', { exact: true }).locator('ol.ranked > li')
     await rows.first().waitFor()
     const order = await rows.evaluateAll((list) => list.map((li) => li.textContent))
@@ -209,6 +210,15 @@ try {
     await popup.getByText('DBQ: Causes of the Civil War').waitFor()
     await popup.screenshot({ path: path.join(shots, '5-popup.png') })
     await popup.close()
+  })
+
+  await step('the test notification button shows one and says what to check', async () => {
+    await dash.reload()
+    await dash.getByRole('tab', { name: 'Settings' }).click()
+    await dash.getByRole('button', { name: 'Send a test notification' }).click()
+    await dash.getByText('Sent. If nothing appeared').waitFor()
+    const shown = Object.keys(await worker.evaluate(() => chrome.notifications.getAll()))
+    assert.ok(shown.some((k) => k.startsWith('test:')), `notifications were ${shown}`)
   })
 
   await step('turning blocking off unblocks; disconnecting clears the data', async () => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  blockRules, blockingItems, breaksLeft, cleanSite, diffItems, groupOf, importance, isDone, lockState, logFocus, pruneFresh, ranked,
+  blockRules, blockingItems, breaksLeft, cleanSite, current, diffItems, groupOf, importance, isDone, lockState, logFocus, pruneFresh, ranked,
   startFocus, takeBreak, whyImportant, withDefaults, withinHours,
 } from '../src/lib/lock.js'
 
@@ -179,4 +179,15 @@ test('spots newly posted work and moved due dates, but not on the first load', (
 test('new and moved marks last two days and disappear with the item', () => {
   const fresh = { a: { kind: 'new', at: NOW.getTime() - 3_600_000 }, old: { kind: 'new', at: NOW.getTime() - 50 * 3_600_000 }, gone: { kind: 'new', at: NOW.getTime() } }
   assert.deepEqual(Object.keys(pruneFresh(fresh, [item('a', at(1, 9)), item('old', at(1, 9))], NOW)), ['a'])
+})
+
+test('tests and quizzes that have already happened are dropped; late homework stays', () => {
+  const items = [
+    item('old-quiz', at(-1, 9), { isTest: true, status: 'missing' }),
+    item('quiz-this-morning', at(0, 9), { isTest: true }),
+    item('quiz-tonight', at(0, 20), { isTest: true }),
+    item('late-homework', at(-1, 9), { status: 'missing' }),
+    item('no-date-test', null, { isTest: true }),
+  ]
+  assert.deepEqual(current(items, NOW).map((i) => i.id), ['quiz-tonight', 'late-homework', 'no-date-test'])
 })

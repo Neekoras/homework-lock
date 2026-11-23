@@ -91,6 +91,7 @@ Any page under `src/` can also be opened directly in a browser: outside the exte
 - **Only tested against a fake Canvas so far.** Session-cookie access and the planner API behave as Canvas documents them, but this hasn't been run against a real school yet. Schools that use a separate sign-in address may need the token fallback.
 - Chrome's permission prompts can't be clicked by a script, so the end-to-end test grants site access up front. The prompts themselves are untested.
 - Tests are recognised by Canvas's "quiz" type or by words like test, exam, quiz, midterm and final in the title, which will sometimes be wrong.
+- Tests and quizzes are hidden once their time has passed, since they can't be done late. Overdue homework stays until it's handed in or ticked off.
 - "New" marks come from comparing each refresh with the last one, so work posted before you connected isn't flagged, and a teacher's edit to anything but the due date isn't noticed.
 - The importance ranking is a simple formula (time left, points, test or not). It doesn't know your grades or how long something takes.
 - Reminders are checked once a minute while Chrome is running. If Chrome is closed, they arrive when it next opens.

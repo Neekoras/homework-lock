@@ -132,14 +132,20 @@ async function sendReminders(state, now) {
 }
 
 /** Show a notification. Where a click on it goes is recorded by the caller, in `notifUrls`. */
-function notify(id, title, message) {
-  chrome.notifications.create(id, {
-    type: 'basic',
-    iconUrl: chrome.runtime.getURL('icons/128.png'),
-    title,
-    message: message || ' ',
-    priority: 1,
-  })
+async function notify(id, title, message) {
+  try {
+    await chrome.notifications.create(id, {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icons/128.png'),
+      title,
+      message: message || ' ',
+      priority: 2,
+    })
+    return { ok: true }
+  } catch (error) {
+    console.warn('Homework Lock could not show a notification:', error)
+    return { ok: false, error: String(error?.message ?? error) }
+  }
 }
 
 chrome.notifications.onClicked.addListener(async (id) => {
@@ -238,8 +244,10 @@ const handlers = {
   },
 
   async 'test-notification'() {
-    notify(`test:${Date.now()}`, 'Reminders are working', 'This is what a Homework Lock reminder looks like.')
-    return viewOf(await readAll())
+    // Report what Chrome said, so the settings page can explain a notification that never shows up.
+    const result = await notify(`test:${Date.now()}`, 'Reminders are working', 'This is what a Homework Lock reminder looks like.')
+    const level = await chrome.notifications.getPermissionLevel()
+    return { ...viewOf(await readAll()), notifyTest: { ...result, level } }
   },
 }
 

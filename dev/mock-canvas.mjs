@@ -7,6 +7,8 @@ import { createServer } from 'node:http'
 
 const PORT = Number(process.env.PORT ?? 9009)
 const hours = (h) => new Date(Date.now() + h * 3_600_000).toISOString()
+// Due later today even when the test runs late in the evening.
+const today = (h) => new Date(Math.min(Date.now() + h * 3_600_000, new Date().setHours(23, 59, 0, 0))).toISOString()
 export const item = (id, type, course, title, due, points, submissions = false) => ({
   plannable_type: type, plannable_id: id, course_id: 11, context_name: course, html_url: `/courses/11/assignments/${id}`,
   submissions, plannable: { title, due_at: due, points_possible: points },
@@ -14,11 +16,12 @@ export const item = (id, type, course, title, due, points, submissions = false) 
 
 export const ITEMS = [
   item(1, 'assignment', 'AP Biology', 'Cell respiration lab report', hours(-20), 30, { missing: true }),
-  item(2, 'quiz', 'Intro to Machine Learning', 'Quiz 3: Neural network structure', hours(1.5), 20),
-  item(3, 'assignment', 'AP US History', 'DBQ: Causes of the Civil War', hours(3), 50),
-  item(4, 'assignment', 'AP Biology', 'Reading notes: Chapter 9', hours(2), 10, { submitted: true }),
+  item(2, 'quiz', 'Intro to Machine Learning', 'Quiz 3: Neural network structure', today(1.5), 20),
+  item(3, 'assignment', 'AP US History', 'DBQ: Causes of the Civil War', today(3), 50),
+  item(4, 'assignment', 'AP Biology', 'Reading notes: Chapter 9', today(2), 10, { submitted: true }),
   item(5, 'assignment', 'Intro to Machine Learning', 'Problem set 4: Backpropagation', hours(60), 40),
   item(6, 'assignment', 'Precalculus', 'Unit 5 test', hours(100), 100),
+  item(9, 'quiz', 'Precalculus', 'Quiz 2: Unit circle', hours(-30), 20), // already happened: never shown
   { plannable_type: 'announcement', plannable_id: 7, plannable: { title: 'Welcome back' } },
 ]
 

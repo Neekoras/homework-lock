@@ -283,6 +283,8 @@ function focusPanel(view) {
   )
 }
 
+const testNote = el('p', { class: 'muted', role: 'status', text: 'If nothing appears, check that notifications are allowed for Chrome in your computer’s settings.' })
+
 function remindersPanel(view) {
   const n = view.settings.notify
   const has = (h) => n.hoursBefore.includes(h)
@@ -297,8 +299,22 @@ function remindersPanel(view) {
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: has(2), disabled: !n.enabled, onchange: () => flip(2) }), 'Two hours before'),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: Boolean(n.dailyAt), disabled: !n.enabled, onchange: (e) => save(view, { notify: { dailyAt: e.target.checked ? '16:00' : null } }) }), 'A daily summary of what’s due'),
     n.dailyAt ? el('label', { class: 'field' }, el('span', { text: 'Summary time' }), el('input', { type: 'time', value: n.dailyAt, disabled: !n.enabled, onchange: (e) => save(view, { notify: { dailyAt: e.target.value } }) })) : null,
-    el('button', { class: 'btn', text: 'Send a test notification', onclick: () => send('test-notification') }),
-    el('p', { class: 'muted', text: 'If nothing appears, check that notifications are allowed for Chrome in your computer’s settings.' }),
+    el('button', {
+      class: 'btn',
+      text: 'Send a test notification',
+      onclick: async () => {
+        const { notifyTest: t } = await send('test-notification')
+        testNote.className = t?.ok && t.level === 'granted' ? 'muted' : 'error'
+        testNote.textContent = !t
+          ? 'Couldn’t reach the extension. Reload it on chrome://extensions and try again.'
+          : t.level !== 'granted'
+            ? 'Chrome is blocking this extension’s notifications. Turn them on in Chrome’s settings under Privacy and security, Site settings, Notifications.'
+            : !t.ok
+              ? `Chrome couldn’t show it: ${t.error}`
+              : 'Sent. If nothing appeared, your computer is hiding it: on a Mac, open System Settings, Notifications, Google Chrome, and turn on Allow notifications. Also check that a Focus or Do Not Disturb mode isn’t on.'
+      },
+    }),
+    testNote,
   )
 }
 

@@ -14,7 +14,7 @@
 //   sent        { [reminderKey]: sentAtMs }
 //   notifUrls   { [reminderKey]: url }  where clicking a notification goes
 
-import { breaksLeft, dayKey, lockState, withDefaults } from './lock.js'
+import { breaksLeft, dayKey, lockState, withDefaults, current } from './lock.js'
 
 export async function readAll() {
   const raw = await chrome.storage.local.get(null)
@@ -25,8 +25,9 @@ export const write = (patch) => chrome.storage.local.set(patch)
 
 /** What the pages render: stored data plus the lock decision for right now. */
 export function viewOf(state, now = new Date()) {
+  const items = current(state.items, now) // tests and quizzes that have already happened are dropped
   const lock = lockState({
-    items: state.items,
+    items,
     settings: state.settings,
     manualDone: state.manualDone,
     breakState: state.breakState,
@@ -37,7 +38,7 @@ export function viewOf(state, now = new Date()) {
     connected: Boolean(state.canvas),
     canvas: state.canvas ? { baseUrl: state.canvas.baseUrl, name: state.canvas.name, shortName: state.canvas.shortName } : null,
     settings: state.settings,
-    items: state.items,
+    items,
     manualDone: state.manualDone,
     fetchedAt: state.fetchedAt ?? null,
     lastError: state.lastError ?? null,
