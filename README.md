@@ -8,6 +8,8 @@ A Chrome extension for students on Canvas. It shows your assignments and tests, 
 
 - **Shows what's due, most important first.** Homework is ranked by how soon it's due and how much it's worth, with the reason next to each one ("Overdue", "Due in 3 h", "Worth 100 pts"). Tests and quizzes get their own list. Click the toolbar button for a quick look, or open the dashboard.
 - **Tells you when something is posted.** New assignments and tests are marked "New" with their due date and you get a notification. The same goes for a due date that moves.
+- **A plan for tonight.** Late work plus everything due by the end of tomorrow, with a time estimate for each (a guess from its points, which you can change), the total, and how many focus sessions that is.
+- **A pause before distractions.** While work is due, opening a blocked site shows what's due, a short line to think about, and a wait. The wait starts at 10 seconds and doubles each time you go through that day (up to five minutes), then lets you in for the few minutes you pick. You can switch this to a hard block in Settings.
 - **Focus time.** Start a focus session (25 minutes by default) and your chosen sites are blocked until the timer ends, then you get a 5-minute break. Ending early takes a 10-second wait.
 - **Blocks distractions until you're done.** While something is due today and not submitted, the sites on your list are replaced by a page listing what's left. Submit the work in Canvas (or tick it off) and the block lifts on its own. This part is optional, and the list of sites is yours to edit in Settings.
 - **Reminds you.** A notification a day before and two hours before something is due, plus a daily summary. Clicking one opens the assignment.
@@ -71,6 +73,7 @@ A few decisions worth knowing:
 - **The rules are pure functions.** "Is it locked right now, and why?" takes the items, settings and a clock, and returns an answer. That makes the behaviour easy to test without a browser.
 - **Permissions are asked for one site at a time**, when you connect Canvas or add a site, instead of "read and change all your data on all websites" at install.
 - **The off switch is slow on purpose.** A break needs a 20-second wait, and the wait has no shortcut.
+- **A pause rather than a wall, by default.** A field study of the one sec app found that a short wait with a way to back out cut app opens by about half, while hard locks tend to get abandoned. The wait here grows with use instead of being a fixed limit.
 
 ## Development
 

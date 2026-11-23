@@ -33,6 +33,19 @@ const context = await chromium.launchPersistentContext(path.join(work, 'profile'
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, `--host-resolver-rules=MAP ${SITE} 127.0.0.1`],
 })
 
+// Open the stand-in distracting site. The extension may be moving the tab at the same moment
+// (to or from the blocked page), which cancels a page load, so try again when that happens.
+async function visit(tab) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await tab.goto(`http://${SITE}:9009/`)
+    } catch (error) {
+      if (attempt >= 3 || !/interrupted by another navigation/.test(String(error.message))) throw error
+      await new Promise((r) => setTimeout(r, 500))
+    }
+  }
+}
+
 const results = []
 const step = async (name, fn) => {
   try {
@@ -70,6 +83,12 @@ try {
     const s = await state()
     assert.equal(s.canvas.baseUrl, CANVAS)
     assert.equal(s.canvas.token, undefined) // no token involved
+    // The default is a pause before a blocked site; the next steps check the stricter wall, so switch to it.
+    await dash.evaluate(async () => {
+      const { settings } = await chrome.storage.local.get('settings')
+      await chrome.runtime.sendMessage({ type: 'save-settings', settings: { ...settings, blockStyle: 'block' } })
+    })
+    assert.equal(s.settings?.blockStyle ?? 'pause', 'pause')
     assert.equal(s.items.length, 7) // seven pieces of work; the announcement is dropped
   })
 
@@ -85,6 +104,16 @@ try {
     assert.match(order[0], /Cell respiration lab report.*Overdue/s) // overdue first
     assert.ok(order.findIndex((t) => t.includes('DBQ')) < order.findIndex((t) => t.includes('Problem set 4')), 'due today outranks due in three days')
     assert.equal(await dash.getByLabel('Just posted').count(), 0) // connecting for the first time isn't news
+  })
+
+  await step('tonight\u2019s plan adds up the work and takes a corrected time', async () => {
+    const plan = dash.getByLabel('Tonight’s plan')
+    // Late lab 30 min + quiz 45 + DBQ 45 = 2 h, which is 5 sessions of 25.
+    await plan.getByText('About 2 h', { exact: true }).waitFor()
+    await plan.getByText('5 focus sessions of 25 min').waitFor()
+    await plan.getByLabel('Time for DBQ: Causes of the Civil War').selectOption('90')
+    await plan.getByText('About 2 h 45 min').waitFor()
+    assert.equal((await state()).estimates['assignment-3'], 90)
     await dash.screenshot({ path: path.join(shots, '2-dashboard.png'), fullPage: true })
   })
 
@@ -104,7 +133,7 @@ try {
 
   const tab = await context.newPage()
   await step('a blocked site is replaced by the blocked page, which lists the work', async () => {
-    await tab.goto(`http://${SITE}:9009/`)
+    await visit(tab)
     assert.match(tab.url(), /blocked\.html\?site=distraction\.test/)
     await tab.getByRole('heading', { name: `${SITE} can wait.` }).waitFor()
     await tab.getByText('3 things are due first').waitFor()
@@ -121,10 +150,10 @@ try {
 
   await step('a break unblocks the site, and ending it blocks again', async () => {
     await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'take-break' }))
-    await tab.goto(`http://${SITE}:9009/`)
+    await visit(tab)
     await tab.locator('#distraction').waitFor()
     await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'end-break' }))
-    await tab.goto(`http://${SITE}:9009/`)
+    await visit(tab)
     assert.match(tab.url(), /blocked\.html/)
     assert.equal((await state()).breakState.used, 1)
   })
@@ -136,7 +165,7 @@ try {
     await tab.getByRole('heading', { name: 'You’re clear.' }).waitFor()
     await tab.screenshot({ path: path.join(shots, '4-clear.png') })
     await tab.getByRole('link', { name: `Go to ${SITE}` }).waitFor()
-    await tab.goto(`http://${SITE}:9009/`)
+    await visit(tab)
     await tab.locator('#distraction').waitFor()
     assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '')
   })
@@ -160,7 +189,7 @@ try {
     await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' })) // stands in for the timer alarm, which re-applies the rules
     await dash.reload()
     await dash.getByRole('status').filter({ hasText: 'On a break' }).first().waitFor()
-    await tab.goto(`http://${SITE}:9009/`)
+    await visit(tab)
     await tab.locator('#distraction').waitFor()
     await dash.getByRole('button', { name: 'Skip break' }).click()
     await dash.getByRole('button', { name: 'Start focus' }).waitFor()
@@ -182,8 +211,52 @@ try {
     await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
     assert.equal(Object.keys(await worker.evaluate(() => chrome.notifications.getAll())).filter((k) => k.startsWith('new:')).length, 1) // not announced again
     await posted.getByRole('button', { name: 'Got it' }).click()
-    await dash.getByLabel('Homework', { exact: true }).waitFor()
-    assert.equal(await dash.getByLabel('Just posted').count(), 0)
+    await dash.getByLabel('Just posted').waitFor({ state: 'detached' })
+  })
+
+  await step('pause style waits, then lets the site through for a few minutes', async () => {
+    await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'mark-done', id: 'assignment-3', done: false }))
+    await dash.evaluate(async () => {
+      const { settings } = await chrome.storage.local.get('settings')
+      await chrome.runtime.sendMessage({ type: 'save-settings', settings: { ...settings, blockStyle: 'pause', pauseSeconds: 5 } })
+    })
+    await visit(tab)
+    assert.match(tab.url(), /blocked\.html/)
+    await tab.getByText('Take a breath.').waitFor()
+    const go = tab.getByRole('button', { name: /Continue to distraction\.test/ })
+    assert.equal(await go.isDisabled(), true) // no shortcut through the wait
+    await tab.screenshot({ path: path.join(shots, '10-pause.png') })
+    await tab.getByText('The wait doubles each time.').waitFor()
+    assert.ok(await tab.locator('.quote blockquote').textContent())
+    await tab.getByLabel('How long to be let in').selectOption('10')
+    const before = Date.now()
+    await tab.getByRole('button', { name: 'Continue to distraction.test', exact: true }).click({ timeout: 15_000 })
+    // It then sends you on to the real (https) site, which doesn't exist here, so check what was recorded instead.
+    let pass
+    for (let i = 0; i < 50 && !pass; i++) {
+      pass = (await state()).pass
+      if (!pass) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.equal(pass.count, 1)
+    await tab.waitForURL((url) => !String(url).includes('blocked.html'), { waitUntil: 'commit', timeout: 10_000 }).catch(() => {})
+    assert.ok(Math.abs(pass.until - before - 10 * 60_000) < 15_000, 'let in for the ten minutes picked')
+    await visit(tab)
+    await tab.locator('#distraction').waitFor() // still let in
+    // Jump to the end of the pass: the pause comes back.
+    await worker.evaluate(async () => {
+      const { pass } = await chrome.storage.local.get('pass')
+      await chrome.storage.local.set({ pass: { ...pass, until: Date.now() - 1000 } })
+    })
+    await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
+    await visit(tab)
+    assert.match(tab.url(), /blocked\.html/)
+    await tab.getByText('You’ve gone through to a blocked site 1 time today.').waitFor()
+    await tab.getByRole('button', { name: /Continue to distraction\.test in (10|[6-9])s/ }).waitFor() // the wait doubled from 5s to 10s
+    await dash.evaluate(async () => {
+      const { settings } = await chrome.storage.local.get('settings')
+      await chrome.runtime.sendMessage({ type: 'save-settings', settings: { ...settings, blockStyle: 'block' } })
+    })
+    await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'mark-done', id: 'assignment-3', done: true }))
   })
 
   await step('a tab already on a blocked site is moved when the lock comes back', async () => {
@@ -228,7 +301,7 @@ try {
     await dash.getByText('Saved').waitFor()
     await dash.getByRole('tab', { name: 'Overview' }).click()
     await dash.getByRole('status').filter({ hasText: 'Blocking is off' }).first().waitFor()
-    await tab.goto(`http://${SITE}:9009/`)
+    await visit(tab)
     await tab.locator('#distraction').waitFor()
     await dash.getByRole('tab', { name: 'Settings' }).click()
     await dash.getByRole('button', { name: 'Disconnect' }).click()

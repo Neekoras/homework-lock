@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  blockRules, blockingItems, breaksLeft, cleanSite, current, diffItems, groupOf, importance, isDone, lockState, logFocus, pruneFresh, ranked,
+  blockRules, blockingItems, breaksLeft, cleanSite, current, diffItems, estimate, passesToday, pauseWait, takePass, tonightPlan, groupOf, importance, isDone, lockState, logFocus, pruneFresh, ranked,
   startFocus, takeBreak, whyImportant, withDefaults, withinHours,
 } from '../src/lib/lock.js'
 
@@ -190,4 +190,58 @@ test('tests and quizzes that have already happened are dropped; late homework st
     item('no-date-test', null, { isTest: true }),
   ]
   assert.deepEqual(current(items, NOW).map((i) => i.id), ['quiz-tonight', 'late-homework', 'no-date-test'])
+})
+
+test('pause style: waiting out the pause opens the sites for a few minutes, and is counted', () => {
+  const pausing = { ...settings, blockStyle: 'pause', passMinutes: 5 }
+  const base = { items: [item('tonight', at(0, 23))], manualDone: {}, breakState: null, focus: null }
+  assert.equal(lockState({ ...base, settings: pausing, pass: null, now: NOW }).reason, 'locked')
+
+  const pass = takePass(null, pausing, NOW)
+  assert.deepEqual(pass, { day: '2026-11-18', count: 1, until: NOW.getTime() + 5 * 60_000 })
+  const during = lockState({ ...base, settings: pausing, pass, now: new Date(NOW.getTime() + 60_000) })
+  assert.equal(during.reason, 'pass')
+  assert.equal(during.locked, false)
+  assert.equal(lockState({ ...base, settings: pausing, pass, now: new Date(pass.until + 1000) }).reason, 'locked')
+
+  // A pass means nothing in block style, and never opens the sites during focus time.
+  assert.equal(lockState({ ...base, settings: { ...settings, blockStyle: 'block' }, pass, now: NOW }).reason, 'locked')
+  assert.equal(lockState({ ...base, settings: pausing, pass, focus: startFocus(pausing, NOW), now: NOW }).reason, 'focus')
+
+  assert.equal(takePass(pass, pausing, NOW).count, 2)
+  assert.equal(takePass(null, pausing, NOW, 15).until, NOW.getTime() + 15 * 60_000) // a length picked on the pause screen
+  assert.equal(takePass(null, pausing, NOW, 999).until, NOW.getTime() + 30 * 60_000) // capped
+
+  // The wait doubles each time it's been waited out today, up to five minutes, and starts over the next day.
+  const waits = [0, 1, 2, 3, 5, 9].map((count) => pauseWait(pausing, { day: '2026-11-18', count, until: 0 }, NOW))
+  assert.deepEqual(waits, [10, 20, 40, 80, 300, 300])
+  assert.equal(pauseWait(pausing, null, NOW), 10)
+  assert.equal(pauseWait(pausing, { day: '2026-11-17', count: 6, until: 0 }, NOW), 10)
+  assert.equal(passesToday(pass, NOW), 1)
+  assert.equal(passesToday(pass, new Date(2026, 10, 19, 9, 0)), 0)
+  assert.equal(takePass(pass, pausing, new Date(2026, 10, 19, 9, 0)).count, 1) // a new day starts the count again
+})
+
+test('tonight\'s plan adds up late work and what is due by the end of tomorrow', () => {
+  assert.equal(estimate(item('a', at(0, 20), { points: 5 })), 15)
+  assert.equal(estimate(item('a', at(0, 20), { points: 30 })), 30)
+  assert.equal(estimate(item('a', at(0, 20), { points: 50 })), 45)
+  assert.equal(estimate(item('a', at(0, 20), { points: 100 })), 60)
+  assert.equal(estimate(item('a', at(0, 20), {})), 30)
+  assert.equal(estimate(item('a', at(0, 20), { isTest: true, points: 100 })), 45)
+  assert.equal(estimate(item('a', at(0, 20), { points: 5 }), { a: 90 }), 90) // the student's own number wins
+
+  const items = [
+    item('late', at(-1, 9), { points: 30, status: 'missing' }),
+    item('tonight', at(0, 23), { points: 50 }),
+    item('tomorrow-test', at(1, 10), { isTest: true }),
+    item('next-week', at(6, 9), { points: 100 }),
+    item('finished', at(0, 22), { points: 100, status: 'done' }),
+    item('old-quiz', at(-1, 9), { isTest: true }),
+  ]
+  const plan = tonightPlan({ items, manualDone: {}, estimates: { tonight: 60 }, settings, now: NOW })
+  assert.deepEqual(plan.rows.map((r) => [r.item.id, r.minutes]), [['late', 30], ['tonight', 60], ['tomorrow-test', 45]])
+  assert.equal(plan.minutes, 135)
+  assert.equal(plan.sessions, 6) // 135 minutes in 25-minute sessions
+  assert.deepEqual(tonightPlan({ items: [], manualDone: {}, estimates: {}, settings, now: NOW }), { rows: [], minutes: 0, sessions: 0 })
 })

@@ -187,3 +187,28 @@ details .field {
 .card .work {
   padding-bottom: 8px;
 }
+
+/* Tonight's plan */
+.plan-total {
+  padding: 0 14px 6px;
+  font-size: 15px;
+}
+
+.work.plan li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.estimate {
+  flex: none;
+  width: auto;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.plan-note {
+  padding: 4px 14px 12px;
+  font-size: 12.5px;
+}

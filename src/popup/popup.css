@@ -58,3 +58,11 @@ footer {
 .focus.idle {
   justify-content: flex-end;
 }
+
+.plan-line {
+  margin: 10px 14px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.1));
+  font-size: 13px;
+}

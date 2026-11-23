@@ -1,6 +1,7 @@
 import { onChange, send } from '../lib/bridge.js'
 import { cleanSite } from '../lib/lock.js'
-import { el, rankedList, slowButton, startTicker, timeLeft, workList } from '../lib/render.js'
+import { pickQuote } from './quotes.js'
+import { el, minutesLabel, rankedList, slowButton, startTicker, timeLeft, workList } from '../lib/render.js'
 
 const app = document.getElementById('app')
 // Only ever a bare domain: this value came from the page address, so it is validated before use.
@@ -9,6 +10,12 @@ const siteUrl = site === 'this site' ? null : `https://${site}`
 
 // The wait before a break starts. Long enough to notice you're doing it, short enough to use.
 const WAIT_SECONDS = 20
+
+// Pause style: the wait starts when this page opens and isn't restarted by redraws.
+let pauseEndsAt = null
+let passMinutes = null
+const quote = pickQuote()
+const pauseLeft = () => Math.max(0, Math.ceil((pauseEndsAt - Date.now()) / 1000))
 
 async function render(view) {
   view ??= await send('get-state')
@@ -35,10 +42,10 @@ async function render(view) {
   }
 
   if (!view.lock.locked) {
-    const resting = view.lock.reason === 'break' || view.lock.reason === 'rest'
-    const until = view.lock.restUntil ?? view.lock.breakUntil
+    const resting = ['break', 'rest', 'pass'].includes(view.lock.reason)
+    const until = view.lock.restUntil ?? view.lock.breakUntil ?? view.lock.passUntil
     app.append(
-      el('h1', { class: 'site', text: resting ? 'Break time.' : 'You’re clear.' }),
+      el('h1', { class: 'site', text: view.lock.reason === 'pass' ? 'Go ahead.' : resting ? 'Break time.' : 'You’re clear.' }),
       resting
         ? el('p', { class: 'lede' }, el('strong', { class: 'mono', 'data-until': until, text: timeLeft(until) }), ' left, then back to it.')
         : el('p', { class: 'lede', text: 'Nothing is blocking right now.' }),
@@ -49,6 +56,42 @@ async function render(view) {
 
   const n = view.lock.blocking.length
   const list = workList(view.lock.blocking, { view, onToggle: toggle })
+
+  if (view.settings.blockStyle === 'pause') {
+    // A pause, not a wall: wait a few seconds looking at what's due, then choose.
+    pauseEndsAt ??= Date.now() + view.pauseWait * 1000
+    passMinutes ??= view.settings.passMinutes
+    const lengths = [...new Set([1, 5, 10, 15, view.settings.passMinutes])].sort((a, b) => a - b)
+    const opened = view.passesToday
+    const go = el('button', {
+      class: 'btn',
+      id: 'continue',
+      onclick: async () => {
+        const next = await send('take-pass', { minutes: passMinutes })
+        if (next.lock?.reason === 'pass' && siteUrl) location.href = siteUrl
+        else render(next)
+      },
+    })
+    app.append(
+      heading,
+      el('p', { class: 'lede', text: `Take a breath. ${n} thing${n === 1 ? ' is' : 's are'} due${view.plan.minutes ? `, about ${minutesLabel(view.plan.minutes)} of work` : ''}.` }),
+      el('div', { class: 'card' }, list.node),
+      el('figure', { class: 'quote' }, el('blockquote', { text: quote.text }), quote.by ? el('figcaption', { text: quote.by }) : null),
+      el(
+        'div',
+        { class: 'actions' },
+        view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Back to work' }) : null,
+        go,
+        el('select', { class: 'pass-length', 'aria-label': 'How long to be let in', onchange: (e) => { passMinutes = Number(e.target.value) } }, lengths.map((m) => el('option', { value: m, selected: m === passMinutes, text: `for ${m} min` }))),
+      ),
+      el('p', {
+        class: 'break-note',
+        text: `${opened ? `You’ve gone through to a blocked site ${opened} time${opened === 1 ? '' : 's'} today.` : 'You haven’t gone through to a blocked site today.'} The wait doubles each time.`,
+      }),
+    )
+    paintPause(view)
+    return
+  }
   app.append(
     heading,
     el('p', { class: 'lede', text: `${n} thing${n === 1 ? ' is' : 's are'} due first. Finish ${n === 1 ? 'it' : 'them'} and this page goes away on its own.` }),
@@ -71,6 +114,18 @@ async function render(view) {
     }),
   )
 }
+
+/** The "continue" button counts down, then unlocks. */
+let lastView = null
+function paintPause(view = lastView) {
+  lastView = view
+  const go = document.getElementById('continue')
+  if (!go || !view) return
+  const left = pauseLeft()
+  go.disabled = left > 0
+  go.textContent = left > 0 ? `Continue to ${site} in ${left}s` : `Continue to ${site}`
+}
+setInterval(paintPause, 250)
 
 // Don't redraw while a countdown is running, or it would reset.
 const busy = () => Boolean(document.querySelector('.slow strong'))

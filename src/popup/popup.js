@@ -1,5 +1,5 @@
 import { onChange, openDashboard, send } from '../lib/bridge.js'
-import { el, firstName, focusControl, rankedList, startTicker, strip, workList } from '../lib/render.js'
+import { el, firstName, focusControl, minutesLabel, rankedList, startTicker, strip, workList } from '../lib/render.js'
 
 const app = document.getElementById('app')
 
@@ -38,6 +38,7 @@ async function render(view) {
     el(
       'div',
       { class: 'scroll' },
+      view.plan.rows.length ? el('p', { class: 'plan-line' }, 'Tonight: ', el('strong', { text: `about ${minutesLabel(view.plan.minutes)}` }), ` · ${view.plan.sessions} focus session${view.plan.sessions === 1 ? '' : 's'}`) : null,
       el('h2', { class: 'section-title', text: 'Homework, most important first' }),
       homework.shown ? homework.node : el('p', { class: 'empty', text: 'Nothing left to do. Nice.' }),
       more(homework),

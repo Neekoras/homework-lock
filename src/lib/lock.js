@@ -9,6 +9,12 @@ export const DEFAULT_SETTINGS = {
   // Only lock during these hours (24h clock, local time). null = all day.
   hours: null,
   sites: ['youtube.com', 'instagram.com', 'tiktok.com', 'x.com', 'twitter.com', 'reddit.com', 'twitch.tv', 'netflix.com'],
+  // What a blocked site shows while work is due: 'pause' (a wait that doubles each time it's used that day,
+  // then the site opens for a few minutes) or 'block' (a wall until the work is done, with limited breaks).
+  // Focus time is always a wall.
+  blockStyle: 'pause',
+  pauseSeconds: 10,
+  passMinutes: 5,
   breakMinutes: 10,
   breaksPerDay: 3,
   // A focus session blocks the sites for this long, then gives a break of this long.
@@ -82,7 +88,7 @@ export function withinHours(hours, now) {
  *
  * @returns {{ locked: boolean, reason: 'focus'|'rest'|'off'|'clear'|'outside-hours'|'break'|'locked', blocking: object[], breakUntil: number|null, focusUntil: number|null, restUntil: number|null }}
  */
-export function lockState({ items, settings, manualDone, breakState, focus, now }) {
+export function lockState({ items, settings, manualDone, breakState, focus, pass, now }) {
   const t = now.getTime()
   const blocking = blockingItems(items ?? [], settings, manualDone, now)
   const breakUntil = breakState?.until && breakState.until > t ? breakState.until : null
@@ -95,7 +101,30 @@ export function lockState({ items, settings, manualDone, breakState, focus, now 
   else if (blocking.length === 0) reason = 'clear'
   else if (!withinHours(settings.hours, now)) reason = 'outside-hours'
   else if (breakUntil) reason = 'break'
-  return { locked: reason === 'locked' || reason === 'focus', reason, blocking, breakUntil, focusUntil, restUntil }
+  // In pause style, waiting out the pause opens the sites for a few minutes.
+  const passUntil = settings.blockStyle === 'pause' && pass?.until > t ? pass.until : null
+  if (reason === 'locked' && passUntil) reason = 'pass'
+  return { locked: reason === 'locked' || reason === 'focus', reason, blocking, breakUntil, focusUntil, restUntil, passUntil }
+}
+
+/** The student waited out the pause: open the sites for a few minutes, and count it. */
+export function takePass(pass, settings, now, minutes = settings.passMinutes) {
+  const today = dayKey(now)
+  const count = pass?.day === today ? pass.count : 0
+  const length = Math.max(1, Math.min(30, Math.round(minutes) || settings.passMinutes))
+  return { day: today, count: count + 1, until: now.getTime() + length * 60_000 }
+}
+
+export const MAX_PAUSE_SECONDS = 300
+
+/** How long the next pause lasts: it doubles every time one has been waited out today, up to five minutes. */
+export function pauseWait(settings, pass, now) {
+  return Math.min(MAX_PAUSE_SECONDS, settings.pauseSeconds * 2 ** Math.min(passesToday(pass, now), 10))
+}
+
+/** How many times the pause has been waited out today. */
+export function passesToday(pass, now) {
+  return pass?.day === dayKey(now) ? pass.count : 0
 }
 
 /** A new focus session: sites blocked until `until`, then a break until `breakUntil`. */
@@ -225,3 +254,33 @@ export function groupOf(item, now) {
 }
 
 export const GROUPS = ['Overdue', 'Today', 'Tomorrow', 'This week', 'Later', 'No due date']
+
+// ---- planning tonight --------------------------------------------------------------
+
+export const ESTIMATE_CHOICES = [15, 30, 45, 60, 90, 120]
+
+/** Minutes an item will probably take: the student's own number, or a guess from its size. */
+export function estimate(item, estimates) {
+  const own = estimates?.[item.id]
+  if (own) return own
+  if (item.isTest) return 45 // studying
+  const points = item.points ?? 0
+  if (!points) return 30
+  if (points <= 10) return 15
+  if (points <= 30) return 30
+  if (points <= 60) return 45
+  return 60
+}
+
+/**
+ * What to get through tonight: late homework plus everything due by the end of tomorrow,
+ * most important first, with how long it should take and how many focus sessions that is.
+ */
+export function tonightPlan({ items, manualDone, estimates, settings, now }) {
+  const limit = endOfDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)).getTime()
+  const todo = ranked(current(items, now), manualDone, now)
+    .filter((item) => item.dueAt && new Date(item.dueAt).getTime() <= limit)
+    .map((item) => ({ item, minutes: estimate(item, estimates) }))
+  const minutes = todo.reduce((sum, row) => sum + row.minutes, 0)
+  return { rows: todo, minutes, sessions: Math.ceil(minutes / settings.focusMinutes) }
+}

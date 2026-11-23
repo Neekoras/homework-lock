@@ -196,6 +196,10 @@ export function lockSentence(view) {
       return { cls: 'clear', main: 'On a break', sub: n ? `then ${things} to finish` : 'you earned it' }
     case 'locked':
       return { cls: 'locked', main: 'Locked', sub: `${things} to finish first` }
+    case 'pass': {
+      const mins = Math.max(1, Math.ceil((view.lock.passUntil - Date.now()) / 60_000))
+      return { cls: '', main: 'Let in', sub: `${mins} min left, then ${things} to finish` }
+    }
     case 'break': {
       const mins = Math.max(1, Math.ceil((view.lock.breakUntil - Date.now()) / 60_000))
       return { cls: '', main: 'On a break', sub: `${mins} min left, then ${things} to finish` }
@@ -216,4 +220,11 @@ export function strip(view) {
 
 export function firstName(canvas) {
   return (canvas?.shortName || canvas?.name || '').trim().split(/\s+/)[0] || 'there'
+}
+
+/** "45 min", "2 h", "2 h 10 min". */
+export function minutesLabel(minutes) {
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  return [h ? `${h} h` : null, m || !h ? `${m} min` : null].filter(Boolean).join(' ')
 }

@@ -1,6 +1,6 @@
 import { hasOrigins, onChange, requestOrigins, send } from '../lib/bridge.js'
-import { cleanSite } from '../lib/lock.js'
-import { dueLabel, el, firstName, focusControl, rankedList, startTicker, strip, workList } from '../lib/render.js'
+import { ESTIMATE_CHOICES, cleanSite } from '../lib/lock.js'
+import { dueLabel, el, firstName, focusControl, minutesLabel, rankedList, startTicker, strip, workList } from '../lib/render.js'
 import { groupOf } from '../lib/lock.js'
 import { canvasOrigin, siteOrigins } from '../lib/store.js'
 import { normalizeBaseUrl } from '../lib/canvas.js'
@@ -153,6 +153,7 @@ function overview(view) {
             ),
           )
         : null,
+      planCard(view, rerender),
       el(
         'section',
         { class: 'card', 'aria-label': 'Homework' },
@@ -177,6 +178,42 @@ function overview(view) {
         tests.shown ? tests.node : el('p', { class: 'empty', text: 'No tests or quizzes in the next four weeks.' }),
       ),
     ),
+  )
+}
+
+/** Tonight's plan: what's due by the end of tomorrow, how long it should take, and how many focus sessions that is. */
+function planCard(view, rerender) {
+  const plan = view.plan
+  if (!plan.rows.length) return null
+  const sessions = `${plan.sessions} focus session${plan.sessions === 1 ? '' : 's'} of ${view.settings.focusMinutes} min`
+  return el(
+    'section',
+    { class: 'card', 'aria-label': 'Tonight’s plan' },
+    el('h2', { class: 'section-title' }, 'Tonight’s plan', el('span', { class: 'muted hint', text: 'Late, due today or due tomorrow' })),
+    el('p', { class: 'plan-total' }, el('strong', { text: `About ${minutesLabel(plan.minutes)}` }), ` · ${sessions}`),
+    el(
+      'ul',
+      { class: 'work plan' },
+      plan.rows.map(({ item, minutes }) => {
+        const choices = [...new Set([...ESTIMATE_CHOICES, minutes])].sort((a, b) => a - b)
+        return el(
+          'li',
+          {},
+          el(
+            'span',
+            {},
+            item.url ? el('a', { class: 'title', href: item.url, target: '_blank', rel: 'noreferrer', text: item.title }) : el('span', { class: 'title', text: item.title }),
+            el('span', { class: 'meta', text: [item.course, item.isTest ? 'Study' : null].filter(Boolean).join(' · ') }),
+          ),
+          el(
+            'select',
+            { class: 'estimate', 'aria-label': `Time for ${item.title}`, onchange: async (e) => rerender(await send('set-estimate', { id: item.id, minutes: Number(e.target.value) })) },
+            choices.map((m) => el('option', { value: m, selected: m === minutes, text: minutesLabel(m) })),
+          ),
+        )
+      }),
+    ),
+    el('p', { class: 'muted plan-note', text: 'Times are guesses from how much each one is worth. Change any that look wrong.' }),
   )
 }
 
@@ -256,6 +293,20 @@ async function blockingPanel(view) {
               )
             : null,
           el(
+            'label',
+            { class: 'field' },
+            el('span', { text: 'When I open a blocked site' }),
+            select(s.blockStyle, [['pause', 'Make me wait, then let me in for a few minutes'], ['block', 'Block it until my work is done']], (v) => save(view, { blockStyle: v })),
+          ),
+          s.blockStyle === 'pause'
+            ? el(
+                'div',
+                { class: 'row' },
+                el('label', { class: 'field' }, el('span', { text: 'First wait (seconds), doubles each time' }), number(s.pauseSeconds, 5, 120, (v) => save(view, { pauseSeconds: v }))),
+                el('label', { class: 'field' }, el('span', { text: 'Then let me in for (minutes)' }), number(s.passMinutes, 1, 30, (v) => save(view, { passMinutes: v }))),
+              )
+            : null,
+          s.blockStyle === 'pause' ? null : el(
             'div',
             { class: 'row' },
             el('label', { class: 'field' }, el('span', { text: 'Break length (minutes)' }), number(s.breakMinutes, 1, 60, (v) => save(view, { breakMinutes: v }))),

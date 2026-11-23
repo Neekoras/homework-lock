@@ -4,6 +4,8 @@
 //   settings    see DEFAULT_SETTINGS in lock.js
 //   items       work fetched from Canvas
 //   fetchedAt   when items were last fetched (ms)
+//   pass        { day, count, until }  the few minutes of access earned by waiting out a pause
+//   estimates   id -> minutes the student thinks an item will take
 //   lastError   the last refresh error, shown in the UI: { message, kind }
 //   manualDone  { [itemId]: 'YYYY-MM-DD' }  items the student ticked off by hand
 //   breakState  { day, used, until }
@@ -14,7 +16,7 @@
 //   sent        { [reminderKey]: sentAtMs }
 //   notifUrls   { [reminderKey]: url }  where clicking a notification goes
 
-import { breaksLeft, dayKey, lockState, withDefaults, current } from './lock.js'
+import { breaksLeft, current, dayKey, lockState, passesToday, pauseWait, tonightPlan, withDefaults } from './lock.js'
 
 export async function readAll() {
   const raw = await chrome.storage.local.get(null)
@@ -32,6 +34,7 @@ export function viewOf(state, now = new Date()) {
     manualDone: state.manualDone,
     breakState: state.breakState,
     focus: state.focus,
+    pass: state.pass,
     now,
   })
   return {
@@ -45,6 +48,10 @@ export function viewOf(state, now = new Date()) {
     lock,
     breaksLeft: breaksLeft(state.breakState, state.settings, now),
     fresh: state.fresh ?? {},
+    passesToday: passesToday(state.pass, now),
+    pauseWait: pauseWait(state.settings, state.pass, now),
+    estimates: state.estimates ?? {},
+    plan: tonightPlan({ items, manualDone: state.manualDone, estimates: state.estimates, settings: state.settings, now }),
     focusLog: state.focusLog?.day === dayKey(now) ? state.focusLog : { day: dayKey(now), sessions: 0, minutes: 0 },
   }
 }

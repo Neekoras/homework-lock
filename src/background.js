@@ -1,7 +1,7 @@
 // The service worker: keeps the list of work fresh, turns blocking on and off, and sends reminders.
 
 import { CanvasError, canvasClient, normalizeBaseUrl } from './lib/canvas.js'
-import { blockRules, dayKey, diffItems, lockState, logFocus, pruneFresh, startFocus, takeBreak } from './lib/lock.js'
+import { blockRules, dayKey, diffItems, lockState, logFocus, pruneFresh, startFocus, takeBreak, takePass } from './lib/lock.js'
 import { dueReminders, freshNotices, pruneSent } from './lib/notify.js'
 import { readAll, siteOrigins, viewOf, write } from './lib/store.js'
 
@@ -81,7 +81,7 @@ function apply() {
 async function applyNow() {
   const state = await readAll()
   const now = new Date()
-  const lock = lockState({ items: state.items, settings: state.settings, manualDone: state.manualDone, breakState: state.breakState, focus: state.focus, now })
+  const lock = lockState({ items: state.items, settings: state.settings, manualDone: state.manualDone, breakState: state.breakState, focus: state.focus, pass: state.pass, now })
 
   const existing = await chrome.declarativeNetRequest.getDynamicRules()
   await chrome.declarativeNetRequest.updateDynamicRules({
@@ -173,7 +173,7 @@ const handlers = {
   },
 
   async disconnect() {
-    await chrome.storage.local.remove(['canvas', 'items', 'fetchedAt', 'lastError', 'sent', 'notifUrls', 'known', 'fresh'])
+    await chrome.storage.local.remove(['canvas', 'items', 'fetchedAt', 'lastError', 'sent', 'notifUrls', 'known', 'fresh', 'estimates'])
     await apply()
     return viewOf(await readAll())
   },
@@ -206,6 +206,28 @@ const handlers = {
     await write({ breakState: next })
     chrome.alarms.create('break-end', { when: next.until })
     await apply()
+    return viewOf(await readAll())
+  },
+
+  /** Pause style: the wait is over, so open the sites for a few minutes. */
+  async 'take-pass'({ minutes } = {}) {
+    const state = await readAll()
+    if (state.settings.blockStyle !== 'pause') return viewOf(state)
+    const next = takePass(state.pass, state.settings, new Date(), minutes)
+    await write({ pass: next })
+    chrome.alarms.create('pass-end', { when: next.until })
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  /** How long the student thinks something will take. Only kept for work that still exists. */
+  async 'set-estimate'({ id, minutes }) {
+    const state = await readAll()
+    const ids = new Set(state.items.map((i) => i.id))
+    const estimates = Object.fromEntries(Object.entries(state.estimates ?? {}).filter(([key]) => ids.has(key)))
+    const value = Math.round(Number(minutes))
+    if (ids.has(id) && value >= 5 && value <= 600) estimates[id] = value
+    await write({ estimates })
     return viewOf(await readAll())
   },
 

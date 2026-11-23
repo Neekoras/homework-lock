@@ -53,6 +53,8 @@ export async function send(type, payload) {
   else if (type === 'start-focus') state.focus = startFocus(state.settings, new Date(), payload.minutes)
   else if (type === 'end-focus') state.focus = null
   else if (type === 'clear-fresh') state.fresh = {}
+  else if (type === 'set-estimate') state.estimates = { ...state.estimates, [payload.id]: payload.minutes }
+  else if (type === 'take-pass') state.pass = { day: dayKey(new Date()), count: (state.pass?.count ?? 0) + 1, until: Date.now() + (payload.minutes ?? state.settings.passMinutes) * 60_000 }
   else if (type === 'connect') state.canvas = { baseUrl: 'https://school.instructure.com', name: 'Alex Rivera', shortName: 'Alex' }
   else if (type === 'disconnect') {
     state.canvas = undefined

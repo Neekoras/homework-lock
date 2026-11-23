@@ -62,3 +62,26 @@ main {
   font-family: var(--mono);
   font-size: 20px;
 }
+
+.quote {
+  margin: 18px 0 4px;
+  padding-left: 14px;
+  border-left: 3px solid var(--line);
+}
+
+.quote blockquote {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.quote figcaption {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.pass-length {
+  width: auto;
+}
