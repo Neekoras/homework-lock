@@ -7,7 +7,7 @@ import { createServer } from 'node:http'
 
 const PORT = Number(process.env.PORT ?? 9009)
 const hours = (h) => new Date(Date.now() + h * 3_600_000).toISOString()
-const item = (id, type, course, title, due, points, submissions = false) => ({
+export const item = (id, type, course, title, due, points, submissions = false) => ({
   plannable_type: type, plannable_id: id, course_id: 11, context_name: course, html_url: `/courses/11/assignments/${id}`,
   submissions, plannable: { title, due_at: due, points_possible: points },
 })

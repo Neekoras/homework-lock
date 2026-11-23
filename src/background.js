@@ -1,8 +1,8 @@
 // The service worker: keeps the list of work fresh, turns blocking on and off, and sends reminders.
 
 import { CanvasError, canvasClient, normalizeBaseUrl } from './lib/canvas.js'
-import { blockRules, dayKey, lockState, takeBreak } from './lib/lock.js'
-import { dueReminders, pruneSent } from './lib/notify.js'
+import { blockRules, dayKey, diffItems, lockState, logFocus, pruneFresh, startFocus, takeBreak } from './lib/lock.js'
+import { dueReminders, freshNotices, pruneSent } from './lib/notify.js'
 import { readAll, siteOrigins, viewOf, write } from './lib/store.js'
 
 const REFRESH_MINUTES = 15
@@ -26,7 +26,19 @@ async function ensureAlarms() {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'refresh') await refresh()
-  else if (alarm.name === 'break-end') {
+  else if (alarm.name === 'focus-end') {
+    // The session ran its full length: count it, and say the break has started.
+    const state = await readAll()
+    if (state.focus && !state.focus.logged) {
+      await write({ focus: { ...state.focus, logged: true }, focusLog: logFocus(state.focusLog, state.focus, new Date()) })
+      notify('focus-end', 'Focus done', `Nice work. Take a ${state.settings.focusBreakMinutes}-minute break.`)
+    }
+    await apply()
+  } else if (alarm.name === 'rest-end') {
+    await apply()
+    const state = await readAll()
+    notify('rest-end', 'Break’s over', viewOf(state).lock.locked ? 'Your sites are blocked again until today’s work is done.' : 'Ready for another focus session?')
+  } else if (alarm.name === 'break-end') {
     await apply()
     const state = await readAll()
     if (viewOf(state).lock.locked) notify('break-end', 'Break’s over', 'Your sites are blocked again until today’s work is done.')
@@ -40,7 +52,17 @@ async function refresh() {
   try {
     const client = canvasClient(state.canvas.baseUrl, { token: state.canvas.token })
     const items = await client.items()
-    await write({ items, fetchedAt: Date.now(), lastError: null })
+    // Anything Canvas lists now that it didn't before is news; so is a due date that moved.
+    const { known, events } = diffItems(state.known, items)
+    const now = new Date()
+    const fresh = pruneFresh(state.fresh, items, now)
+    for (const event of events) fresh[event.id] = { kind: event.kind, at: now.getTime(), ...(event.from !== undefined ? { from: event.from } : {}) }
+    const notifUrls = { ...(state.notifUrls ?? {}) }
+    for (const notice of freshNotices(events, items, state.settings)) {
+      notifUrls[notice.key] = notice.url
+      notify(notice.key, notice.title, notice.message)
+    }
+    await write({ items, known, fresh, notifUrls, fetchedAt: Date.now(), lastError: null })
   } catch (error) {
     const known = error instanceof CanvasError
     await write({ lastError: { message: known ? error.message : 'Something went wrong reading Canvas.', kind: known ? error.kind : 'server' } })
@@ -59,7 +81,7 @@ function apply() {
 async function applyNow() {
   const state = await readAll()
   const now = new Date()
-  const lock = lockState({ items: state.items, settings: state.settings, manualDone: state.manualDone, breakState: state.breakState, now })
+  const lock = lockState({ items: state.items, settings: state.settings, manualDone: state.manualDone, breakState: state.breakState, focus: state.focus, now })
 
   const existing = await chrome.declarativeNetRequest.getDynamicRules()
   await chrome.declarativeNetRequest.updateDynamicRules({
@@ -67,8 +89,10 @@ async function applyNow() {
     addRules: blockRules(state.settings.sites, lock.locked),
   })
 
+  // The badge shows minutes left while focusing, otherwise how many things are due.
   const count = lock.blocking.length
-  await chrome.action.setBadgeText({ text: state.canvas && count ? String(count) : '' })
+  const badge = lock.focusUntil ? `${Math.max(1, Math.ceil((lock.focusUntil - now.getTime()) / 60_000))}m` : state.canvas && count ? String(count) : ''
+  await chrome.action.setBadgeText({ text: badge })
   await chrome.action.setBadgeBackgroundColor({ color: lock.locked ? '#d92d20' : '#667085' })
 
   // Tabs already sitting on a blocked site when the lock comes on don't navigate, so move them.
@@ -143,7 +167,7 @@ const handlers = {
   },
 
   async disconnect() {
-    await chrome.storage.local.remove(['canvas', 'items', 'fetchedAt', 'lastError', 'sent', 'notifUrls'])
+    await chrome.storage.local.remove(['canvas', 'items', 'fetchedAt', 'lastError', 'sent', 'notifUrls', 'known', 'fresh'])
     await apply()
     return viewOf(await readAll())
   },
@@ -183,6 +207,33 @@ const handlers = {
     const state = await readAll()
     if (state.breakState) await write({ breakState: { ...state.breakState, until: 0 } })
     await apply()
+    return viewOf(await readAll())
+  },
+
+  /** Block the sites for a set time, whatever is or isn't due, then give a break. */
+  async 'start-focus'({ minutes }) {
+    const state = await readAll()
+    const focus = startFocus(state.settings, new Date(), minutes || state.settings.focusMinutes)
+    await write({ focus })
+    chrome.alarms.create('focus-end', { when: focus.until })
+    chrome.alarms.create('rest-end', { when: focus.breakUntil })
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  /** Stop a focus session early (no break is earned), or skip the rest of the break after one. */
+  async 'end-focus'() {
+    const state = await readAll()
+    if (state.focus) await write({ focus: { ...state.focus, until: 0, breakUntil: 0, logged: true } })
+    await chrome.alarms.clear('focus-end')
+    await chrome.alarms.clear('rest-end')
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  /** The student has seen what was posted: clear the "New" marks. */
+  async 'clear-fresh'() {
+    await write({ fresh: {} })
     return viewOf(await readAll())
   },
 

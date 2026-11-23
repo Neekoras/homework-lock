@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blockRules, blockingItems, breaksLeft, cleanSite, groupOf, isDone, lockState, takeBreak, withDefaults, withinHours } from '../src/lib/lock.js'
+import {
+  blockRules, blockingItems, breaksLeft, cleanSite, diffItems, groupOf, importance, isDone, lockState, logFocus, pruneFresh, ranked,
+  startFocus, takeBreak, whyImportant, withDefaults, withinHours,
+} from '../src/lib/lock.js'
 
 const NOW = new Date(2026, 10, 18, 15, 0) // Wed 18 Nov 2026, 3:00 pm local
 const at = (dayOffset, hour) => new Date(2026, 10, 18 + dayOffset, hour, 0).toISOString()
@@ -97,4 +100,83 @@ test('settings from an older version get the new defaults', () => {
   assert.equal(merged.notify.dailyAt, null)
   assert.deepEqual(merged.notify.hoursBefore, [24, 2])
   assert.ok(merged.sites.includes('youtube.com'))
+})
+
+test('a focus session blocks whatever is due, then gives a break that unblocks whatever is due', () => {
+  const focus = startFocus(settings, NOW)
+  assert.equal(focus.until, NOW.getTime() + 25 * 60_000)
+  assert.equal(focus.breakUntil, focus.until + 5 * 60_000)
+  assert.equal(startFocus(settings, NOW, 45).minutes, 45)
+  assert.equal(startFocus(settings, NOW, 9999).minutes, 180) // capped
+
+  const nothingDue = { items: [], settings, manualDone: {}, breakState: null, focus }
+  const during = lockState({ ...nothingDue, now: new Date(NOW.getTime() + 60_000) })
+  assert.equal(during.reason, 'focus')
+  assert.equal(during.locked, true)
+  // Focus even overrides "blocking is off" and lock hours: the student asked for it.
+  assert.equal(lockState({ ...nothingDue, settings: { ...settings, lockEnabled: false }, now: NOW }).locked, true)
+
+  const workDue = { ...nothingDue, items: [item('tonight', at(0, 23))] }
+  const resting = lockState({ ...workDue, now: new Date(focus.until + 60_000) })
+  assert.equal(resting.reason, 'rest')
+  assert.equal(resting.locked, false)
+  assert.equal(resting.restUntil, focus.breakUntil)
+
+  const after = lockState({ ...workDue, now: new Date(focus.breakUntil + 1000) })
+  assert.equal(after.reason, 'locked') // back to the due-work rules
+  assert.equal(lockState({ ...nothingDue, now: new Date(focus.breakUntil + 1000) }).reason, 'clear')
+})
+
+test('finished focus sessions are tallied per day', () => {
+  let log = logFocus(null, { minutes: 25 }, NOW)
+  log = logFocus(log, { minutes: 45 }, NOW)
+  assert.deepEqual(log, { day: '2026-11-18', sessions: 2, minutes: 70 })
+  assert.deepEqual(logFocus(log, { minutes: 25 }, new Date(2026, 10, 19, 9, 0)), { day: '2026-11-19', sessions: 1, minutes: 25 })
+})
+
+test('homework is ranked most important first, with a reason', () => {
+  const items = [
+    item('small-tomorrow', at(1, 9), { points: 5 }),
+    item('big-in-3-days', at(3, 9), { points: 100 }),
+    item('tonight', at(0, 21), { points: 10 }),
+    item('overdue-small', at(-1, 9), { points: 5, status: 'missing' }),
+    item('overdue-big', at(-2, 9), { points: 50, status: 'missing' }),
+    item('next-week', at(8, 9), { points: 10 }),
+    item('finished', at(0, 20), { status: 'done', points: 500 }),
+  ]
+  assert.deepEqual(ranked(items, {}, NOW).map((i) => i.id), ['overdue-big', 'overdue-small', 'tonight', 'small-tomorrow', 'big-in-3-days', 'next-week'])
+  // Ticking something off takes it out of the ranking.
+  assert.ok(!ranked(items, { tonight: '2026-11-18' }, NOW).some((i) => i.id === 'tonight'))
+  // Worth breaks ties: of things due at the same time, a test comes first, then the bigger assignment.
+  const tie = [item('a', at(1, 9), { points: 10 }), item('b', at(1, 9), { points: 80 }), item('c', at(1, 9), { points: 10, isTest: true })]
+  assert.deepEqual(ranked(tie, {}, NOW).map((i) => i.id), ['c', 'b', 'a'])
+  assert.ok(importance(items[4], NOW) > importance(items[2], NOW))
+
+  assert.equal(whyImportant(items[3], NOW), 'Overdue')
+  assert.equal(whyImportant(items[2], NOW), 'Due in 6 h')
+  assert.equal(whyImportant(item('x', at(0, 15) /* now */, {}), new Date(NOW.getTime() - 30 * 60_000)), 'Due in 30 min')
+  assert.equal(whyImportant(items[0], NOW), 'Due tomorrow')
+  assert.equal(whyImportant(item('y', at(1, 9), { points: 80 }), NOW), 'Tomorrow · 80 pts')
+  assert.equal(whyImportant(items[1], NOW), 'Worth 100 pts')
+  assert.equal(whyImportant(items[5], NOW), 'In 8 days')
+})
+
+test('spots newly posted work and moved due dates, but not on the first load', () => {
+  const a = item('a', at(1, 9))
+  const b = item('b', at(2, 9))
+  const first = diffItems(undefined, [a, b])
+  assert.deepEqual(first.events, []) // connecting for the first time isn't news
+  assert.deepEqual(first.known, { a: a.dueAt, b: b.dueAt })
+
+  const moved = { ...b, dueAt: at(4, 9) }
+  const c = item('c', at(3, 9))
+  const alreadyDone = item('d', at(3, 9), { status: 'done' })
+  const second = diffItems(first.known, [a, moved, c, alreadyDone])
+  assert.deepEqual(second.events, [{ id: 'b', kind: 'moved', from: b.dueAt }, { id: 'c', kind: 'new' }])
+  assert.deepEqual(diffItems(second.known, [a, moved, c, alreadyDone]).events, []) // told once
+})
+
+test('new and moved marks last two days and disappear with the item', () => {
+  const fresh = { a: { kind: 'new', at: NOW.getTime() - 3_600_000 }, old: { kind: 'new', at: NOW.getTime() - 50 * 3_600_000 }, gone: { kind: 'new', at: NOW.getTime() } }
+  assert.deepEqual(Object.keys(pruneFresh(fresh, [item('a', at(1, 9)), item('old', at(1, 9))], NOW)), ['a'])
 })

@@ -6,8 +6,10 @@ A Chrome extension for students on Canvas. It shows your assignments and tests, 
 
 ## What it does
 
-- **Shows what's due.** Tests and quizzes are listed separately from assignments, grouped as overdue, today, tomorrow and this week. Click the toolbar button for a quick look, or open the dashboard for everything in the next four weeks.
-- **Blocks distractions until you're done.** While something is due today and not submitted, YouTube, Instagram, TikTok and the rest are replaced by a page listing what's left. Submit the work in Canvas (or tick it off) and the block lifts on its own.
+- **Shows what's due, most important first.** Homework is ranked by how soon it's due and how much it's worth, with the reason next to each one ("Overdue", "Due in 3 h", "Worth 100 pts"). Tests and quizzes get their own list. Click the toolbar button for a quick look, or open the dashboard.
+- **Tells you when something is posted.** New assignments and tests are marked "New" with their due date and you get a notification. The same goes for a due date that moves.
+- **Focus time.** Start a focus session (25 minutes by default) and your chosen sites are blocked until the timer ends, then you get a 5-minute break. Ending early takes a 10-second wait.
+- **Blocks distractions until you're done.** While something is due today and not submitted, the sites on your list are replaced by a page listing what's left. Submit the work in Canvas (or tick it off) and the block lifts on its own. This part is optional, and the list of sites is yours to edit in Settings.
 - **Reminds you.** A notification a day before and two hours before something is due, plus a daily summary. Clicking one opens the assignment.
 - **Lets you take a real break.** A 10-minute break is one click away, after a 20-second countdown you can cancel, and there are three a day by default.
 
@@ -89,6 +91,8 @@ Any page under `src/` can also be opened directly in a browser: outside the exte
 - **Only tested against a fake Canvas so far.** Session-cookie access and the planner API behave as Canvas documents them, but this hasn't been run against a real school yet. Schools that use a separate sign-in address may need the token fallback.
 - Chrome's permission prompts can't be clicked by a script, so the end-to-end test grants site access up front. The prompts themselves are untested.
 - Tests are recognised by Canvas's "quiz" type or by words like test, exam, quiz, midterm and final in the title, which will sometimes be wrong.
+- "New" marks come from comparing each refresh with the last one, so work posted before you connected isn't flagged, and a teacher's edit to anything but the due date isn't noticed.
+- The importance ranking is a simple formula (time left, points, test or not). It doesn't know your grades or how long something takes.
 - Reminders are checked once a minute while Chrome is running. If Chrome is closed, they arrive when it next opens.
 - Chrome only for now.
 

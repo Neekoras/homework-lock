@@ -10,7 +10,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { startMockCanvas } from './mock-canvas.mjs'
+import { ITEMS, item, startMockCanvas } from './mock-canvas.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const work = path.join(root, '.e2e')
@@ -39,7 +39,7 @@ const step = async (name, fn) => {
     await fn()
     results.push(`ok    ${name}`)
   } catch (error) {
-    results.push(`FAIL  ${name}\n      ${String(error.message).split('\n')[0]}`)
+    results.push(`FAIL  ${name}\n      ${String(error.message).split('\n').slice(0, 4).join(' | ')}`)
     process.exitCode = 1
   }
 }
@@ -73,14 +73,17 @@ try {
     assert.equal(s.items.length, 6) // six pieces of work; the announcement is dropped
   })
 
-  await step('the dashboard splits tests from assignments and shows the lock', async () => {
+  await step('the dashboard ranks homework most important first, lists tests, and shows the lock', async () => {
     await dash.getByRole('status').filter({ hasText: 'Locked' }).first().waitFor()
-    const tests = dash.getByLabel('Tests and quizzes')
+    const tests = dash.getByLabel('Tests and quizzes', { exact: true })
     await tests.getByText('Quiz 3: Neural network structure').waitFor()
     await tests.getByText('Unit 5 test').waitFor()
-    const work = dash.getByLabel('Assignments')
-    await work.getByText('Cell respiration lab report').waitFor()
-    assert.equal(await work.getByText('Quiz 3').count(), 0)
+    const rows = dash.getByLabel('Homework', { exact: true }).locator('ol.ranked > li')
+    await rows.first().waitFor()
+    const order = await rows.evaluateAll((list) => list.map((li) => li.textContent))
+    assert.match(order[0], /Cell respiration lab report.*Overdue/s) // overdue first
+    assert.ok(order.findIndex((t) => t.includes('DBQ')) < order.findIndex((t) => t.includes('Problem set 4')), 'due today outranks due in three days')
+    assert.equal(await dash.getByLabel('Just posted').count(), 0) // connecting for the first time isn't news
     await dash.screenshot({ path: path.join(shots, '2-dashboard.png'), fullPage: true })
   })
 
@@ -89,10 +92,13 @@ try {
   })
 
   await step('a site can be added to the block list from the dashboard', async () => {
+    await dash.getByRole('tab', { name: 'Settings' }).click()
     await dash.getByLabel('Site to block').fill(`https://www.${SITE}/feed`)
     await dash.getByRole('button', { name: 'Add' }).click()
     await dash.locator('.sites li', { hasText: SITE }).waitFor()
     assert.ok((await state()).settings.sites.includes(SITE))
+    await dash.screenshot({ path: path.join(shots, '6-settings.png'), fullPage: true })
+    await dash.getByRole('tab', { name: 'Overview' }).click()
   })
 
   const tab = await context.newPage()
@@ -106,9 +112,9 @@ try {
 
   await step('the break button counts down first and can be cancelled', async () => {
     await tab.getByRole('button', { name: 'Take a 10-minute break' }).click()
-    await tab.getByText('Break starts in').waitFor()
+    await tab.getByText('Take a 10-minute break in').waitFor()
     await tab.getByRole('button', { name: 'Never mind' }).click()
-    assert.equal(await tab.getByText('Break starts in').count(), 0)
+    assert.equal(await tab.getByText('Take a 10-minute break in').count(), 0)
     assert.equal((await state()).breakState, undefined) // nothing was used
   })
 
@@ -132,6 +138,51 @@ try {
     await tab.goto(`http://${SITE}:9009/`)
     await tab.locator('#distraction').waitFor()
     assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '')
+  })
+
+  await step('focus time blocks the site with nothing due, then the break lets it through', async () => {
+    await dash.reload()
+    await dash.getByLabel('Focus length').selectOption('45')
+    await dash.getByRole('button', { name: 'Start focus' }).click()
+    await dash.getByRole('status').filter({ hasText: 'Focusing' }).first().waitFor()
+    await tab.waitForURL(/blocked\.html/) // the open tab is moved off the site
+    await tab.getByText('Focus time.').waitFor()
+    assert.match(await worker.evaluate(() => chrome.action.getBadgeText({})), /^4[45]m$/)
+    await tab.screenshot({ path: path.join(shots, '7-focus-blocked.png') })
+    await dash.screenshot({ path: path.join(shots, '8-dashboard-focus.png'), fullPage: true })
+    // Jump to the end of the session instead of waiting 45 minutes.
+    await worker.evaluate(async () => {
+      const { focus } = await chrome.storage.local.get('focus')
+      const now = Date.now()
+      await chrome.storage.local.set({ focus: { ...focus, until: now - 1000, breakUntil: now + 5 * 60_000 } })
+    })
+    await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' })) // stands in for the timer alarm, which re-applies the rules
+    await dash.reload()
+    await dash.getByRole('status').filter({ hasText: 'On a break' }).first().waitFor()
+    await tab.goto(`http://${SITE}:9009/`)
+    await tab.locator('#distraction').waitFor()
+    await dash.getByRole('button', { name: 'Skip break' }).click()
+    await dash.getByRole('button', { name: 'Start focus' }).waitFor()
+    assert.equal((await state()).focus.until, 0) // the session is over
+  })
+
+  await step('newly posted work is flagged with its due date and announced once', async () => {
+    ITEMS.push(item(8, 'assignment', 'Precalculus', 'Worksheet 5.3: Trig identities', new Date(Date.now() + 30 * 3_600_000).toISOString(), 15))
+    await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
+    await dash.reload()
+    const posted = dash.getByLabel('Just posted')
+    await posted.getByText('Worksheet 5.3: Trig identities').waitFor()
+    await dash.getByLabel('Homework', { exact: true }).locator('li', { hasText: 'Worksheet 5.3' }).getByText('New', { exact: true }).waitFor()
+    const s = await state()
+    assert.equal(s.fresh['assignment-8'].kind, 'new')
+    const shown = Object.keys(await worker.evaluate(() => chrome.notifications.getAll()))
+    assert.equal(shown.filter((k) => k.startsWith('new:assignment-8:')).length, 1, `notifications were ${shown}`)
+    await dash.screenshot({ path: path.join(shots, '9-just-posted.png'), fullPage: true })
+    await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
+    assert.equal(Object.keys(await worker.evaluate(() => chrome.notifications.getAll())).filter((k) => k.startsWith('new:')).length, 1) // not announced again
+    await posted.getByRole('button', { name: 'Got it' }).click()
+    await dash.getByLabel('Homework', { exact: true }).waitFor()
+    assert.equal(await dash.getByLabel('Just posted').count(), 0)
   })
 
   await step('a tab already on a blocked site is moved when the lock comes back', async () => {
@@ -162,10 +213,14 @@ try {
 
   await step('turning blocking off unblocks; disconnecting clears the data', async () => {
     await dash.reload()
-    await dash.getByLabel('Block sites until my work is done').uncheck()
+    await dash.getByRole('tab', { name: 'Settings' }).click()
+    await dash.getByLabel('Block these sites until my work is done').uncheck()
+    await dash.getByText('Saved').waitFor()
+    await dash.getByRole('tab', { name: 'Overview' }).click()
     await dash.getByRole('status').filter({ hasText: 'Blocking is off' }).first().waitFor()
     await tab.goto(`http://${SITE}:9009/`)
     await tab.locator('#distraction').waitFor()
+    await dash.getByRole('tab', { name: 'Settings' }).click()
     await dash.getByRole('button', { name: 'Disconnect' }).click()
     await dash.getByRole('heading', { name: 'Connect your Canvas' }).waitFor()
     const s = await state()

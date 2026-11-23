@@ -2,7 +2,7 @@
 // is opened outside the extension (see src/lib/bridge.js). Add ?state=empty,
 // ?state=clear or ?state=break to a page's address to see other states.
 
-import { dayKey, takeBreak, withDefaults } from '../src/lib/lock.js'
+import { dayKey, startFocus, takeBreak, withDefaults } from '../src/lib/lock.js'
 import { viewOf } from '../src/lib/store.js'
 
 const now = Date.now()
@@ -19,6 +19,9 @@ const state = {
   manualDone: {},
   fetchedAt: now - 4 * 60_000,
   breakState: mode === 'break' ? { day: dayKey(new Date()), used: 1, until: now + 7 * 60_000 } : null,
+  focus: mode === 'focus' ? { minutes: 25, until: now + 18 * 60_000, breakUntil: now + 23 * 60_000 } : null,
+  focusLog: { day: dayKey(new Date()), sessions: 2, minutes: 50 },
+  fresh: mode === 'empty' ? {} : { a4: { kind: 'new', at: now }, t1: { kind: 'moved', at: now } },
   items:
     mode === 'empty'
       ? []
@@ -47,6 +50,9 @@ export async function send(type, payload) {
   } else if (type === 'save-settings') state.settings = payload.settings
   else if (type === 'take-break') state.breakState = takeBreak(state.breakState, state.settings, new Date()) ?? state.breakState
   else if (type === 'end-break') state.breakState = { ...state.breakState, until: 0 }
+  else if (type === 'start-focus') state.focus = startFocus(state.settings, new Date(), payload.minutes)
+  else if (type === 'end-focus') state.focus = null
+  else if (type === 'clear-fresh') state.fresh = {}
   else if (type === 'connect') state.canvas = { baseUrl: 'https://school.instructure.com', name: 'Alex Rivera', shortName: 'Alex' }
   else if (type === 'disconnect') {
     state.canvas = undefined

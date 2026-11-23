@@ -1,5 +1,5 @@
 import { onChange, openDashboard, send } from '../lib/bridge.js'
-import { el, firstName, strip, workList } from '../lib/render.js'
+import { el, firstName, focusControl, rankedList, startTicker, strip, workList } from '../lib/render.js'
 
 const app = document.getElementById('app')
 
@@ -18,7 +18,7 @@ async function render(view) {
         'div',
         { class: 'welcome' },
         el('h1', { text: 'See what’s due, and get it done first' }),
-        el('p', { class: 'muted', text: 'Connect your school’s Canvas to list your assignments and tests here, get reminders, and block distracting sites until today’s work is finished.' }),
+        el('p', { class: 'muted', text: 'Connect your school’s Canvas to list your assignments and tests here, get reminders, and block distracting sites while you work.' }),
         el('button', { class: 'btn primary', onclick: openDashboard, text: 'Connect Canvas' }),
       ),
     )
@@ -26,25 +26,24 @@ async function render(view) {
   }
 
   const toggle = async (item, done) => render(await send('mark-done', { id: item.id, done }))
-  const soon = ['Overdue', 'Today', 'Tomorrow', 'This week']
-  const tests = workList(view.items.filter((i) => i.isTest), { view, onToggle: toggle, limit: 4, groups: soon })
-  const work = workList(view.items.filter((i) => !i.isTest), { view, onToggle: toggle, limit: 7, groups: soon })
-
+  const homework = rankedList(view.items.filter((i) => !i.isTest), { view, onToggle: toggle, limit: 5 })
+  const tests = workList(view.items.filter((i) => i.isTest && i.status !== 'done'), { view, onToggle: toggle, limit: 3, groups: ['Today', 'Tomorrow', 'This week', 'Later'] })
   const more = (list) =>
     list.total > list.shown ? el('div', { class: 'more' }, el('button', { class: 'linklike', onclick: openDashboard, text: `See all ${list.total}` })) : null
 
   app.append(
     el('header', {}, el('h1', { text: `Hello, ${firstName(view.canvas)}` }), el('button', { class: 'btn small', onclick: openDashboard, text: 'Dashboard' })),
     strip(view),
+    focusControl(view, { send, rerender: render, compact: true }),
     el(
       'div',
       { class: 'scroll' },
+      el('h2', { class: 'section-title', text: 'Homework, most important first' }),
+      homework.shown ? homework.node : el('p', { class: 'empty', text: 'Nothing left to do. Nice.' }),
+      more(homework),
       el('h2', { class: 'section-title', text: 'Tests and quizzes' }),
-      tests.shown ? tests.node : el('p', { class: 'empty', text: 'None this week.' }),
+      tests.shown ? tests.node : el('p', { class: 'empty', text: 'None coming up.' }),
       more(tests),
-      el('h2', { class: 'section-title', text: 'Assignments' }),
-      work.shown ? work.node : el('p', { class: 'empty', text: 'Nothing due this week.' }),
-      more(work),
     ),
     el(
       'footer',
@@ -57,5 +56,8 @@ async function render(view) {
   )
 }
 
-onChange(() => render())
+// Don't redraw while a countdown ("End early in 8s") is running, or it would reset.
+const busy = () => Boolean(document.querySelector('.slow strong'))
+onChange(() => busy() || render())
+startTicker(() => render())
 render()

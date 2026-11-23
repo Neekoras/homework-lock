@@ -7,10 +7,14 @@
 //   lastError   the last refresh error, shown in the UI: { message, kind }
 //   manualDone  { [itemId]: 'YYYY-MM-DD' }  items the student ticked off by hand
 //   breakState  { day, used, until }
+//   focus       { startedAt, minutes, until, breakUntil }  the current or last focus session
+//   focusLog    { day, sessions, minutes }  finished sessions today
+//   known       { [itemId]: dueAt }  what Canvas listed at the last refresh, to spot new and moved items
+//   fresh       { [itemId]: { kind: 'new'|'moved', at, from? } }  shown as "New" / "Date changed" for two days
 //   sent        { [reminderKey]: sentAtMs }
 //   notifUrls   { [reminderKey]: url }  where clicking a notification goes
 
-import { lockState, withDefaults, breaksLeft } from './lock.js'
+import { breaksLeft, dayKey, lockState, withDefaults } from './lock.js'
 
 export async function readAll() {
   const raw = await chrome.storage.local.get(null)
@@ -26,6 +30,7 @@ export function viewOf(state, now = new Date()) {
     settings: state.settings,
     manualDone: state.manualDone,
     breakState: state.breakState,
+    focus: state.focus,
     now,
   })
   return {
@@ -38,6 +43,8 @@ export function viewOf(state, now = new Date()) {
     lastError: state.lastError ?? null,
     lock,
     breaksLeft: breaksLeft(state.breakState, state.settings, now),
+    fresh: state.fresh ?? {},
+    focusLog: state.focusLog?.day === dayKey(now) ? state.focusLog : { day: dayKey(now), sessions: 0, minutes: 0 },
   }
 }
 

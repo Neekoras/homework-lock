@@ -335,3 +335,127 @@ select {
     transition: none !important;
   }
 }
+
+/* ---- tags, ranked list, focus control (v0.2) ---- */
+
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.tag.moved {
+  background: none;
+  color: var(--warn);
+  border: 1px solid currentColor;
+}
+
+.work.ranked {
+  counter-reset: rank;
+}
+
+.work.ranked .due {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+  font-family: inherit;
+}
+
+.work.ranked .why {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.work.ranked li.overdue .why {
+  color: var(--lock);
+}
+
+.work.ranked .when {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.focus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.focus-label {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-2);
+}
+
+.focus .timer {
+  font-family: var(--mono);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.focus.running .timer {
+  color: var(--lock);
+}
+
+.focus.resting .timer {
+  color: var(--ok);
+}
+
+.focus-start {
+  display: flex;
+  gap: 6px;
+}
+
+.focus-start select {
+  width: auto;
+}
+
+.slow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--sunken);
+}
+
+.tabs button {
+  border: 0;
+  background: none;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.tabs button[aria-selected='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}

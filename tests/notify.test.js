@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { withDefaults } from '../src/lib/lock.js'
-import { dueReminders, pruneSent } from '../src/lib/notify.js'
+import { dueReminders, freshNotices, pruneSent } from '../src/lib/notify.js'
 
 const NOW = new Date(2026, 10, 18, 15, 0)
 const inHours = (h) => new Date(NOW.getTime() + h * 3_600_000).toISOString()
@@ -51,4 +51,20 @@ test('turning notifications off silences everything', () => {
 test('old sent records are pruned', () => {
   const sent = { old: NOW.getTime() - 20 * 86_400_000, recent: NOW.getTime() - 86_400_000 }
   assert.deepEqual(Object.keys(pruneSent(sent, NOW)), ['recent'])
+})
+
+test('newly posted and moved work gets a notice with its due date', () => {
+  const items = [item('a', inHours(30)), item('q', inHours(50), { isTest: true })]
+  const events = [{ id: 'a', kind: 'new' }, { id: 'q', kind: 'moved', from: inHours(20) }, { id: 'missing', kind: 'new' }]
+  const notices = freshNotices(events, items, settings)
+  assert.equal(notices.length, 2)
+  assert.equal(notices[0].title, 'New assignment: Item a')
+  assert.match(notices[0].message, /^Bio · Due /)
+  assert.equal(notices[0].url, 'https://c/a')
+  assert.equal(notices[1].title, 'Due date changed: Item q')
+  assert.match(notices[1].message, /Now due /)
+  // A date that moves again is a different notice, so it isn't swallowed as already shown.
+  assert.notEqual(notices[1].key, freshNotices(events, [items[0], { ...items[1], dueAt: inHours(70) }], settings)[1].key)
+  assert.deepEqual(freshNotices(events, items, withDefaults({ notify: { newItems: false } })), [])
+  assert.deepEqual(freshNotices(events, items, withDefaults({ notify: { enabled: false } })), [])
 })

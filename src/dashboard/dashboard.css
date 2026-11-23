@@ -1,5 +1,5 @@
 #app {
-  max-width: 1080px;
+  max-width: 1040px;
   margin: 0 auto;
   padding: 28px 16px 56px;
 }
@@ -19,7 +19,7 @@
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -141,4 +141,49 @@ details .field {
 .saved {
   font-size: 12px;
   color: var(--ok);
+}
+
+.top-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.hint {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.work.posted li {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.focus-log {
+  padding: 0 14px 12px;
+  font-size: 12px;
+}
+
+.settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.sub-settings {
+  display: grid;
+  gap: 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
+.card > .section-title:first-child,
+.card > .strip + .focus {
+  border-top: 0;
+}
+
+.card .work {
+  padding-bottom: 8px;
 }

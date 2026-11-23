@@ -11,8 +11,13 @@ export const DEFAULT_SETTINGS = {
   sites: ['youtube.com', 'instagram.com', 'tiktok.com', 'x.com', 'twitter.com', 'reddit.com', 'twitch.tv', 'netflix.com'],
   breakMinutes: 10,
   breaksPerDay: 3,
+  // A focus session blocks the sites for this long, then gives a break of this long.
+  focusMinutes: 25,
+  focusBreakMinutes: 5,
   notify: {
     enabled: true,
+    // Tell me when a teacher posts something new or moves a due date.
+    newItems: true,
     // Remind this many hours before something is due.
     hoursBefore: [24, 2],
     // A summary of today's work at this local time. null = off.
@@ -70,17 +75,101 @@ export function withinHours(hours, now) {
 }
 
 /**
- * @returns {{ locked: boolean, reason: 'off'|'clear'|'outside-hours'|'break'|'locked', blocking: object[], breakUntil: number|null }}
+ * Why the sites are or aren't blocked right now.
+ *
+ * A focus session comes first: it blocks no matter what is due, and the break
+ * after it unblocks no matter what is due. Otherwise the due-work rules apply.
+ *
+ * @returns {{ locked: boolean, reason: 'focus'|'rest'|'off'|'clear'|'outside-hours'|'break'|'locked', blocking: object[], breakUntil: number|null, focusUntil: number|null, restUntil: number|null }}
  */
-export function lockState({ items, settings, manualDone, breakState, now }) {
+export function lockState({ items, settings, manualDone, breakState, focus, now }) {
+  const t = now.getTime()
   const blocking = blockingItems(items ?? [], settings, manualDone, now)
-  const breakUntil = breakState?.until && breakState.until > now.getTime() ? breakState.until : null
+  const breakUntil = breakState?.until && breakState.until > t ? breakState.until : null
+  const focusUntil = focus?.until && focus.until > t ? focus.until : null
+  const restUntil = !focusUntil && focus?.breakUntil && focus.breakUntil > t ? focus.breakUntil : null
   let reason = 'locked'
-  if (!settings.lockEnabled) reason = 'off'
+  if (focusUntil) reason = 'focus'
+  else if (restUntil) reason = 'rest'
+  else if (!settings.lockEnabled) reason = 'off'
   else if (blocking.length === 0) reason = 'clear'
   else if (!withinHours(settings.hours, now)) reason = 'outside-hours'
   else if (breakUntil) reason = 'break'
-  return { locked: reason === 'locked', reason, blocking, breakUntil }
+  return { locked: reason === 'locked' || reason === 'focus', reason, blocking, breakUntil, focusUntil, restUntil }
+}
+
+/** A new focus session: sites blocked until `until`, then a break until `breakUntil`. */
+export function startFocus(settings, now, minutes = settings.focusMinutes) {
+  const length = Math.max(1, Math.min(180, Math.round(minutes)))
+  const until = now.getTime() + length * 60_000
+  return { startedAt: now.getTime(), minutes: length, until, breakUntil: until + settings.focusBreakMinutes * 60_000 }
+}
+
+/** Add a finished session to today's tally. */
+export function logFocus(log, focus, now) {
+  const today = log?.day === dayKey(now) ? log : { day: dayKey(now), sessions: 0, minutes: 0 }
+  return { day: today.day, sessions: today.sessions + 1, minutes: today.minutes + focus.minutes }
+}
+
+// ---- what to work on first ---------------------------------------------------
+
+/**
+ * How important an open item is right now: higher comes first. Urgency matters
+ * most (overdue, then how soon it's due); how much it's worth and whether it's
+ * a test break ties and lift big things up the list.
+ */
+export function importance(item, now) {
+  const worth = Math.min(Number(item.points) || 0, 200) * 0.5 + (item.isTest ? 50 : 0)
+  if (!item.dueAt) return worth
+  const hours = (new Date(item.dueAt).getTime() - now.getTime()) / 3_600_000
+  if (hours < 0) return 1000 + worth // overdue: above everything, biggest first
+  return 500 / (1 + hours / 24) + worth
+}
+
+/** The short reason shown next to a ranked item. */
+export function whyImportant(item, now) {
+  if (!item.dueAt) return item.points >= 50 ? `Worth ${item.points} pts` : 'No due date'
+  const hours = (new Date(item.dueAt).getTime() - now.getTime()) / 3_600_000
+  if (hours < 0) return 'Overdue'
+  if (hours < 1) return `Due in ${Math.max(1, Math.round(hours * 60))} min`
+  if (hours < 12) return `Due in ${Math.round(hours)} h`
+  const sameDay = new Date(item.dueAt).getDate() === now.getDate() && hours < 24
+  if (sameDay) return 'Due today'
+  if (hours < 48 && item.points >= 50) return `Tomorrow · ${item.points} pts`
+  if (hours < 48) return 'Due tomorrow'
+  if (item.points >= 50) return `Worth ${item.points} pts`
+  return `In ${Math.round(hours / 24)} days`
+}
+
+/** Open items, most important first. */
+export function ranked(items, manualDone, now) {
+  return items.filter((item) => !isDone(item, manualDone, now)).sort((a, b) => importance(b, now) - importance(a, now))
+}
+
+// ---- noticing what teachers post -------------------------------------------------
+
+/**
+ * Compare a fresh list from Canvas with what was known before.
+ * @param {Record<string, string|null>|undefined} known  id -> due date at the last refresh; undefined on the very first one
+ * @returns {{ known: Record<string, string|null>, events: { id: string, kind: 'new'|'moved', from?: string|null }[] }}
+ */
+export function diffItems(known, items) {
+  const next = Object.fromEntries(items.map((item) => [item.id, item.dueAt ?? null]))
+  if (!known) return { known: next, events: [] } // first load: everything is "known", nothing is news
+  const events = []
+  for (const item of items) {
+    if (item.status === 'done') continue
+    if (!(item.id in known)) events.push({ id: item.id, kind: 'new' })
+    else if (known[item.id] !== (item.dueAt ?? null)) events.push({ id: item.id, kind: 'moved', from: known[item.id] })
+  }
+  return { known: next, events }
+}
+
+/** Keep "new" and "moved" marks for two days, and only for items that still exist. */
+export function pruneFresh(fresh, items, now) {
+  const ids = new Set(items.map((i) => i.id))
+  const cutoff = now.getTime() - 48 * 3_600_000
+  return Object.fromEntries(Object.entries(fresh ?? {}).filter(([id, mark]) => ids.has(id) && mark.at > cutoff))
 }
 
 /** How many breaks are left today, and the state after taking one. */
