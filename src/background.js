@@ -1,0 +1,202 @@
+// The service worker: keeps the list of work fresh, turns blocking on and off, and sends reminders.
+
+import { CanvasError, canvasClient, normalizeBaseUrl } from './lib/canvas.js'
+import { blockRules, dayKey, lockState, takeBreak } from './lib/lock.js'
+import { dueReminders, pruneSent } from './lib/notify.js'
+import { readAll, siteOrigins, viewOf, write } from './lib/store.js'
+
+const REFRESH_MINUTES = 15
+const BLOCKED_PAGE = 'src/blocked/blocked.html'
+
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  await ensureAlarms()
+  if (reason === 'install') chrome.runtime.openOptionsPage()
+  await apply()
+})
+chrome.runtime.onStartup.addListener(async () => {
+  await ensureAlarms()
+  await refresh()
+})
+
+async function ensureAlarms() {
+  // "refresh" talks to Canvas; "tick" only re-checks the clock (lock hours, midnight, reminders).
+  if (!(await chrome.alarms.get('refresh'))) chrome.alarms.create('refresh', { periodInMinutes: REFRESH_MINUTES })
+  if (!(await chrome.alarms.get('tick'))) chrome.alarms.create('tick', { periodInMinutes: 1 })
+}
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === 'refresh') await refresh()
+  else if (alarm.name === 'break-end') {
+    await apply()
+    const state = await readAll()
+    if (viewOf(state).lock.locked) notify('break-end', 'Break’s over', 'Your sites are blocked again until today’s work is done.')
+  } else await apply()
+})
+
+/** Fetch work from Canvas and store it. Errors are stored for the UI, never thrown. */
+async function refresh() {
+  const state = await readAll()
+  if (!state.canvas) return apply()
+  try {
+    const client = canvasClient(state.canvas.baseUrl, { token: state.canvas.token })
+    const items = await client.items()
+    await write({ items, fetchedAt: Date.now(), lastError: null })
+  } catch (error) {
+    const known = error instanceof CanvasError
+    await write({ lastError: { message: known ? error.message : 'Something went wrong reading Canvas.', kind: known ? error.kind : 'server' } })
+  }
+  return apply()
+}
+
+// Updates run one at a time: two at once could both try to add the same block rule and fail.
+let queue = Promise.resolve()
+function apply() {
+  queue = queue.then(applyNow, applyNow)
+  return queue
+}
+
+/** Bring Chrome in line with the current state: block rules, the badge, open tabs, reminders. */
+async function applyNow() {
+  const state = await readAll()
+  const now = new Date()
+  const lock = lockState({ items: state.items, settings: state.settings, manualDone: state.manualDone, breakState: state.breakState, now })
+
+  const existing = await chrome.declarativeNetRequest.getDynamicRules()
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: existing.map((rule) => rule.id),
+    addRules: blockRules(state.settings.sites, lock.locked),
+  })
+
+  const count = lock.blocking.length
+  await chrome.action.setBadgeText({ text: state.canvas && count ? String(count) : '' })
+  await chrome.action.setBadgeBackgroundColor({ color: lock.locked ? '#d92d20' : '#667085' })
+
+  // Tabs already sitting on a blocked site when the lock comes on don't navigate, so move them.
+  if (lock.locked && state.wasLocked === false) await redirectOpenTabs(state.settings.sites)
+  if (state.wasLocked !== lock.locked) await write({ wasLocked: lock.locked })
+
+  await sendReminders(state, now)
+  return lock
+}
+
+async function redirectOpenTabs(sites) {
+  let tabs = []
+  try {
+    tabs = await chrome.tabs.query({ url: siteOrigins(sites) })
+  } catch {
+    return // no permission for those sites yet
+  }
+  for (const tab of tabs) {
+    const site = sites.find((s) => tab.url && new URL(tab.url).hostname.endsWith(s))
+    if (tab.id != null && site) chrome.tabs.update(tab.id, { url: chrome.runtime.getURL(`${BLOCKED_PAGE}?site=${encodeURIComponent(site)}`) })
+  }
+}
+
+async function sendReminders(state, now) {
+  if (!state.canvas) return
+  const reminders = dueReminders({ items: state.items, settings: state.settings, manualDone: state.manualDone, sent: state.sent ?? {}, now })
+  if (!reminders.length) return
+  const sent = pruneSent(state.sent, now)
+  const notifUrls = { ...(state.notifUrls ?? {}) }
+  for (const reminder of reminders) {
+    sent[reminder.key] = now.getTime()
+    for (const key of reminder.alsoMark) sent[key] = now.getTime()
+    notifUrls[reminder.key] = reminder.url
+    notify(reminder.key, reminder.title, reminder.message)
+  }
+  await write({ sent, notifUrls })
+}
+
+/** Show a notification. Where a click on it goes is recorded by the caller, in `notifUrls`. */
+function notify(id, title, message) {
+  chrome.notifications.create(id, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icons/128.png'),
+    title,
+    message: message || ' ',
+    priority: 1,
+  })
+}
+
+chrome.notifications.onClicked.addListener(async (id) => {
+  const { notifUrls } = await chrome.storage.local.get('notifUrls')
+  const url = notifUrls?.[id]
+  if (url) chrome.tabs.create({ url })
+  else chrome.runtime.openOptionsPage()
+  chrome.notifications.clear(id)
+})
+
+// ---- messages from the popup, dashboard and blocked page ----------------------
+
+const handlers = {
+  async 'get-state'() {
+    return viewOf(await readAll())
+  },
+
+  /** Check the address works with the browser's Canvas session (or a token), then save it. */
+  async connect({ url, token }) {
+    const baseUrl = normalizeBaseUrl(url)
+    const profile = await canvasClient(baseUrl, { token: token || undefined }).profile()
+    await write({ canvas: { baseUrl, ...profile, ...(token ? { token } : {}) }, lastError: null })
+    await refresh()
+    return viewOf(await readAll())
+  },
+
+  async disconnect() {
+    await chrome.storage.local.remove(['canvas', 'items', 'fetchedAt', 'lastError', 'sent', 'notifUrls'])
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  async refresh() {
+    await refresh()
+    return viewOf(await readAll())
+  },
+
+  async 'save-settings'({ settings }) {
+    await write({ settings })
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  /** Tick something off by hand: paper homework, or "I studied" for a test (which lasts the day). */
+  async 'mark-done'({ id, done }) {
+    const { manualDone = {} } = await chrome.storage.local.get('manualDone')
+    if (done) manualDone[id] = dayKey(new Date())
+    else delete manualDone[id]
+    await write({ manualDone })
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  async 'take-break'() {
+    const state = await readAll()
+    const next = takeBreak(state.breakState, state.settings, new Date())
+    if (!next) return { ...viewOf(state), error: 'No breaks left today.' }
+    await write({ breakState: next })
+    chrome.alarms.create('break-end', { when: next.until })
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  async 'end-break'() {
+    const state = await readAll()
+    if (state.breakState) await write({ breakState: { ...state.breakState, until: 0 } })
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  async 'test-notification'() {
+    notify(`test:${Date.now()}`, 'Reminders are working', 'This is what a Homework Lock reminder looks like.')
+    return viewOf(await readAll())
+  },
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  const handler = handlers[message?.type]
+  if (!handler) return false
+  handler(message)
+    .then(sendResponse)
+    .catch((error) => sendResponse({ error: error instanceof CanvasError ? error.message : 'Something went wrong. Try again.', kind: error?.kind }))
+  return true // the response is sent asynchronously
+})

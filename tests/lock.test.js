@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { blockRules, blockingItems, breaksLeft, cleanSite, groupOf, isDone, lockState, takeBreak, withDefaults, withinHours } from '../src/lib/lock.js'
+
+const NOW = new Date(2026, 10, 18, 15, 0) // Wed 18 Nov 2026, 3:00 pm local
+const at = (dayOffset, hour) => new Date(2026, 10, 18 + dayOffset, hour, 0).toISOString()
+const item = (id, due, extra = {}) => ({ id, title: id, dueAt: due, status: 'todo', isTest: false, ...extra })
+const settings = withDefaults()
+
+test('work due today blocks; tomorrow does not, unless the window is wider', () => {
+  const items = [item('tonight', at(0, 23)), item('tomorrow', at(1, 9)), item('nextweek', at(6, 9))]
+  assert.deepEqual(blockingItems(items, settings, {}, NOW).map((i) => i.id), ['tonight'])
+  assert.deepEqual(blockingItems(items, { ...settings, window: '24h' }, {}, NOW).map((i) => i.id), ['tonight', 'tomorrow'])
+  assert.deepEqual(blockingItems(items, { ...settings, window: '48h' }, {}, NOW).map((i) => i.id), ['tonight', 'tomorrow'])
+})
+
+test('overdue homework blocks, a test that already happened does not', () => {
+  const items = [item('late', at(-2, 9), { status: 'missing' }), item('old-quiz', at(-1, 9), { isTest: true })]
+  assert.deepEqual(blockingItems(items, settings, {}, NOW).map((i) => i.id), ['late'])
+  assert.deepEqual(blockingItems(items, { ...settings, includeOverdue: false }, {}, NOW), [])
+})
+
+test('done in Canvas or marked done by hand stops an item blocking', () => {
+  const items = [item('submitted', at(0, 23), { status: 'done' }), item('paper', at(0, 23)), item('quiz', at(0, 20), { isTest: true })]
+  assert.deepEqual(blockingItems(items, settings, {}, NOW).map((i) => i.id), ['paper', 'quiz'])
+  assert.deepEqual(blockingItems(items, settings, { paper: '2026-11-18' }, NOW).map((i) => i.id), ['quiz'])
+  // "I studied" on a test only counts for the day it was ticked.
+  assert.ok(isDone(items[2], { quiz: '2026-11-18' }, NOW))
+  assert.ok(!isDone(items[2], { quiz: '2026-11-17' }, NOW))
+  assert.deepEqual(blockingItems(items, { ...settings, includeTests: false }, { paper: '2026-11-18' }, NOW), [])
+})
+
+test('lock hours, including ranges that cross midnight', () => {
+  assert.ok(withinHours(null, NOW))
+  assert.ok(withinHours({ start: '14:00', end: '22:00' }, NOW))
+  assert.ok(!withinHours({ start: '16:00', end: '22:00' }, NOW))
+  assert.ok(withinHours({ start: '20:00', end: '16:00' }, NOW))
+  assert.ok(!withinHours({ start: '20:00', end: '07:00' }, NOW))
+})
+
+test('lock state says why', () => {
+  const items = [item('tonight', at(0, 23))]
+  const base = { items, settings, manualDone: {}, breakState: null, now: NOW }
+  assert.equal(lockState(base).reason, 'locked')
+  assert.equal(lockState(base).locked, true)
+  assert.equal(lockState({ ...base, settings: { ...settings, lockEnabled: false } }).reason, 'off')
+  assert.equal(lockState({ ...base, items: [] }).reason, 'clear')
+  assert.equal(lockState({ ...base, settings: { ...settings, hours: { start: '18:00', end: '22:00' } } }).reason, 'outside-hours')
+  const onBreak = lockState({ ...base, breakState: { until: NOW.getTime() + 60_000 } })
+  assert.equal(onBreak.reason, 'break')
+  assert.equal(onBreak.locked, false)
+  assert.equal(lockState({ ...base, breakState: { until: NOW.getTime() - 1 } }).reason, 'locked') // break ran out
+})
+
+test('breaks are limited per day and reset the next day', () => {
+  let state = null
+  for (let i = 0; i < 3; i++) {
+    state = takeBreak(state, settings, NOW)
+    assert.equal(state.used, i + 1)
+  }
+  assert.equal(state.until, NOW.getTime() + 10 * 60_000)
+  assert.equal(breaksLeft(state, settings, NOW), 0)
+  assert.equal(takeBreak(state, settings, NOW), null)
+  const tomorrow = new Date(2026, 10, 19, 9, 0)
+  assert.equal(breaksLeft(state, settings, tomorrow), 3)
+  assert.equal(takeBreak(state, settings, tomorrow).used, 1)
+})
+
+test('cleans up sites the student types', () => {
+  assert.equal(cleanSite('https://www.YouTube.com/feed/subscriptions'), 'youtube.com')
+  assert.equal(cleanSite(' reddit.com '), 'reddit.com')
+  assert.equal(cleanSite('old.reddit.com/r/all'), 'old.reddit.com')
+  for (const bad of ['', 'youtube', 'not a site', 'http://', 'a b.com']) assert.equal(cleanSite(bad), null)
+})
+
+test('blocking rules exist only while locked and send sites to the blocked page', () => {
+  assert.deepEqual(blockRules(['youtube.com'], false), [])
+  const rules = blockRules(['youtube.com', 'reddit.com'], true)
+  assert.deepEqual(rules.map((r) => r.id), [1, 2])
+  assert.deepEqual(rules[0].condition, { requestDomains: ['youtube.com'], resourceTypes: ['main_frame'] })
+  assert.equal(rules[1].action.redirect.extensionPath, '/src/blocked/blocked.html?site=reddit.com')
+})
+
+test('groups items by when they are due', () => {
+  assert.equal(groupOf(item('a', at(-1, 9)), NOW), 'Overdue')
+  assert.equal(groupOf(item('a', at(-1, 9), { status: 'done' }), NOW), 'Today') // finished work is never "overdue"
+  assert.equal(groupOf(item('a', at(0, 23)), NOW), 'Today')
+  assert.equal(groupOf(item('a', at(1, 9)), NOW), 'Tomorrow')
+  assert.equal(groupOf(item('a', at(4, 9)), NOW), 'This week')
+  assert.equal(groupOf(item('a', at(9, 9)), NOW), 'Later')
+  assert.equal(groupOf(item('a', null), NOW), 'No due date')
+})
+
+test('settings from an older version get the new defaults', () => {
+  const merged = withDefaults({ window: '24h', notify: { dailyAt: null } })
+  assert.equal(merged.window, '24h')
+  assert.equal(merged.notify.dailyAt, null)
+  assert.deepEqual(merged.notify.hoursBefore, [24, 2])
+  assert.ok(merged.sites.includes('youtube.com'))
+})

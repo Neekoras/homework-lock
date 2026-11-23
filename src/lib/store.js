@@ -1,0 +1,46 @@
+// Everything the extension remembers lives in chrome.storage.local under these keys.
+//
+//   canvas      { baseUrl, name, shortName, avatarUrl, token? }  the connected school, or absent
+//   settings    see DEFAULT_SETTINGS in lock.js
+//   items       work fetched from Canvas
+//   fetchedAt   when items were last fetched (ms)
+//   lastError   the last refresh error, shown in the UI: { message, kind }
+//   manualDone  { [itemId]: 'YYYY-MM-DD' }  items the student ticked off by hand
+//   breakState  { day, used, until }
+//   sent        { [reminderKey]: sentAtMs }
+//   notifUrls   { [reminderKey]: url }  where clicking a notification goes
+
+import { lockState, withDefaults, breaksLeft } from './lock.js'
+
+export async function readAll() {
+  const raw = await chrome.storage.local.get(null)
+  return { ...raw, settings: withDefaults(raw.settings), items: raw.items ?? [], manualDone: raw.manualDone ?? {} }
+}
+
+export const write = (patch) => chrome.storage.local.set(patch)
+
+/** What the pages render: stored data plus the lock decision for right now. */
+export function viewOf(state, now = new Date()) {
+  const lock = lockState({
+    items: state.items,
+    settings: state.settings,
+    manualDone: state.manualDone,
+    breakState: state.breakState,
+    now,
+  })
+  return {
+    connected: Boolean(state.canvas),
+    canvas: state.canvas ? { baseUrl: state.canvas.baseUrl, name: state.canvas.name, shortName: state.canvas.shortName } : null,
+    settings: state.settings,
+    items: state.items,
+    manualDone: state.manualDone,
+    fetchedAt: state.fetchedAt ?? null,
+    lastError: state.lastError ?? null,
+    lock,
+    breaksLeft: breaksLeft(state.breakState, state.settings, now),
+  }
+}
+
+/** Host-permission patterns: the Canvas site, and each blocked site with its subdomains. */
+export const canvasOrigin = (baseUrl) => `${baseUrl}/*`
+export const siteOrigins = (sites) => sites.map((site) => `*://*.${site}/*`)

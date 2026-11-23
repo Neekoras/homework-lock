@@ -1,0 +1,47 @@
+body {
+  width: 380px;
+  background: var(--surface);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 10px;
+}
+
+header h1 {
+  font-size: 18px;
+}
+
+.scroll {
+  max-height: 420px;
+  overflow-y: auto;
+  padding-bottom: 6px;
+}
+
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.welcome {
+  padding: 18px 14px 20px;
+  display: grid;
+  gap: 10px;
+}
+
+.welcome h1 {
+  font-size: 20px;
+}
+
+.more {
+  padding: 2px 14px 8px;
+  font-size: 12px;
+}

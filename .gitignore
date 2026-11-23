@@ -1,17 +1,8 @@
-# Python
-__pycache__/
-*.pyc
-.venv/
-.pytest_cache/
-
-# Rewind local data (database, uploads)
-backend/data/
-
-# Frontend
-frontend/node_modules/
-frontend/dist/
-
+node_modules/
 .DS_Store
-
-# Local launch config (machine-specific paths)
+# Local data from the previous project in this folder (never committed)
+archive/
+# Build output for the Chrome Web Store zip and e2e runs
+dist/
+.e2e/
 .claude/
