@@ -325,6 +325,34 @@ try {
     assert.ok(shown.some((k) => k.startsWith('test:')), `notifications were ${shown}`)
   })
 
+  await step('a personal task can repeat every week, and ticking it moves it to next week', async () => {
+    await dash.reload()
+    await dash.getByRole('tab', { name: 'To do' }).click()
+    await dash.getByRole('button', { name: '+ New task' }).click()
+    await dash.getByLabel('Task title').fill('Do the dishes')
+    await dash.getByLabel('Repeats').selectOption('weekly')
+    await dash.getByRole('button', { name: 'Save task' }).click()
+    await dash.getByText('Pick the first date and time for a repeating task.').waitFor()
+    const first = new Date(Date.now() + 3 * 86_400_000)
+    first.setHours(17, 0, 0, 0)
+    const local = new Date(first.getTime() - first.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+    await dash.getByLabel('Due date').fill(local)
+    await dash.getByRole('button', { name: 'Save task' }).click()
+    const row = dash.locator('section.todo-card ol.todo > li', { hasText: 'Do the dishes' })
+    await row.getByText('Every week').waitFor()
+    await dash.getByLabel('Courses', { exact: true }).getByRole('button', { name: /Personal.*1 to do/ }).waitFor()
+    await dash.screenshot({ path: path.join(shots, '11-personal-task.png'), fullPage: true })
+    await row.getByRole('checkbox').check()
+    await dash.waitForFunction(async (was) => {
+      const { customTasks } = await chrome.storage.local.get('customTasks')
+      const task = customTasks?.find((t) => t.title === 'Do the dishes')
+      return task && new Date(task.dueAt).getTime() === was + 7 * 86_400_000
+    }, first.getTime())
+    await row.waitFor() // still on the list, for next week
+    await row.getByRole('button', { name: 'Delete Do the dishes' }).click()
+    await row.waitFor({ state: 'detached' })
+  })
+
   await step('turning blocking off unblocks; disconnecting clears the data', async () => {
     await dash.reload()
     await dash.getByRole('tab', { name: 'Settings' }).click()

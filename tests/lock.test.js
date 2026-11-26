@@ -4,6 +4,8 @@ import {
   blockRules, blockedPageUrl, returnUrl, blockingItems, breaksLeft, cleanSite, courseSummaries, current, diffItems, estimate, groupOf, importance, isDone, lockState, logFocus, passesToday, pauseWait, pruneFresh, ranked,
   recordFocusHistory, startFocus, takeBreak, takePass, tonightPlan, weekFocusSeries, weeklySchedule, whyImportant, withDefaults, withinHours,
   byUrgency,
+  nextOccurrence,
+  rollTask,
   urgency,
 } from '../src/lib/lock.js'
 
@@ -337,4 +339,30 @@ test('byUrgency puts the reddest work first and leaves out finished work', () =>
     { id: 'handed-in', dueAt: at(3), points: 10, status: 'done' },
   ]
   assert.deepEqual(byUrgency(items, {}, now).map((i) => i.id), ['late', 'soon-small', 'far-big'])
+})
+
+test('a repeating task comes round on the next day or week after now, at the same time of day', () => {
+  const first = new Date(2026, 2, 2, 17, 0) // Monday 5pm
+  const now = new Date(2026, 2, 2, 18, 0)
+  assert.equal(new Date(nextOccurrence(first.toISOString(), 'weekly', now)).getTime(), new Date(2026, 2, 9, 17, 0).getTime())
+  assert.equal(new Date(nextOccurrence(first.toISOString(), 'daily', now)).getTime(), new Date(2026, 2, 3, 17, 0).getTime())
+  // Left undone for three weeks, it skips the missed ones rather than piling up.
+  const later = new Date(2026, 2, 24, 9, 0)
+  assert.equal(new Date(nextOccurrence(first.toISOString(), 'weekly', later)).getTime(), new Date(2026, 2, 30, 17, 0).getTime())
+  // Done early, it still moves on to the following one.
+  const early = new Date(2026, 2, 2, 12, 0)
+  assert.equal(new Date(nextOccurrence(first.toISOString(), 'weekly', early)).getTime(), new Date(2026, 2, 9, 17, 0).getTime())
+})
+
+test('ticking a repeating task moves it on; a one-off task is left for the done mark', () => {
+  const now = new Date(2026, 2, 2, 18, 0)
+  const tasks = [
+    { id: 'dishes', title: 'Do the dishes', dueAt: new Date(2026, 2, 2, 17, 0).toISOString(), repeat: 'weekly' },
+    { id: 'once', title: 'Buy a calculator', dueAt: new Date(2026, 2, 3, 17, 0).toISOString(), repeat: null },
+  ]
+  const rolled = rollTask(tasks, 'dishes', now)
+  assert.equal(new Date(rolled[0].dueAt).getTime(), new Date(2026, 2, 9, 17, 0).getTime())
+  assert.equal(rolled[1], tasks[1])
+  assert.equal(rollTask(tasks, 'once', now), null)
+  assert.equal(rollTask(tasks, 'missing', now), null)
 })

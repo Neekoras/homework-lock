@@ -11,6 +11,8 @@ import {
   recordFocusHistory,
   startFocus,
   takeBreak,
+  REPEATS,
+  rollTask,
   takePass,
   withDefaults, blockedPageUrl } from './lib/lock.js'
 import { dueReminders, freshNotices, pruneSent } from './lib/notify.js'
@@ -267,9 +269,11 @@ const handlers = {
     return viewOf(await readAll())
   },
 
-  async 'add-task'({ title, course, dueAt, isTest, estimateMinutes }) {
+  async 'add-task'({ title, course, dueAt, isTest, estimateMinutes, repeat }) {
     const cleanTitle = (title ?? '').trim()
     if (!cleanTitle) return { ...(viewOf(await readAll())), error: 'Enter a task title.' }
+    const repeats = REPEATS[repeat] ? repeat : null
+    if (repeats && !dueAt) return { ...(viewOf(await readAll())), error: 'A repeating task needs a first date and time.' }
     const state = await readAll()
     const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const task = {
@@ -281,6 +285,7 @@ const handlers = {
       isCustom: true,
       course: (course ?? '').trim() || 'Personal',
       dueAt: dueAt || null,
+      repeat: repeats,
       points: null,
       url: null,
       status: 'todo',
@@ -304,7 +309,14 @@ const handlers = {
 
   /** Tick something off by hand: paper homework, or "I studied" for a test (which lasts the day). */
   async 'mark-done'({ id, done }) {
-    const { manualDone = {} } = await chrome.storage.local.get('manualDone')
+    const { manualDone = {}, customTasks = [] } = await chrome.storage.local.get(['manualDone', 'customTasks'])
+    // A repeating task doesn't stay done: ticking it moves it to the next time it comes round.
+    const rolled = done ? rollTask(customTasks, id, new Date()) : null
+    if (rolled) {
+      await write({ customTasks: rolled })
+      await apply()
+      return viewOf(await readAll())
+    }
     if (done) manualDone[id] = dayKey(new Date())
     else delete manualDone[id]
     await write({ manualDone })
