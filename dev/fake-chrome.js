@@ -121,6 +121,7 @@ export async function send(type, payload = {}) {
         isCustom: true,
         course: (payload.course ?? '').trim() || 'Personal',
         dueAt: payload.dueAt || null,
+        repeat: payload.repeat || null,
         points: null,
         url: null,
         status: 'todo',

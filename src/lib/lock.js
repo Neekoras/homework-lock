@@ -242,6 +242,31 @@ export function whyImportant(item, now) {
 }
 
 /** A test or quiz whose time has passed. Unlike late homework, it can't be done any more. */
+export const REPEATS = { daily: 'Every day', weekly: 'Every week' }
+
+/**
+ * When a repeating task comes round next: the first time after `now` that falls on its schedule.
+ * Steps by calendar days, so "5pm every week" stays at 5pm across a clock change.
+ */
+export function nextOccurrence(dueAt, repeat, now) {
+  const step = repeat === 'daily' ? 1 : repeat === 'weekly' ? 7 : 0
+  if (!step || !dueAt) return dueAt ?? null
+  const next = new Date(dueAt)
+  do next.setDate(next.getDate() + step)
+  while (next.getTime() <= now.getTime())
+  return next.toISOString()
+}
+
+/**
+ * Tick off a personal task that repeats: instead of staying done, it moves to its next time.
+ * Returns the new task list, or null if the task isn't a repeating one.
+ */
+export function rollTask(customTasks, id, now) {
+  const task = customTasks.find((t) => t.id === id)
+  if (!task?.repeat || !REPEATS[task.repeat] || !task.dueAt) return null
+  return customTasks.map((t) => (t.id === id ? { ...t, dueAt: nextOccurrence(t.dueAt, t.repeat, now) } : t))
+}
+
 export function hasPassed(item, now) {
   return Boolean(item.isTest && item.dueAt && new Date(item.dueAt).getTime() < now.getTime())
 }

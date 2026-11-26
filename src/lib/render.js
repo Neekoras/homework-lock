@@ -1,7 +1,7 @@
 // Shared UI builders for the popup, dashboard, and blocked page.
 // All text from Canvas goes in with textContent, never as HTML.
 
-import { ESTIMATE_CHOICES, GROUPS, byUrgency, estimate, groupOf, isDone, ranked, urgency, whyImportant } from './lock.js'
+import { ESTIMATE_CHOICES, GROUPS, REPEATS, byUrgency, estimate, groupOf, isDone, ranked, urgency, whyImportant } from './lock.js'
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag)
@@ -80,7 +80,7 @@ function metaNode(item, extra = []) {
       ),
     )
   }
-  const tail = [item.isCustom ? null : item.typeLabel, item.points ? `${item.points} pts` : null, ...extra].filter(Boolean).join(' · ')
+  const tail = [item.isCustom ? null : item.typeLabel, item.repeat ? REPEATS[item.repeat] : null, item.points ? `${item.points} pts` : null, ...extra].filter(Boolean).join(' · ')
   if (tail) parts.push(el('span', { class: 'meta-tail', text: tail }))
   return el('span', { class: 'meta-row' }, parts)
 }
@@ -164,7 +164,7 @@ function checkbox(item, view, done, onToggle) {
     disabled: inCanvas,
     'aria-label': `${item.isTest ? 'Studied for' : 'Done'}: ${item.title}`,
     title: inCanvas ? 'Submitted in Canvas' : item.isTest ? 'Tick when you’ve studied for it today' : 'Tick if you finished it another way (on paper, for example)',
-    onchange: (e) => onToggle(item, e.target.checked),
+    onchange: (e) => onToggle(item, e.target.checked, e.target),
   })
 }
 

@@ -1,9 +1,10 @@
 import { hasOrigins, onChange, requestOrigins, send } from '../lib/bridge.js'
-import { ESTIMATE_CHOICES, SITE_PRESETS, cleanSite } from '../lib/lock.js'
+import { ESTIMATE_CHOICES, REPEATS, SITE_PRESETS, cleanSite, groupOf, isDone } from '../lib/lock.js'
 import {
   applyTheme,
   courseColor,
   doneList,
+  dueLabel,
   el,
   firstName,
   focusControl,
@@ -19,6 +20,8 @@ import { canvasOrigin, siteOrigins } from '../lib/store.js'
 const app = document.getElementById('app')
 let savedFlash = null
 let showAddTask = false
+let animateNext = true // play the entrance once per page load or tab change, not on every redraw
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
 let showDoneToday = false
 let courseFilter = 'all'
 let upcomingMode = 'days' // 'days' | 'course'
@@ -55,7 +58,10 @@ async function render(view) {
   // Don't redraw under someone typing in a settings or add-task field.
   const active = document.activeElement
   if (active && app.contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && active.type !== 'checkbox' && !view.forceRender) return
-  app.replaceChildren(view.connected ? await dashboard(view) : connect(view))
+  const page = view.connected ? await dashboard(view) : connect(view)
+  app.classList.toggle('enter', animateNext)
+  animateNext = false
+  app.replaceChildren(page)
 }
 
 // ---- connecting -------------------------------------------------------------
@@ -134,6 +140,7 @@ async function dashboard(view) {
     },
   })
   const pick = (name) => () => {
+    animateNext = tab !== name
     tab = name
     history.replaceState(null, '', name === 'overview' ? '#' : `#${name}`)
     render({ ...view, forceRender: true })
@@ -180,7 +187,7 @@ async function dashboard(view) {
 
 function addTaskPanel(view, rerender) {
   if (!showAddTask) return null
-  const title = el('input', { type: 'text', placeholder: 'e.g. Finish biology study guide', 'aria-label': 'Task title' })
+  const title = el('input', { type: 'text', placeholder: 'e.g. Do the dishes', 'aria-label': 'Task title' })
   const courseNames = [...new Set(view.courses.filter((c) => !c.muted).map((c) => c.name))]
   const course = el('input', { type: 'text', list: 'course-options', placeholder: 'Personal', 'aria-label': 'Course or category' })
   const datalist = el('datalist', { id: 'course-options' }, courseNames.map((n) => el('option', { value: n })))
@@ -190,8 +197,9 @@ function addTaskPanel(view, rerender) {
     { 'aria-label': 'Estimated time' },
     ESTIMATE_CHOICES.map((m) => el('option', { value: m, selected: m === 30, text: minutesLabel(m) })),
   )
+  const repeat = el('select', { 'aria-label': 'Repeats' }, el('option', { value: '', text: 'Doesn’t repeat' }), Object.entries(REPEATS).map(([value, text]) => el('option', { value, text })))
   const isTest = el('input', { type: 'checkbox' })
-  const err = el('span', { class: 'error' })
+  const err = el('span', { class: 'error', role: 'alert' })
 
   return el(
     'form',
@@ -201,9 +209,10 @@ function addTaskPanel(view, rerender) {
       onsubmit: async (e) => {
         e.preventDefault()
         if (!title.value.trim()) return void (err.textContent = 'Enter a task title.')
+        if (repeat.value && !due.value) return void (err.textContent = 'Pick the first date and time for a repeating task.')
         const dueIso = due.value ? new Date(due.value).toISOString() : null
         showAddTask = false
-        rerender(await send('add-task', { title: title.value.trim(), course: course.value.trim(), dueAt: dueIso, isTest: isTest.checked, estimateMinutes: Number(est.value) }))
+        rerender(await send('add-task', { title: title.value.trim(), course: course.value.trim(), dueAt: dueIso, isTest: isTest.checked, estimateMinutes: Number(est.value), repeat: repeat.value || null }))
       },
     },
     datalist,
@@ -211,8 +220,9 @@ function addTaskPanel(view, rerender) {
       'div',
       { class: 'add-task-grid' },
       el('label', { class: 'field' }, el('span', { text: 'Task' }), title),
-      el('label', { class: 'field' }, el('span', { text: 'Course' }), course),
-      el('label', { class: 'field' }, el('span', { text: 'Due (optional)' }), due),
+      el('label', { class: 'field' }, el('span', { text: 'Class (optional)' }), course),
+      el('label', { class: 'field' }, el('span', { text: 'When (optional)' }), due),
+      el('label', { class: 'field' }, el('span', { text: 'Repeats' }), repeat),
       el('label', { class: 'field' }, el('span', { text: 'Estimate' }), est),
     ),
     el(
@@ -226,7 +236,15 @@ function addTaskPanel(view, rerender) {
 
 function overview(view) {
   const rerender = (next) => render({ ...next, forceRender: true })
-  const toggle = async (item, done) => rerender(await send('mark-done', { id: item.id, done }))
+  const toggle = async (item, done, box) => {
+    // Let the row finish its goodbye before the list redraws without it.
+    const row = done ? box?.closest('ol.todo > li') : null
+    if (row && !calm.matches) {
+      row.classList.add('leaving')
+      await new Promise((r) => setTimeout(r, 260))
+    }
+    rerender(await send('mark-done', { id: item.id, done }))
+  }
   const del = async (item) => rerender(await send('delete-task', { id: item.id }))
   const courses = (view.courses ?? []).filter((c) => !c.muted)
   if (courseFilter !== 'all' && !courses.some((c) => c.name === courseFilter)) courseFilter = 'all'
@@ -236,52 +254,88 @@ function overview(view) {
 
   return el(
     'div',
-    { class: 'todo-page' },
+    {},
     addTaskPanel(view, rerender),
-    progressCard(view, courses),
     el(
-      'section',
-      { class: 'card todo-card', 'aria-label': 'To do' },
+      'div',
+      { class: 'layout' },
       el(
-        'div',
-        { class: 'todo-head' },
-        el('h2', { text: todo.total ? `${todo.total} thing${todo.total === 1 ? '' : 's'} to do` : 'To do' }),
-        anyNew
-          ? el('button', { class: 'linklike', text: 'Got it', title: 'Clear the New and Date changed tags', onclick: async () => rerender(await send('clear-fresh')) })
-          : el('span', { class: 'urgency-key', 'aria-hidden': 'true' }, 'Later', el('span', { class: 'urgency-scale' }), 'Now'),
-      ),
-      todo.shown ? todo.node : el('p', { class: 'empty', text: courseFilter === 'all' ? 'Nothing left to do. Nice.' : `Nothing due for ${courseFilter}.` }),
-      view.doneToday?.length
-        ? el(
-            'div',
-            {},
-            el(
-              'button',
-              {
-                class: 'done-toggle',
-                'aria-expanded': String(showDoneToday),
-                onclick: () => {
-                  showDoneToday = !showDoneToday
-                  render({ ...view, forceRender: true })
+        'section',
+        { class: 'card todo-card', 'aria-label': 'To do' },
+        el(
+          'div',
+          { class: 'todo-head' },
+          el('h2', { text: todo.total ? `${todo.total} thing${todo.total === 1 ? '' : 's'} to do` : 'To do' }),
+          anyNew
+            ? el('button', { class: 'linklike', text: 'Got it', title: 'Clear the New and Date changed tags', onclick: async () => rerender(await send('clear-fresh')) })
+            : el('span', { class: 'urgency-key', 'aria-hidden': 'true' }, 'Later', el('span', { class: 'urgency-scale' }), 'Now'),
+        ),
+        todo.shown ? todo.node : el('p', { class: 'empty', text: courseFilter === 'all' ? 'Nothing left to do. Nice.' : `Nothing due for ${courseFilter}.` }),
+        view.doneToday?.length
+          ? el(
+              'div',
+              {},
+              el(
+                'button',
+                {
+                  class: 'done-toggle',
+                  'aria-expanded': String(showDoneToday),
+                  onclick: () => {
+                    showDoneToday = !showDoneToday
+                    render({ ...view, forceRender: true })
+                  },
                 },
-              },
-              el('span', { text: `Done today (${view.doneToday.length})` }),
-              el('span', { text: showDoneToday ? 'Hide' : 'Show' }),
-            ),
-            showDoneToday ? doneList(view.doneToday, { view, onToggle: toggle, onDelete: del }) : null,
-          )
-        : null,
-    ),
-    el(
-      'section',
-      { class: 'card todo-focus', 'aria-label': 'Focus' },
-      el(
-        'div',
-        { class: 'todo-focus-status' },
-        strip(view),
-        view.lock.reason === 'break' ? el('button', { class: 'linklike', text: 'End break', onclick: async () => rerender(await send('end-break')) }) : null,
+                el('span', { text: `Done today (${view.doneToday.length})` }),
+                el('span', { text: showDoneToday ? 'Hide' : 'Show' }),
+              ),
+              showDoneToday ? doneList(view.doneToday, { view, onToggle: toggle, onDelete: del }) : null,
+            )
+          : null,
       ),
-      focusControl(view, { send, rerender, compact: true }),
+      el(
+        'aside',
+        { class: 'stack', 'aria-label': 'At a glance' },
+        progressCard(view, courses),
+        el(
+          'section',
+          { class: 'card todo-focus', 'aria-label': 'Focus' },
+          el(
+            'div',
+            { class: 'todo-focus-status' },
+            strip(view),
+            view.lock.reason === 'break' ? el('button', { class: 'linklike', text: 'End break', onclick: async () => rerender(await send('end-break')) }) : null,
+          ),
+          focusControl(view, { send, rerender, compact: true }),
+        ),
+        tonightCard(view),
+      ),
+    ),
+  )
+}
+
+/** Three plain facts about tonight: how long the work is, the next test, and focus so far. */
+function tonightCard(view) {
+  const now = new Date()
+  const nextTest = view.items
+    .filter((i) => i.isTest && i.dueAt && !isDone(i, view.manualDone, now))
+    .sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt))[0]
+  const group = nextTest ? groupOf(nextTest, now) : null
+  const testWhen = nextTest ? [group === 'Today' || group === 'Tomorrow' ? group : null, dueLabel(nextTest, group, now)].filter(Boolean).join(' ') : null
+  const log = view.focusLog
+  const count = view.plan.rows.length
+  const fact = (label, value, note) =>
+    el('div', { class: 'fact' }, el('dt', { text: label }), el('dd', {}, el('strong', { text: value }), note ? el('span', { text: note }) : null))
+
+  return el(
+    'section',
+    { class: 'card tonight-card', 'aria-label': 'Tonight' },
+    el('h2', { text: 'Tonight' }),
+    el(
+      'dl',
+      { class: 'facts' },
+      fact('Work due by tomorrow', count ? `About ${minutesLabel(view.plan.minutes)}` : 'None', count ? `${count} thing${count === 1 ? '' : 's'}` : null),
+      fact('Next test', nextTest ? nextTest.title : 'None coming up', testWhen),
+      fact('Focused today', log.minutes ? minutesLabel(log.minutes) : 'Not yet', log.sessions ? `${log.sessions} session${log.sessions === 1 ? '' : 's'}` : null),
     ),
   )
 }
@@ -305,7 +359,7 @@ function ring(radius, share, color, label) {
     title,
     svg('circle', { class: 'ring-track', cx: 90, cy: 90, r: radius }),
     share > 0
-      ? svg('circle', { class: 'ring-done', cx: 90, cy: 90, r: radius, stroke: color, 'stroke-dasharray': `${(around * share).toFixed(1)} ${around.toFixed(1)}`, transform: 'rotate(-90 90 90)' })
+      ? svg('circle', { class: 'ring-done', cx: 90, cy: 90, r: radius, stroke: color, pathLength: 100, style: `--len:${(share * 100).toFixed(1)}`, 'stroke-dasharray': `${(share * 100).toFixed(1)} 100`, transform: 'rotate(-90 90 90)' })
       : document.createComment(''),
   )
 }
