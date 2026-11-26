@@ -1,5 +1,11 @@
 // Deciding whether distracting sites are blocked right now, and why. Pure functions: no Chrome APIs.
 
+export const SITE_PRESETS = {
+  Social: ['instagram.com', 'tiktok.com', 'x.com', 'twitter.com', 'reddit.com', 'threads.net'],
+  Video: ['youtube.com', 'twitch.tv', 'netflix.com', 'hulu.com'],
+  Gaming: ['discord.com', 'store.steampowered.com', 'roblox.com', 'chess.com'],
+}
+
 export const DEFAULT_SETTINGS = {
   lockEnabled: true,
   // Work due within this window keeps sites blocked: 'today' (until midnight), '24h' or '48h'.
@@ -9,6 +15,8 @@ export const DEFAULT_SETTINGS = {
   // Only lock during these hours (24h clock, local time). null = all day.
   hours: null,
   sites: ['youtube.com', 'instagram.com', 'tiktok.com', 'x.com', 'twitter.com', 'reddit.com', 'twitch.tv', 'netflix.com'],
+  // Courses excluded from blocking and default views (e.g. "Homeroom").
+  mutedCourses: [],
   // What a blocked site shows while work is due: 'pause' (a wait that doubles each time it's used that day,
   // then the site opens for a few minutes) or 'block' (a wall until the work is done, with limited breaks).
   // Focus time is always a wall.
@@ -20,6 +28,9 @@ export const DEFAULT_SETTINGS = {
   // A focus session blocks the sites for this long, then gives a break of this long.
   focusMinutes: 25,
   focusBreakMinutes: 5,
+  focusSound: true,
+  theme: 'system', // 'system' | 'light' | 'dark'
+  syncEnabled: true,
   notify: {
     enabled: true,
     // Tell me when a teacher posts something new or moves a due date.
@@ -33,7 +44,13 @@ export const DEFAULT_SETTINGS = {
 
 export function withDefaults(settings) {
   const s = settings ?? {}
-  return { ...DEFAULT_SETTINGS, ...s, notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}) } }
+  return {
+    ...DEFAULT_SETTINGS,
+    ...s,
+    mutedCourses: Array.isArray(s.mutedCourses) ? s.mutedCourses : DEFAULT_SETTINGS.mutedCourses,
+    sites: Array.isArray(s.sites) ? s.sites : DEFAULT_SETTINGS.sites,
+    notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}) },
+  }
 }
 
 export function dayKey(date) {
@@ -42,6 +59,16 @@ export function dayKey(date) {
 }
 
 const endOfDay = (now) => new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
+
+export function isMutedCourse(item, settings) {
+  const muted = settings?.mutedCourses
+  return Boolean(item?.course && Array.isArray(muted) && muted.includes(item.course))
+}
+
+/** Items that aren't in a muted course. */
+export function activeItems(items, settings) {
+  return (items ?? []).filter((item) => !isMutedCourse(item, settings))
+}
 
 /** Is the item finished, either in Canvas or because the student marked it done? Marks on tests last one day. */
 export function isDone(item, manualDone, now) {
@@ -60,6 +87,7 @@ export function blockingItems(items, settings, manualDone, now) {
         ? now.getTime() + 24 * 3_600_000
         : endOfDay(now).getTime()
   return items.filter((item) => {
+    if (isMutedCourse(item, settings)) return false
     if (!item.dueAt || isDone(item, manualDone, now)) return false
     if (item.isTest && !settings.includeTests) return false
     const due = new Date(item.dueAt).getTime()
@@ -86,7 +114,7 @@ export function withinHours(hours, now) {
  * A focus session comes first: it blocks no matter what is due, and the break
  * after it unblocks no matter what is due. Otherwise the due-work rules apply.
  *
- * @returns {{ locked: boolean, reason: 'focus'|'rest'|'off'|'clear'|'outside-hours'|'break'|'locked', blocking: object[], breakUntil: number|null, focusUntil: number|null, restUntil: number|null }}
+ * @returns {{ locked: boolean, reason: 'focus'|'rest'|'off'|'clear'|'outside-hours'|'break'|'locked'|'pass', blocking: object[], breakUntil: number|null, focusUntil: number|null, restUntil: number|null, passUntil: number|null, focusTask: string|null }}
  */
 export function lockState({ items, settings, manualDone, breakState, focus, pass, now }) {
   const t = now.getTime()
@@ -104,7 +132,16 @@ export function lockState({ items, settings, manualDone, breakState, focus, pass
   // In pause style, waiting out the pause opens the sites for a few minutes.
   const passUntil = settings.blockStyle === 'pause' && pass?.until > t ? pass.until : null
   if (reason === 'locked' && passUntil) reason = 'pass'
-  return { locked: reason === 'locked' || reason === 'focus', reason, blocking, breakUntil, focusUntil, restUntil, passUntil }
+  return {
+    locked: reason === 'locked' || reason === 'focus',
+    reason,
+    blocking,
+    breakUntil,
+    focusUntil,
+    restUntil,
+    passUntil,
+    focusTask: focusUntil ? focus?.taskTitle ?? null : null,
+  }
 }
 
 /** The student waited out the pause: open the sites for a few minutes, and count it. */
@@ -128,16 +165,50 @@ export function passesToday(pass, now) {
 }
 
 /** A new focus session: sites blocked until `until`, then a break until `breakUntil`. */
-export function startFocus(settings, now, minutes = settings.focusMinutes) {
+export function startFocus(settings, now, minutes = settings.focusMinutes, task = null) {
   const length = Math.max(1, Math.min(180, Math.round(minutes)))
   const until = now.getTime() + length * 60_000
-  return { startedAt: now.getTime(), minutes: length, until, breakUntil: until + settings.focusBreakMinutes * 60_000 }
+  return {
+    startedAt: now.getTime(),
+    minutes: length,
+    until,
+    breakUntil: until + settings.focusBreakMinutes * 60_000,
+    ...(task?.id ? { taskId: task.id } : {}),
+    ...(task?.title ? { taskTitle: task.title } : {}),
+  }
 }
 
 /** Add a finished session to today's tally. */
 export function logFocus(log, focus, now) {
   const today = log?.day === dayKey(now) ? log : { day: dayKey(now), sessions: 0, minutes: 0 }
   return { day: today.day, sessions: today.sessions + 1, minutes: today.minutes + focus.minutes }
+}
+
+/** Record a finished session into a rolling 14-day history map. */
+export function recordFocusHistory(history, focus, now) {
+  const today = dayKey(now)
+  const cutoff = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 13))
+  const next = Object.fromEntries(Object.entries(history ?? {}).filter(([d]) => d >= cutoff))
+  const prev = next[today] ?? { sessions: 0, minutes: 0 }
+  next[today] = { sessions: prev.sessions + 1, minutes: prev.minutes + focus.minutes }
+  return next
+}
+
+/** Build the last 7 days of focus minutes (oldest to newest) for charts. */
+export function weekFocusSeries(history, now) {
+  const out = []
+  for (let offset = 6; offset >= 0; offset--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset)
+    const key = dayKey(d)
+    const entry = history?.[key] ?? { sessions: 0, minutes: 0 }
+    out.push({
+      day: key,
+      label: offset === 0 ? 'Today' : d.toLocaleDateString([], { weekday: 'short' }),
+      sessions: entry.sessions ?? 0,
+      minutes: entry.minutes ?? 0,
+    })
+  }
+  return out
 }
 
 // ---- what to work on first ---------------------------------------------------
@@ -170,7 +241,6 @@ export function whyImportant(item, now) {
   return `In ${Math.round(hours / 24)} days`
 }
 
-/** Open items, most important first. */
 /** A test or quiz whose time has passed. Unlike late homework, it can't be done any more. */
 export function hasPassed(item, now) {
   return Boolean(item.isTest && item.dueAt && new Date(item.dueAt).getTime() < now.getTime())
@@ -230,14 +300,43 @@ export function cleanSite(raw) {
 }
 
 /** declarativeNetRequest rules that send blocked sites to the extension's own page. */
-export function blockRules(sites, locked) {
+/**
+ * One redirect rule per site. The address that was being opened is carried along after the "#",
+ * so the blocked page can send the student on to that exact page (a video, a post) rather than the home page.
+ * @param {string} page  full address of the blocked page (chrome-extension://…/blocked.html)
+ */
+export function blockRules(sites, locked, page) {
   if (!locked) return []
   return sites.map((site, i) => ({
     id: i + 1,
     priority: 1,
-    action: { type: 'redirect', redirect: { extensionPath: `/src/blocked/blocked.html?site=${encodeURIComponent(site)}` } },
-    condition: { requestDomains: [site], resourceTypes: ['main_frame'] },
+    action: { type: 'redirect', redirect: { regexSubstitution: `${page}?site=${encodeURIComponent(site)}#\\0` } },
+    condition: { regexFilter: `^https?://([^/?#]*\\.)?${site.replace(/[.\\-]/g, '\\$&')}(:\\d+)?([/?#].*)?$`, resourceTypes: ['main_frame'] },
   }))
+}
+
+/** Where the blocked page should link to: the full address being blocked. */
+export function blockedPageUrl(page, site, url) {
+  return `${page}?site=${encodeURIComponent(site)}${url ? `#${url}` : ''}`
+}
+
+/**
+ * The page the student was trying to open, if it really is a page on the blocked site.
+ * This comes from the address bar, so anything else (another site, a script address) is refused.
+ */
+export function returnUrl(raw, site) {
+  if (!raw || !site) return null
+  let url
+  try {
+    url = new URL(raw)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  const host = url.hostname.toLowerCase()
+  if (host !== site && !host.endsWith(`.${site}`)) return null
+  if (url.username || url.password) return null
+  return url.href
 }
 
 /** Group items for display: Overdue, Today, Tomorrow, This week, Later, No date. */
@@ -278,9 +377,89 @@ export function estimate(item, estimates) {
  */
 export function tonightPlan({ items, manualDone, estimates, settings, now }) {
   const limit = endOfDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)).getTime()
-  const todo = ranked(current(items, now), manualDone, now)
+  const todo = ranked(current(activeItems(items, settings), now), manualDone, now)
     .filter((item) => item.dueAt && new Date(item.dueAt).getTime() <= limit)
     .map((item) => ({ item, minutes: estimate(item, estimates) }))
   const minutes = todo.reduce((sum, row) => sum + row.minutes, 0)
   return { rows: todo, minutes, sessions: Math.ceil(minutes / settings.focusMinutes) }
+}
+
+/** Summarize each course with grades, open/overdue/done counts, and mute state. */
+export function courseSummaries(items, courses, manualDone, settings, now) {
+  const map = new Map()
+  for (const c of courses ?? []) {
+    if (!c?.name) continue
+    map.set(c.name, {
+      id: c.id ?? null,
+      name: c.name,
+      courseCode: c.courseCode ?? null,
+      score: c.score ?? null,
+      grade: c.grade ?? null,
+      open: 0,
+      overdue: 0,
+      done: 0,
+      muted: Boolean(settings?.mutedCourses?.includes(c.name)),
+    })
+  }
+  for (const item of items ?? []) {
+    const name = item.course || 'Personal'
+    if (!map.has(name)) {
+      map.set(name, {
+        id: null,
+        name,
+        courseCode: null,
+        score: null,
+        grade: null,
+        open: 0,
+        overdue: 0,
+        done: 0,
+        muted: Boolean(settings?.mutedCourses?.includes(name)),
+      })
+    }
+    const row = map.get(name)
+    if (isDone(item, manualDone, now)) row.done += 1
+    else {
+      row.open += 1
+      if (groupOf(item, now) === 'Overdue') row.overdue += 1
+    }
+  }
+  return [...map.values()].sort((a, b) => Number(a.muted) - Number(b.muted) || b.overdue - a.overdue || b.open - a.open || a.name.localeCompare(b.name))
+}
+
+/** Group open items into a 7-day rolling schedule + Overdue + Later/Unscheduled. */
+export function weeklySchedule(items, manualDone, estimates, settings, now) {
+  const visible = activeItems(items, settings).filter((i) => !isDone(i, manualDone, now))
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const buckets = new Map()
+  const add = (key, label, item, isOverdue = false) => {
+    if (!buckets.has(key)) buckets.set(key, { key, label, isOverdue, items: [], minutes: 0 })
+    const b = buckets.get(key)
+    const mins = estimate(item, estimates)
+    b.items.push({ item, minutes: mins })
+    b.minutes += mins
+  }
+
+  for (const item of visible) {
+    if (!item.dueAt) {
+      add('no-date', 'No due date', item)
+      continue
+    }
+    const due = new Date(item.dueAt)
+    if (item.status === 'missing' || due < now) {
+      add('overdue', 'Overdue', item, true)
+      continue
+    }
+    const dayOffset = Math.floor((due.getTime() - startOfToday) / 86_400_000)
+    if (dayOffset <= 0) add('day-0', 'Today', item)
+    else if (dayOffset === 1) add('day-1', 'Tomorrow', item)
+    else if (dayOffset < 7) {
+      const label = due.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
+      add(`day-${dayOffset}`, label, item)
+    } else {
+      add('later', 'Later (7+ days)', item)
+    }
+  }
+
+  const order = ['overdue', 'day-0', 'day-1', 'day-2', 'day-3', 'day-4', 'day-5', 'day-6', 'later', 'no-date']
+  return order.filter((k) => buckets.has(k)).map((k) => buckets.get(k))
 }

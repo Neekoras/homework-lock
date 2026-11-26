@@ -1,7 +1,7 @@
-// Building the lists of work that the popup, dashboard and blocked page share.
+// Shared UI builders for the popup, dashboard, and blocked page.
 // All text from Canvas goes in with textContent, never as HTML.
 
-import { GROUPS, groupOf, isDone, ranked, whyImportant } from './lock.js'
+import { ESTIMATE_CHOICES, GROUPS, estimate, groupOf, isDone, ranked, whyImportant } from './lock.js'
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag)
@@ -16,6 +16,48 @@ export function el(tag, attrs = {}, ...children) {
   return node
 }
 
+/** Apply light / dark / system theme to documentElement. */
+export function applyTheme(theme) {
+  const root = document.documentElement
+  if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme)
+  else root.removeAttribute('data-theme')
+}
+
+/** Subtle deterministic course dot color. */
+const COURSE_PALETTE = ['#2563eb', '#0d9488', '#7c3aed', '#d97706', '#db2777', '#059669', '#4f46e5']
+export function courseColor(name) {
+  if (!name) return '#71717a'
+  let hash = 0
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0
+  return COURSE_PALETTE[hash % COURSE_PALETTE.length]
+}
+
+/** Soft two-note chime via Web Audio when a focus timer finishes. */
+export function playChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const playTone = (freq, start, dur) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + start)
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + start)
+      gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + start + 0.03)
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + dur)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(ctx.currentTime + start)
+      osc.stop(ctx.currentTime + start + dur)
+    }
+    playTone(587.33, 0, 0.35)
+    playTone(880, 0.16, 0.5)
+  } catch {
+    // ignore audio restrictions
+  }
+}
+
 export function dueLabel(item, group, now = new Date()) {
   if (!item.dueAt) return ''
   const due = new Date(item.dueAt)
@@ -26,12 +68,43 @@ export function dueLabel(item, group, now = new Date()) {
   return `${day} ${time}`
 }
 
+function metaNode(item, extra = []) {
+  const parts = []
+  if (item.course) {
+    parts.push(
+      el(
+        'span',
+        { class: 'course-chip' },
+        el('span', { class: 'course-dot', style: `background:${courseColor(item.course)}` }),
+        item.course,
+      ),
+    )
+  }
+  const tail = [item.isCustom ? null : item.typeLabel, item.points ? `${item.points} pts` : null, ...extra].filter(Boolean).join(' · ')
+  if (tail) parts.push(el('span', { class: 'meta-tail', text: tail }))
+  return el('span', { class: 'meta-row' }, parts)
+}
+
+function estimateSelect(item, view, onEstimate) {
+  if (!onEstimate) return null
+  const current = estimate(item, view.estimates)
+  const choices = [...new Set([...ESTIMATE_CHOICES, current])].sort((a, b) => a - b)
+  return el(
+    'select',
+    {
+      class: 'estimate-pill',
+      'aria-label': `Time for ${item.title}`,
+      onchange: (e) => onEstimate(item, Number(e.target.value)),
+    },
+    choices.map((m) => el('option', { value: m, selected: m === current, text: minutesLabel(m) })),
+  )
+}
+
 /**
  * A list of work grouped by when it's due.
  * @param {object[]} items
- * @param {{ view: object, onToggle: (item: object, done: boolean) => void, limit?: number, groups?: string[] }} options
  */
-export function workList(items, { view, onToggle, limit = Infinity, groups = GROUPS }) {
+export function workList(items, { view, onToggle, onDelete, onEstimate, limit = Infinity, groups = GROUPS }) {
   const now = new Date()
   const blocking = new Set(view.lock.blocking.map((i) => i.id))
   const frag = document.createDocumentFragment()
@@ -45,15 +118,22 @@ export function workList(items, { view, onToggle, limit = Infinity, groups = GRO
       if (shown >= limit) break
       shown++
       const done = isDone(item, view.manualDone, now)
-      const meta = [item.course, item.typeLabel, item.points ? `${item.points} pts` : null].filter(Boolean).join(' · ')
       const title = titleOf(item, view)
       list.append(
         el(
           'li',
           { class: [group === 'Overdue' && !done ? 'overdue' : '', done ? 'done' : '', blocking.has(item.id) ? 'counts' : ''].join(' ').trim() },
           checkbox(item, view, done, onToggle),
-          el('span', {}, title, el('span', { class: 'meta', text: meta })),
-          el('span', { class: 'due', text: dueLabel(item, group, now) }),
+          el('span', {}, title, metaNode(item)),
+          el(
+            'span',
+            { class: 'due-col' },
+            onEstimate && !done ? estimateSelect(item, view, onEstimate) : null,
+            el('span', { class: 'due', text: dueLabel(item, group, now) }),
+            item.isCustom && onDelete
+              ? el('button', { class: 'del-btn', 'aria-label': `Delete ${item.title}`, title: 'Delete task', text: '×', onclick: () => onDelete(item) })
+              : null,
+          ),
         ),
       )
     }
@@ -65,7 +145,11 @@ export function workList(items, { view, onToggle, limit = Infinity, groups = GRO
 /** The title of an item, linked to Canvas, with a tag if it was just posted or its date moved. */
 function titleOf(item, view) {
   const mark = view.fresh?.[item.id]
-  const tag = mark ? el('span', { class: `tag ${mark.kind}`, text: mark.kind === 'new' ? 'New' : 'Date changed' }) : null
+  const tag = mark
+    ? el('span', { class: `tag ${mark.kind}`, text: mark.kind === 'new' ? 'New' : 'Date changed' })
+    : item.isCustom
+      ? el('span', { class: 'tag custom', text: 'Personal' })
+      : null
   const name = item.url
     ? el('a', { class: 'title', href: item.url, target: '_blank', rel: 'noreferrer', text: item.title })
     : el('span', { class: 'title', text: item.title })
@@ -88,24 +172,55 @@ function checkbox(item, view, done, onToggle) {
  * Open items in one list, most important first, each with the reason it's where it is.
  * @param {object[]} items
  */
-export function rankedList(items, { view, onToggle, limit = Infinity }) {
+export function rankedList(items, { view, onToggle, onDelete, onEstimate, limit = Infinity, planIds = null }) {
   const now = new Date()
   const order = ranked(items, view.manualDone, now)
   const list = el('ol', { class: 'work ranked' })
   for (const item of order.slice(0, limit)) {
     const why = whyImportant(item, now)
-    const meta = [item.course, item.points ? `${item.points} pts` : null].filter(Boolean).join(' · ')
+    const showEstimate = onEstimate && (!planIds || planIds.has(item.id))
     list.append(
       el(
         'li',
         { class: why === 'Overdue' ? 'overdue' : '' },
         checkbox(item, view, false, onToggle),
-        el('span', {}, titleOf(item, view), el('span', { class: 'meta', text: meta })),
-        el('span', { class: 'due' }, el('span', { class: 'why', text: why }), item.dueAt ? el('span', { class: 'when', text: dueLabel(item, groupOf(item, now), now) }) : null),
+        el('span', {}, titleOf(item, view), metaNode(item)),
+        el(
+          'span',
+          { class: 'due-col' },
+          showEstimate ? estimateSelect(item, view, onEstimate) : null,
+          el('span', { class: 'due' }, el('span', { class: 'why', text: why }), item.dueAt ? el('span', { class: 'when', text: dueLabel(item, groupOf(item, now), now) }) : null),
+          item.isCustom && onDelete
+            ? el('button', { class: 'del-btn', 'aria-label': `Delete ${item.title}`, title: 'Delete task', text: '×', onclick: () => onDelete(item) })
+            : null,
+        ),
       ),
     )
   }
   return { node: list, shown: Math.min(order.length, limit), total: order.length }
+}
+
+/** Compact list of items completed today (or already submitted in Canvas). */
+export function doneList(items, { view, onToggle, onDelete }) {
+  const list = el('ul', { class: 'work' })
+  for (const item of items) {
+    list.append(
+      el(
+        'li',
+        { class: 'done' },
+        checkbox(item, view, true, onToggle),
+        el('span', {}, titleOf(item, view), metaNode(item, [item.status === 'done' ? 'Submitted' : 'Checked off'])),
+        el(
+          'span',
+          { class: 'due-col' },
+          item.isCustom && onDelete
+            ? el('button', { class: 'del-btn', 'aria-label': `Delete ${item.title}`, title: 'Delete task', text: '×', onclick: () => onDelete(item) })
+            : null,
+        ),
+      ),
+    )
+  }
+  return list
 }
 
 /** mm:ss until a time. */
@@ -115,13 +230,20 @@ export function timeLeft(until) {
 }
 
 /** Keep every [data-until] on the page counting down. Call once per page. */
-export function startTicker(onFinish) {
+export function startTicker(onFinish, { playSoundOnFinish = () => false } = {}) {
   setInterval(() => {
     for (const node of document.querySelectorAll('[data-until]')) {
       const until = Number(node.dataset.until)
       node.textContent = timeLeft(until)
+      const progress = node.dataset.progressId ? document.getElementById(node.dataset.progressId) : null
+      if (progress && node.dataset.totalMs) {
+        const total = Number(node.dataset.totalMs)
+        const pct = Math.max(0, Math.min(100, ((total - Math.max(0, until - Date.now())) / total) * 100))
+        progress.style.width = `${pct.toFixed(1)}%`
+      }
       if (until <= Date.now() && !node.dataset.fired) {
         node.dataset.fired = '1'
+        if (playSoundOnFinish()) playChime()
         setTimeout(onFinish, 600) // let the background worker switch state first
       }
     }
@@ -160,10 +282,17 @@ export function focusControl(view, { send, rerender, compact = false }) {
   const lock = view.lock
   const go = async (type, payload) => rerender(await send(type, payload))
   if (lock.reason === 'focus') {
+    const totalMs = (view.settings.focusMinutes || 25) * 60_000
     return el(
       'div',
       { class: 'focus running' },
-      el('div', {}, el('div', { class: 'focus-label', text: 'Focus time' }), el('div', { class: 'timer', 'data-until': lock.focusUntil, text: timeLeft(lock.focusUntil) })),
+      el(
+        'div',
+        { style: 'min-width:0;flex:1' },
+        el('div', { class: 'focus-label', text: lock.focusTask ? `Focusing · ${lock.focusTask}` : 'Focus session' }),
+        el('div', { class: 'timer', 'data-until': lock.focusUntil, 'data-total-ms': totalMs, 'data-progress-id': 'focus-bar', text: timeLeft(lock.focusUntil) }),
+        el('div', { class: 'focus-progress' }, el('span', { id: 'focus-bar', style: 'width:12%' })),
+      ),
       slowButton('End early', 10, () => go('end-focus'), 'btn small'),
     )
   }
@@ -177,11 +306,37 @@ export function focusControl(view, { send, rerender, compact = false }) {
   }
   const lengths = [...new Set([view.settings.focusMinutes, 15, 25, 45, 60])].sort((a, b) => a - b)
   const pick = el('select', { 'aria-label': 'Focus length' }, lengths.map((m) => el('option', { value: m, selected: m === view.settings.focusMinutes, text: `${m} min` })))
+  const openTasks = ranked(view.items, view.manualDone, new Date())
+  const taskPick =
+    !compact && openTasks.length
+      ? el(
+          'select',
+          { 'aria-label': 'Focus on task', class: 'focus-task-select' },
+          el('option', { value: '', text: 'Focus on any work…' }),
+          openTasks.slice(0, 6).map((t) => el('option', { value: t.id, text: t.title })),
+        )
+      : null
+
   return el(
     'div',
     { class: 'focus idle' },
-    compact ? null : el('div', {}, el('div', { class: 'focus-label', text: 'Focus time' }), el('p', { class: 'muted', text: `Block your sites for a while, then get a ${view.settings.focusBreakMinutes}-minute break.` })),
-    el('div', { class: 'focus-start' }, pick, el('button', { class: 'btn primary', text: 'Start focus', onclick: () => go('start-focus', { minutes: Number(pick.value) }) })),
+    compact
+      ? el('div', {}, el('div', { class: 'focus-label', text: 'Focus timer' }), el('div', { class: 'muted', style: 'font-size:12px', text: `${view.settings.focusBreakMinutes}m break after` }))
+      : el('div', {}, el('div', { class: 'focus-label', text: 'Focus session' }), el('p', { class: 'muted', style: 'font-size:12.5px', text: `Blocks distracting sites, then gives a ${view.settings.focusBreakMinutes}-minute break.` })),
+    taskPick,
+    el(
+      'div',
+      { class: 'focus-start' },
+      pick,
+      el('button', {
+        class: 'btn primary',
+        text: 'Start focus',
+        onclick: () => {
+          const selected = taskPick?.value ? openTasks.find((t) => t.id === taskPick.value) : null
+          go('start-focus', { minutes: Number(pick.value), ...(selected ? { taskId: selected.id, taskTitle: selected.title } : {}) })
+        },
+      }),
+    ),
   )
 }
 
@@ -191,7 +346,7 @@ export function lockSentence(view) {
   const things = `${n} thing${n === 1 ? '' : 's'}`
   switch (view.lock.reason) {
     case 'focus':
-      return { cls: 'locked', main: 'Focusing', sub: 'your sites are blocked until the timer ends' }
+      return { cls: 'focusing', main: 'Focusing', sub: 'sites blocked until timer ends' }
     case 'rest':
       return { cls: 'clear', main: 'On a break', sub: n ? `then ${things} to finish` : 'you earned it' }
     case 'locked':
@@ -205,9 +360,9 @@ export function lockSentence(view) {
       return { cls: '', main: 'On a break', sub: `${mins} min left, then ${things} to finish` }
     }
     case 'outside-hours':
-      return { cls: '', main: 'Unlocked', sub: `outside your lock hours · ${things} still due` }
+      return { cls: '', main: 'Unlocked', sub: `outside lock hours · ${things} still due` }
     case 'off':
-      return { cls: '', main: 'Blocking is off', sub: n ? `${things} due` : 'nothing due right now' }
+      return { cls: '', main: 'Blocking is off', sub: n ? `${things} due` : 'nothing due' }
     default:
       return { cls: 'clear', main: 'All clear', sub: 'nothing due right now' }
   }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  blockRules, blockingItems, breaksLeft, cleanSite, current, diffItems, estimate, passesToday, pauseWait, takePass, tonightPlan, groupOf, importance, isDone, lockState, logFocus, pruneFresh, ranked,
-  startFocus, takeBreak, whyImportant, withDefaults, withinHours,
+  blockRules, blockedPageUrl, returnUrl, blockingItems, breaksLeft, cleanSite, courseSummaries, current, diffItems, estimate, groupOf, importance, isDone, lockState, logFocus, passesToday, pauseWait, pruneFresh, ranked,
+  recordFocusHistory, startFocus, takeBreak, takePass, tonightPlan, weekFocusSeries, weeklySchedule, whyImportant, withDefaults, withinHours,
 } from '../src/lib/lock.js'
 
 const NOW = new Date(2026, 10, 18, 15, 0) // Wed 18 Nov 2026, 3:00 pm local
@@ -77,11 +77,34 @@ test('cleans up sites the student types', () => {
 })
 
 test('blocking rules exist only while locked and send sites to the blocked page', () => {
-  assert.deepEqual(blockRules(['youtube.com'], false), [])
-  const rules = blockRules(['youtube.com', 'reddit.com'], true)
+  const page = 'chrome-extension://abc/src/blocked/blocked.html'
+  assert.deepEqual(blockRules(['youtube.com'], false, page), [])
+  const rules = blockRules(['youtube.com', 'reddit.com'], true, page)
   assert.deepEqual(rules.map((r) => r.id), [1, 2])
-  assert.deepEqual(rules[0].condition, { requestDomains: ['youtube.com'], resourceTypes: ['main_frame'] })
-  assert.equal(rules[1].action.redirect.extensionPath, '/src/blocked/blocked.html?site=reddit.com')
+  assert.deepEqual(rules[0].condition.resourceTypes, ['main_frame'])
+  // The whole address being opened is carried after the "#".
+  assert.equal(rules[1].action.redirect.regexSubstitution, `${page}?site=reddit.com#\\0`)
+  const matches = (url) => new RegExp(rules[0].condition.regexFilter).test(url)
+  assert.ok(matches('https://www.youtube.com/watch?v=abc'))
+  assert.ok(matches('http://youtube.com'))
+  assert.ok(matches('https://m.youtube.com/shorts/x#t=3'))
+  assert.ok(!matches('https://notyoutube.com/'))
+  assert.ok(!matches('https://youtube.com.evil.example/'))
+  assert.ok(!matches('https://example.com/?u=https://youtube.com/'))
+  assert.equal(blockedPageUrl(page, 'youtube.com', 'https://www.youtube.com/watch?v=abc'), `${page}?site=youtube.com#https://www.youtube.com/watch?v=abc`)
+})
+
+test('the blocked page only sends you on to a real page of the blocked site', () => {
+  assert.equal(returnUrl('https://www.youtube.com/watch?v=abc&t=10s', 'youtube.com'), 'https://www.youtube.com/watch?v=abc&t=10s')
+  assert.equal(returnUrl('http://youtube.com', 'youtube.com'), 'http://youtube.com/')
+  assert.equal(returnUrl('', 'youtube.com'), null)
+  assert.equal(returnUrl('not an address', 'youtube.com'), null)
+  assert.equal(returnUrl('https://evil.example/watch', 'youtube.com'), null) // another site
+  assert.equal(returnUrl('https://youtube.com.evil.example/', 'youtube.com'), null)
+  assert.equal(returnUrl('https://notyoutube.com/', 'youtube.com'), null)
+  assert.equal(returnUrl('javascript:alert(1)//youtube.com', 'youtube.com'), null)
+  assert.equal(returnUrl('https://youtube.com@evil.example/', 'youtube.com'), null)
+  assert.equal(returnUrl('https://user:pw@youtube.com/', 'youtube.com'), null)
 })
 
 test('groups items by when they are due', () => {
@@ -244,4 +267,45 @@ test('tonight\'s plan adds up late work and what is due by the end of tomorrow',
   assert.equal(plan.minutes, 135)
   assert.equal(plan.sessions, 6) // 135 minutes in 25-minute sessions
   assert.deepEqual(tonightPlan({ items: [], manualDone: {}, estimates: {}, settings, now: NOW }), { rows: [], minutes: 0, sessions: 0 })
+})
+
+test('muted courses are excluded from blocking and tonight plan', () => {
+  const items = [
+    item('bio', at(0, 23), { course: 'AP Biology' }),
+    item('hr', at(0, 23), { course: 'Homeroom' }),
+  ]
+  const mutedSettings = { ...settings, mutedCourses: ['Homeroom'] }
+  assert.deepEqual(blockingItems(items, mutedSettings, {}, NOW).map((i) => i.id), ['bio'])
+  assert.deepEqual(tonightPlan({ items, manualDone: {}, estimates: {}, settings: mutedSettings, now: NOW }).rows.map((r) => r.item.id), ['bio'])
+})
+
+test('focus history rolls over 14 days and builds a 7-day series', () => {
+  let history = recordFocusHistory({ '2026-10-01': { sessions: 2, minutes: 50 } }, { minutes: 25 }, NOW)
+  history = recordFocusHistory(history, { minutes: 45 }, NOW)
+  assert.equal(history['2026-10-01'], undefined)
+  assert.deepEqual(history['2026-11-18'], { sessions: 2, minutes: 70 })
+  const series = weekFocusSeries(history, NOW)
+  assert.equal(series.length, 7)
+  assert.equal(series[6].label, 'Today')
+  assert.equal(series[6].minutes, 70)
+})
+
+test('courseSummaries and weeklySchedule organize items by class and day', () => {
+  const items = [
+    item('a', at(-1, 9), { course: 'AP Biology', status: 'missing', points: 20 }),
+    item('b', at(0, 20), { course: 'AP Biology', status: 'done', points: 10 }),
+    item('c', at(1, 10), { course: 'Homeroom', points: 10 }),
+  ]
+  const courses = [{ id: 1, name: 'AP Biology', courseCode: 'BIO', score: 91.5, grade: 'A-' }]
+  const s = { ...settings, mutedCourses: ['Homeroom'] }
+  const summary = courseSummaries(items, courses, {}, s, NOW)
+  assert.equal(summary[0].name, 'AP Biology')
+  assert.equal(summary[0].overdue, 1)
+  assert.equal(summary[0].done, 1)
+  assert.equal(summary[1].name, 'Homeroom')
+  assert.equal(summary[1].muted, true)
+
+  const week = weeklySchedule(items, {}, {}, s, NOW)
+  assert.deepEqual(week.map((b) => b.label), ['Overdue'])
+  assert.equal(week[0].minutes, 30)
 })

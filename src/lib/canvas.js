@@ -123,6 +123,28 @@ export function canvasClient(baseUrl, { fetch: fetchFn = fetch, token } = {}) {
       return { name: data.name ?? '', shortName: data.short_name ?? data.name ?? '', avatarUrl: data.avatar_url ?? null }
     },
 
+    /** Active courses with current total scores/grades when available. */
+    async courses() {
+      try {
+        const { data } = await get('/api/v1/courses?enrollment_state=active&include[]=total_scores&per_page=100')
+        if (!Array.isArray(data)) return []
+        return data
+          .filter((c) => c && c.name)
+          .map((c) => {
+            const student = (c.enrollments ?? []).find((e) => e.type === 'student') ?? c.enrollments?.[0]
+            return {
+              id: c.id,
+              name: c.name,
+              courseCode: c.course_code ?? null,
+              score: student?.computed_current_score ?? null,
+              grade: student?.computed_current_grade ?? null,
+            }
+          })
+      } catch {
+        return []
+      }
+    },
+
     /** Work due from two weeks ago (to catch missing work) to four weeks ahead. */
     async items(now = new Date()) {
       const start = new Date(now.getTime() - 14 * 86_400_000).toISOString()

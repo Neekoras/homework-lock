@@ -1,7 +1,34 @@
-import { onChange, openDashboard, send } from '../lib/bridge.js'
-import { el, firstName, focusControl, minutesLabel, rankedList, startTicker, strip, workList } from '../lib/render.js'
+import { activeTabSite, onChange, openDashboard, requestOrigins, send } from '../lib/bridge.js'
+import { applyTheme, doneList, el, firstName, focusControl, minutesLabel, rankedList, startTicker, strip, workList } from '../lib/render.js'
+import { siteOrigins } from '../lib/store.js'
 
 const app = document.getElementById('app')
+let showQuickAdd = false
+let showDone = false
+let latestSound = true
+let currentSite = null
+
+function lockSvg() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('width', '13')
+  svg.setAttribute('height', '13')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2.2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+  rect.setAttribute('x', '4')
+  rect.setAttribute('y', '11')
+  rect.setAttribute('width', '16')
+  rect.setAttribute('height', '10')
+  rect.setAttribute('rx', '2')
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  path.setAttribute('d', 'M8 11V7a4 4 0 0 1 8 0v4')
+  svg.append(rect, path)
+  return svg
+}
 
 function ago(ms) {
   const minutes = Math.round((Date.now() - ms) / 60_000)
@@ -10,6 +37,13 @@ function ago(ms) {
 
 async function render(view) {
   view ??= await send('get-state')
+  applyTheme(view.settings?.theme ?? 'system')
+  latestSound = view.settings?.focusSound !== false
+  if (currentSite === null) currentSite = (await activeTabSite()) ?? ''
+
+  const active = document.activeElement
+  if (active && app.contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && active.type !== 'checkbox' && showQuickAdd) return
+
   app.replaceChildren()
 
   if (!view.connected) {
@@ -17,48 +51,153 @@ async function render(view) {
       el(
         'div',
         { class: 'welcome' },
-        el('h1', { text: 'See what’s due, and get it done first' }),
+        el('div', { class: 'pop-brand' }, el('div', { class: 'pop-mark' }, lockSvg()), el('h1', { text: 'See what’s due, and get it done first' })),
         el('p', { class: 'muted', text: 'Connect your school’s Canvas to list your assignments and tests here, get reminders, and block distracting sites while you work.' }),
-        el('button', { class: 'btn primary', onclick: openDashboard, text: 'Connect Canvas' }),
+        el('button', { class: 'btn primary', onclick: () => openDashboard(), text: 'Connect Canvas' }),
       ),
     )
     return
   }
 
   const toggle = async (item, done) => render(await send('mark-done', { id: item.id, done }))
-  const homework = rankedList(view.items.filter((i) => !i.isTest), { view, onToggle: toggle, limit: 5 })
-  const tests = workList(view.items.filter((i) => i.isTest && i.status !== 'done'), { view, onToggle: toggle, limit: 3, groups: ['Today', 'Tomorrow', 'This week', 'Later'] })
+  const del = async (item) => render(await send('delete-task', { id: item.id }))
+  const homework = rankedList(view.items.filter((i) => !i.isTest), { view, onToggle: toggle, onDelete: del, limit: 5 })
+  const tests = workList(view.items.filter((i) => i.isTest && i.status !== 'done'), { view, onToggle: toggle, onDelete: del, limit: 3, groups: ['Today', 'Tomorrow', 'This week', 'Later'] })
   const more = (list) =>
-    list.total > list.shown ? el('div', { class: 'more' }, el('button', { class: 'linklike', onclick: openDashboard, text: `See all ${list.total}` })) : null
+    list.total > list.shown ? el('div', { class: 'more' }, el('button', { class: 'linklike', onclick: () => openDashboard(), text: `See all ${list.total}` })) : null
+
+  const canvasHost = view.canvas?.baseUrl ? new URL(view.canvas.baseUrl).hostname : null
+  const canBlockCurrent = Boolean(
+    currentSite &&
+      currentSite !== canvasHost &&
+      !view.settings.sites.some((s) => currentSite === s || currentSite.endsWith(`.${s}`)),
+  )
 
   app.append(
-    el('header', {}, el('h1', { text: `Hello, ${firstName(view.canvas)}` }), el('button', { class: 'btn small', onclick: openDashboard, text: 'Dashboard' })),
-    strip(view),
-    focusControl(view, { send, rerender: render, compact: true }),
-    el(
-      'div',
-      { class: 'scroll' },
-      view.plan.rows.length ? el('p', { class: 'plan-line' }, 'Tonight: ', el('strong', { text: `about ${minutesLabel(view.plan.minutes)}` }), ` · ${view.plan.sessions} focus session${view.plan.sessions === 1 ? '' : 's'}`) : null,
-      el('h2', { class: 'section-title', text: 'Homework, most important first' }),
-      homework.shown ? homework.node : el('p', { class: 'empty', text: 'Nothing left to do. Nice.' }),
-      more(homework),
-      el('h2', { class: 'section-title', text: 'Tests and quizzes' }),
-      tests.shown ? tests.node : el('p', { class: 'empty', text: 'None coming up.' }),
-      more(tests),
-    ),
-    el(
-      'footer',
-      {},
-      view.lastError
-        ? el('span', { class: 'error', text: view.lastError.message })
-        : el('span', { class: 'muted', text: view.fetchedAt ? `Updated ${ago(view.fetchedAt)}` : 'Not updated yet' }),
-      el('button', { class: 'linklike', text: 'Refresh', onclick: async (e) => { e.target.textContent = 'Refreshing…'; render(await send('refresh')) } }),
-    ),
+    ...[
+      el(
+        'header',
+        {},
+        el('div', { class: 'pop-brand' }, el('div', { class: 'pop-mark' }, lockSvg()), el('h1', { text: `Hello, ${firstName(view.canvas)}` })),
+        el(
+          'div',
+          { class: 'head-actions' },
+          el('button', {
+            class: 'btn small',
+            text: showQuickAdd ? 'Cancel' : '+ Task',
+            onclick: () => {
+              showQuickAdd = !showQuickAdd
+              render(view)
+            },
+          }),
+          el('button', { class: 'btn small', onclick: () => openDashboard(), text: 'Dashboard' }),
+        ),
+      ),
+      el(
+        'div',
+        { class: 'status-row' },
+        strip(view),
+        canBlockCurrent
+          ? el('button', {
+              class: 'btn small',
+              title: `Add ${currentSite} to blocked sites`,
+              text: `Block ${currentSite}`,
+              onclick: async () => {
+                if (!(await requestOrigins(siteOrigins([currentSite])))) return
+                render(await send('save-settings', { settings: { ...view.settings, sites: [...view.settings.sites, currentSite] } }))
+              },
+            })
+          : null,
+      ),
+      focusControl(view, { send, rerender: render, compact: true }),
+      showQuickAdd ? quickAddForm(view) : null,
+      el(
+        'div',
+        { class: 'scroll' },
+        view.plan.rows.length
+          ? el(
+              'div',
+              { class: 'plan-line' },
+              el('span', {}, 'Tonight: ', el('strong', { text: `about ${minutesLabel(view.plan.minutes)}` })),
+              el('span', { text: `${view.plan.sessions} focus session${view.plan.sessions === 1 ? '' : 's'}` }),
+            )
+          : null,
+        el('h2', { class: 'section-title', text: 'Homework, most important first' }),
+        homework.shown ? homework.node : el('p', { class: 'empty', text: 'Nothing left to do. Nice.' }),
+        more(homework),
+        el('h2', { class: 'section-title', text: 'Tests and quizzes' }),
+        tests.shown ? tests.node : el('p', { class: 'empty', text: 'None coming up.' }),
+        more(tests),
+        view.doneToday?.length
+          ? el(
+              'div',
+              {},
+              el(
+                'button',
+                {
+                  class: 'done-toggle',
+                  'aria-expanded': String(showDone),
+                  onclick: () => {
+                    showDone = !showDone
+                    render(view)
+                  },
+                },
+                el('span', { text: `Done today (${view.doneToday.length})` }),
+                el('span', { text: showDone ? 'Hide' : 'Show' }),
+              ),
+              showDone ? doneList(view.doneToday, { view, onToggle: toggle, onDelete: del }) : null,
+            )
+          : null,
+      ),
+      el(
+        'footer',
+        {},
+        view.lastError
+          ? el('span', { class: 'error', text: view.lastError.message })
+          : el('span', { class: 'muted', text: view.fetchedAt ? `Updated ${ago(view.fetchedAt)}` : 'Not updated yet' }),
+        el('button', {
+          class: 'linklike',
+          text: 'Refresh',
+          onclick: async (e) => {
+            e.target.textContent = 'Refreshing…'
+            render(await send('refresh'))
+          },
+        }),
+      ),
+    ].filter(Boolean),
+  )
+}
+
+function quickAddForm(view) {
+  const title = el('input', { type: 'text', placeholder: 'Task title…', 'aria-label': 'Task title' })
+  const course = el('input', { type: 'text', placeholder: 'Course (optional)', 'aria-label': 'Course' })
+  const est = el(
+    'select',
+    { 'aria-label': 'Minutes', style: 'width:auto' },
+    [15, 30, 45, 60].map((m) => el('option', { value: m, selected: m === 30, text: `${m}m` })),
+  )
+  return el(
+    'form',
+    {
+      class: 'quick-add',
+      onsubmit: async (e) => {
+        e.preventDefault()
+        if (!title.value.trim()) return
+        showQuickAdd = false
+        const todayEnd = new Date()
+        todayEnd.setHours(23, 59, 0, 0)
+        render(await send('add-task', { title: title.value.trim(), course: course.value.trim(), dueAt: todayEnd.toISOString(), estimateMinutes: Number(est.value) }))
+      },
+    },
+    el('div', { class: 'quick-add-row' }, title, el('button', { class: 'btn primary small', type: 'submit', text: 'Add' })),
+    el('div', { class: 'quick-add-sub' }, course, est, el('span', { class: 'muted', style: 'font-size:11.5px', text: 'Due today' })),
   )
 }
 
 // Don't redraw while a countdown ("End early in 8s") is running, or it would reset.
 const busy = () => Boolean(document.querySelector('.slow strong'))
 onChange(() => busy() || render())
-startTicker(() => render())
+startTicker(() => render(), { playSoundOnFinish: () => latestSound })
 render()
+// Check Canvas again when the popup opens, so work just handed in is already ticked.
+send('refresh-if-stale').then((view) => busy() || render(view))

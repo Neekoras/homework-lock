@@ -2,6 +2,8 @@
 // straight from disk or a dev server), a stand-in with sample data is loaded
 // instead, so the screens can be worked on in any browser.
 
+import { cleanSite } from './lock.js'
+
 const inExtension = Boolean(globalThis.chrome?.runtime?.id)
 const fake = inExtension ? null : await import('../../dev/fake-chrome.js')
 
@@ -28,7 +30,19 @@ export function hasOrigins(origins) {
   return chrome.permissions.contains({ origins })
 }
 
-export function openDashboard() {
-  if (fake) return void (location.href = '../dashboard/dashboard.html')
-  chrome.runtime.openOptionsPage()
+export function openDashboard(hash = '') {
+  if (fake) return void (location.href = `../dashboard/dashboard.html${hash}`)
+  chrome.tabs?.create ? chrome.tabs.create({ url: chrome.runtime.getURL(`src/dashboard/dashboard.html${hash}`) }) : chrome.runtime.openOptionsPage()
+}
+
+/** Bare domain of the active browser tab (when available via activeTab), or null. */
+export async function activeTabSite() {
+  if (fake) return fake.activeTabSite()
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+    if (!tab?.url || !/^https?:/i.test(tab.url)) return null
+    return cleanSite(tab.url)
+  } catch {
+    return null
+  }
 }

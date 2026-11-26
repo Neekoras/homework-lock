@@ -162,12 +162,16 @@ try {
   })
 
   await step('ticking the work off clears the lock and the site loads', async () => {
+    // Open one particular page of the site: once clear, the link goes back to that page, not the home page.
+    await tab.goto(`http://${SITE}:9009/watch?v=42`).catch(() => {})
+    assert.match(tab.url(), /blocked\.html\?site=distraction\.test#http:\/\/distraction\.test:9009\/watch\?v=42$/)
     for (const title of ['Cell respiration lab report', 'Quiz 3: Neural network structure', 'DBQ: Causes of the Civil War']) {
       await tab.getByLabel(new RegExp(`: ${title}$`)).check()
     }
     await tab.getByRole('heading', { name: 'You’re clear.' }).waitFor()
     await tab.screenshot({ path: path.join(shots, '4-clear.png') })
     await tab.getByRole('link', { name: `Go to ${SITE}` }).waitFor()
+    assert.equal(await tab.getByRole('link', { name: `Go to ${SITE}` }).getAttribute('href'), `http://${SITE}:9009/watch?v=42`)
     await visit(tab)
     await tab.locator('#distraction').waitFor()
     assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '')
@@ -286,6 +290,22 @@ try {
     await popup.getByText('DBQ: Causes of the Civil War').waitFor()
     await popup.screenshot({ path: path.join(shots, '5-popup.png') })
     await popup.close()
+  })
+
+  await step('work handed in on Canvas is noticed when a blocked page opens', async () => {
+    await dash.evaluate(async () => {
+      const { settings } = await chrome.storage.local.get('settings')
+      await chrome.runtime.sendMessage({ type: 'save-settings', settings: { ...settings, blockStyle: 'block' } })
+      await chrome.runtime.sendMessage({ type: 'mark-done', id: 'assignment-3', done: false })
+    })
+    await visit(tab)
+    await tab.getByRole('heading', { name: `${SITE} can wait.` }).waitFor()
+    // The student hands the DBQ in on Canvas. The extension last asked Canvas a while ago.
+    ITEMS.find((i) => i.plannable_id === 3).submissions = { submitted: true }
+    await worker.evaluate(() => chrome.storage.local.set({ fetchedAt: Date.now() - 5 * 60_000 }))
+    await visit(tab) // no Refresh pressed: opening the blocked page is enough
+    await tab.locator('#distraction, h1:has-text("You’re clear.")').first().waitFor()
+    assert.equal((await state()).items.find((i) => i.id === 'assignment-3').status, 'done')
   })
 
   await step('the test notification button shows one and says what to check', async () => {

@@ -44,6 +44,14 @@ export async function startMockCanvas(port = PORT) {
     if (url.pathname.startsWith('/api/v1/')) {
       if (!loggedIn) return json(401, { errors: [{ message: 'user authorization required' }] })
       if (url.pathname === '/api/v1/users/self') return json(200, { id: 1, name: 'Alex Rivera', short_name: 'Alex' })
+      if (url.pathname === '/api/v1/courses') {
+        return json(200, [
+          { id: 11, name: 'AP Biology', course_code: 'BIO-401', enrollments: [{ type: 'student', computed_current_score: 92.4, computed_current_grade: 'A-' }] },
+          { id: 12, name: 'Intro to Machine Learning', course_code: 'CS-310', enrollments: [{ type: 'student', computed_current_score: 96.2, computed_current_grade: 'A' }] },
+          { id: 13, name: 'AP US History', course_code: 'HIST-402', enrollments: [{ type: 'student', computed_current_score: 88.5, computed_current_grade: 'B+' }] },
+          { id: 14, name: 'Precalculus', course_code: 'MATH-305', enrollments: [{ type: 'student', computed_current_score: 84.1, computed_current_grade: 'B' }] },
+        ])
+      }
       if (url.pathname === '/api/v1/planner/items') return json(200, ITEMS)
       return json(404, {})
     }

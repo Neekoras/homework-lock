@@ -1,12 +1,13 @@
-import { onChange, send } from '../lib/bridge.js'
-import { cleanSite } from '../lib/lock.js'
+import { onChange, openDashboard, send } from '../lib/bridge.js'
+import { cleanSite, returnUrl } from '../lib/lock.js'
 import { pickQuote } from './quotes.js'
-import { el, minutesLabel, rankedList, slowButton, startTicker, timeLeft, workList } from '../lib/render.js'
+import { applyTheme, el, minutesLabel, rankedList, slowButton, startTicker, timeLeft, workList } from '../lib/render.js'
 
 const app = document.getElementById('app')
 // Only ever a bare domain: this value came from the page address, so it is validated before use.
 const site = cleanSite(new URLSearchParams(location.search).get('site')) ?? 'this site'
-const siteUrl = site === 'this site' ? null : `https://${site}`
+// The exact page that was being opened (a video, a post), carried after the "#" and checked before use.
+const siteUrl = site === 'this site' ? null : (returnUrl(location.hash.slice(1), site) ?? `https://${site}`)
 
 // The wait before a break starts. Long enough to notice you're doing it, short enough to use.
 const WAIT_SECONDS = 20
@@ -15,13 +16,26 @@ const WAIT_SECONDS = 20
 let pauseEndsAt = null
 let pauseTotal = 1
 let passMinutes = null
+let latestSound = true
 const quote = pickQuote()
 const pauseLeft = () => Math.max(0, Math.ceil((pauseEndsAt - Date.now()) / 1000))
 
+function topMeta(label) {
+  return el(
+    'div',
+    { class: 'blocked-top' },
+    el('span', { class: 'site-badge', text: label }),
+    el('button', { class: 'btn ghost small', onclick: () => openDashboard(), text: 'Open Dashboard' }),
+  )
+}
+
 async function render(view) {
   view ??= await send('get-state')
+  applyTheme(view.settings?.theme ?? 'system')
+  latestSound = view.settings?.focusSound !== false
   app.replaceChildren()
   const toggle = async (item, done) => render(await send('mark-done', { id: item.id, done }))
+  const setEstimate = async (item, minutes) => render(await send('set-estimate', { id: item.id, minutes }))
   const heading = el('h1', { class: 'site' })
   heading.append(el('em', { text: site }), ' can wait.')
 
@@ -29,15 +43,18 @@ async function render(view) {
     // Focus time: blocked whatever is due. Show the clock and what to work on.
     const next = rankedList(view.items, { view, onToggle: toggle, limit: 4 })
     app.append(
-      heading,
-      el('p', { class: 'lede' }, 'Focus time. ', el('strong', { class: 'focus-clock', 'data-until': view.lock.focusUntil, text: timeLeft(view.lock.focusUntil) }), ' left, then you get a break.'),
-      next.shown ? el('div', { class: 'card' }, el('h2', { class: 'section-title', text: 'Work on this' }), next.node) : null,
-      el(
-        'div',
-        { class: 'actions' },
-        view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Open Canvas' }) : null,
-        slowButton('End focus early', 10, async () => render(await send('end-focus'))),
-      ),
+      ...[
+        topMeta(view.lock.focusTask ? `Focus · ${view.lock.focusTask}` : 'Focus session'),
+        heading,
+        el('p', { class: 'lede' }, 'Focus time. ', el('strong', { class: 'focus-clock', 'data-until': view.lock.focusUntil, text: timeLeft(view.lock.focusUntil) }), ' left, then you get a break.'),
+        next.shown ? el('div', { class: 'card' }, el('h2', { class: 'section-title', text: 'Work on this' }), next.node) : null,
+        el(
+          'div',
+          { class: 'actions' },
+          view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Open Canvas' }) : null,
+          slowButton('End focus early', 10, async () => render(await send('end-focus'))),
+        ),
+      ].filter(Boolean),
     )
     return
   }
@@ -46,17 +63,23 @@ async function render(view) {
     const resting = ['break', 'rest', 'pass'].includes(view.lock.reason)
     const until = view.lock.restUntil ?? view.lock.breakUntil ?? view.lock.passUntil
     app.append(
+      topMeta(site),
       el('h1', { class: 'site', text: view.lock.reason === 'pass' ? 'Go ahead.' : resting ? 'Break time.' : 'You’re clear.' }),
       resting
         ? el('p', { class: 'lede' }, el('strong', { class: 'mono', 'data-until': until, text: timeLeft(until) }), ' left, then back to it.')
         : el('p', { class: 'lede', text: 'Nothing is blocking right now.' }),
-      siteUrl ? el('a', { class: 'btn primary', href: siteUrl, text: `Go to ${site}` }) : null,
+      el(
+        'div',
+        { class: 'actions' },
+        siteUrl ? el('a', { class: 'btn primary', href: siteUrl, text: `Go to ${site}` }) : null,
+        el('button', { class: 'btn', onclick: () => openDashboard(), text: 'Dashboard' }),
+      ),
     )
     return
   }
 
   const n = view.lock.blocking.length
-  const list = workList(view.lock.blocking, { view, onToggle: toggle })
+  const list = workList(view.lock.blocking, { view, onToggle: toggle, onEstimate: setEstimate })
 
   if (view.settings.blockStyle === 'pause') {
     // A pause, not a wall: wait a few seconds looking at what's due, then choose.
@@ -77,6 +100,7 @@ async function render(view) {
       },
     })
     app.append(
+      topMeta(site),
       heading,
       el('p', { class: 'lede', text: `Take a breath. ${n} thing${n === 1 ? ' is' : 's are'} due${view.plan.minutes ? `, about ${minutesLabel(view.plan.minutes)} of work` : ''}.` }),
       el('div', { class: 'card' }, list.node),
@@ -85,8 +109,17 @@ async function render(view) {
         'div',
         { class: 'actions' },
         view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Back to work' }) : null,
-        go,
-        el('select', { class: 'pass-length', 'aria-label': 'How long to be let in', onchange: (e) => { passMinutes = Number(e.target.value) } }, lengths.map((m) => el('option', { value: m, selected: m === passMinutes, text: `for ${m} min` }))),
+        el('button', {
+          class: 'btn',
+          text: `Start ${view.settings.focusMinutes}m focus`,
+          onclick: async () => render(await send('start-focus', { minutes: view.settings.focusMinutes })),
+        }),
+        el(
+          'span',
+          { class: 'pass-pair' },
+          go,
+          el('select', { class: 'pass-length', 'aria-label': 'How long to be let in', onchange: (e) => { passMinutes = Number(e.target.value) } }, lengths.map((m) => el('option', { value: m, selected: m === passMinutes, text: `for ${m} min` }))),
+        ),
       ),
       el('p', {
         class: 'break-note',
@@ -96,7 +129,9 @@ async function render(view) {
     paintPause(view)
     return
   }
+
   app.append(
+    topMeta(site),
     heading,
     el('p', { class: 'lede', text: `${n} thing${n === 1 ? ' is' : 's are'} due first. Finish ${n === 1 ? 'it' : 'them'} and this page goes away on its own.` }),
     el('div', { class: 'card' }, list.node),
@@ -104,6 +139,11 @@ async function render(view) {
       'div',
       { class: 'actions' },
       view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Open Canvas' }) : null,
+      el('button', {
+        class: 'btn',
+        text: `Start ${view.settings.focusMinutes}m focus`,
+        onclick: async () => render(await send('start-focus', { minutes: view.settings.focusMinutes })),
+      }),
       view.breaksLeft > 0
         ? slowButton(`Take a ${view.settings.breakMinutes}-minute break`, WAIT_SECONDS, async () => {
             const next = await send('take-break')
@@ -132,8 +172,10 @@ function paintPause(view = lastView) {
 }
 setInterval(paintPause, 250)
 
-// Don't redraw while a countdown is running, or it would reset.
+// Don't redraw while a countdown ("End early in 8s") is running, or it would reset.
 const busy = () => Boolean(document.querySelector('.slow strong'))
 onChange(() => busy() || render())
-startTicker(() => render())
+startTicker(() => render(), { playSoundOnFinish: () => latestSound })
 render()
+// Work handed in a moment ago should count straight away, so ask Canvas again when this page opens.
+send('refresh-if-stale').then((view) => busy() || render(view))
