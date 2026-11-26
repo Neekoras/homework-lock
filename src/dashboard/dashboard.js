@@ -1,17 +1,16 @@
 import { hasOrigins, onChange, requestOrigins, send } from '../lib/bridge.js'
-import { ESTIMATE_CHOICES, SITE_PRESETS, cleanSite, groupOf } from '../lib/lock.js'
+import { ESTIMATE_CHOICES, SITE_PRESETS, cleanSite } from '../lib/lock.js'
 import {
   applyTheme,
   courseColor,
   doneList,
-  dueLabel,
   el,
   firstName,
   focusControl,
   minutesLabel,
-  rankedList,
   startTicker,
   strip,
+  todoList,
   workList,
 } from '../lib/render.js'
 import { normalizeBaseUrl } from '../lib/canvas.js'
@@ -158,7 +157,7 @@ async function dashboard(view) {
         el(
           'nav',
           { class: 'tabs', role: 'tablist', 'aria-label': 'Dashboard sections' },
-          el('button', { role: 'tab', 'aria-selected': String(tab === 'overview'), onclick: pick('overview'), text: 'Overview' }),
+          el('button', { role: 'tab', 'aria-selected': String(tab === 'overview'), onclick: pick('overview'), text: 'To do' }),
           el('button', { role: 'tab', 'aria-selected': String(tab === 'upcoming'), onclick: pick('upcoming'), text: 'Upcoming' }),
           el('button', { role: 'tab', 'aria-selected': String(tab === 'courses'), onclick: pick('courses'), text: 'Courses' }),
           el('button', { role: 'tab', 'aria-selected': String(tab === 'settings'), onclick: pick('settings'), text: 'Settings' }),
@@ -229,135 +228,144 @@ function overview(view) {
   const rerender = (next) => render({ ...next, forceRender: true })
   const toggle = async (item, done) => rerender(await send('mark-done', { id: item.id, done }))
   const del = async (item) => rerender(await send('delete-task', { id: item.id }))
-  const setEstimate = async (item, minutes) => rerender(await send('set-estimate', { id: item.id, minutes }))
-
-  const visibleCourses = [...new Set(view.items.map((i) => i.course).filter(Boolean))].sort()
-  if (courseFilter !== 'all' && !visibleCourses.includes(courseFilter)) courseFilter = 'all'
-  const filteredItems = courseFilter === 'all' ? view.items : view.items.filter((i) => i.course === courseFilter)
-
-  const planIds = new Set(view.plan.rows.map((r) => r.item.id))
-  const homework = rankedList(filteredItems.filter((i) => !i.isTest), { view, onToggle: toggle, onDelete: del, onEstimate: setEstimate, planIds })
-  const tests = workList(filteredItems.filter((i) => i.isTest), { view, onToggle: toggle, onDelete: del, onEstimate: setEstimate })
-  const posted = view.items.filter((i) => view.fresh[i.id])
-  const plan = view.plan
-  const sessions = `${plan.sessions} focus session${plan.sessions === 1 ? '' : 's'} of ${view.settings.focusMinutes} min`
+  const courses = (view.courses ?? []).filter((c) => !c.muted)
+  if (courseFilter !== 'all' && !courses.some((c) => c.name === courseFilter)) courseFilter = 'all'
+  const shownItems = courseFilter === 'all' ? view.items : view.items.filter((i) => (i.course || 'Personal') === courseFilter)
+  const todo = todoList(shownItems, { view, onToggle: toggle, onDelete: del })
+  const anyNew = view.items.some((i) => view.fresh[i.id])
 
   return el(
     'div',
-    {},
+    { class: 'todo-page' },
     addTaskPanel(view, rerender),
+    progressCard(view, courses),
     el(
-      'div',
-      { class: 'layout' },
+      'section',
+      { class: 'card todo-card', 'aria-label': 'To do' },
       el(
         'div',
-        { class: 'stack' },
-        posted.length
-          ? el(
-              'section',
-              { class: 'card', 'aria-label': 'Just posted' },
-              el('div', { class: 'section-header' }, el('h2', { style: 'font-size:14.5px', text: 'Just posted' }), el('button', { class: 'linklike', text: 'Got it', onclick: async () => rerender(await send('clear-fresh')) })),
-              el(
-                'ul',
-                { class: 'work posted' },
-                posted.map((item) => {
-                  const mark = view.fresh[item.id]
-                  const when = item.dueAt ? dueLabel(item, groupOf(item, new Date())) : 'No due date'
-                  return el(
-                    'li',
-                    {},
-                    el('span', { class: `tag ${mark.kind}`, text: mark.kind === 'new' ? 'New' : 'Date changed' }),
-                    el(
-                      'span',
-                      {},
-                      item.url ? el('a', { class: 'title', href: item.url, target: '_blank', rel: 'noreferrer', text: item.title }) : el('span', { class: 'title', text: item.title }),
-                      el('span', { class: 'meta', text: [item.course, item.isTest ? 'Test' : item.typeLabel].filter(Boolean).join(' · ') }),
-                    ),
-                    el('span', { class: 'due', text: mark.kind === 'moved' ? `Now ${when}` : `Due ${when}` }),
-                  )
-                }),
-              ),
-            )
-          : null,
-        el(
-          'div',
-          { class: 'card', 'aria-label': 'Tonight’s plan' },
-          el(
+        { class: 'todo-head' },
+        el('h2', { text: todo.total ? `${todo.total} thing${todo.total === 1 ? '' : 's'} to do` : 'To do' }),
+        anyNew
+          ? el('button', { class: 'linklike', text: 'Got it', title: 'Clear the New and Date changed tags', onclick: async () => rerender(await send('clear-fresh')) })
+          : el('span', { class: 'urgency-key', 'aria-hidden': 'true' }, 'Later', el('span', { class: 'urgency-scale' }), 'Now'),
+      ),
+      todo.shown ? todo.node : el('p', { class: 'empty', text: courseFilter === 'all' ? 'Nothing left to do. Nice.' : `Nothing due for ${courseFilter}.` }),
+      view.doneToday?.length
+        ? el(
             'div',
-            { class: 'plan-bar' },
-            plan.rows.length
-              ? el(
-                  'div',
-                  { class: 'plan-stats' },
-                  el('span', { class: 'eyebrow', text: 'Tonight’s budget' }),
-                  el('strong', { text: `About ${minutesLabel(plan.minutes)}` }),
-                  el('span', { text: sessions }),
-                )
-              : el('div', { class: 'plan-stats' }, el('span', { class: 'eyebrow', text: 'Tonight’s budget' }), el('span', { text: 'Clear through tomorrow' })),
-            visibleCourses.length > 1
-              ? el(
-                  'div',
-                  { class: 'filter-row' },
-                  el(
-                    'select',
-                    {
-                      class: 'filter-select',
-                      'aria-label': 'Filter by course',
-                      onchange: (e) => {
-                        courseFilter = e.target.value
-                        render({ ...view, forceRender: true })
-                      },
-                    },
-                    el('option', { value: 'all', selected: courseFilter === 'all', text: 'All courses' }),
-                    visibleCourses.map((c) => el('option', { value: c, selected: courseFilter === c, text: c })),
-                  ),
-                )
-              : null,
-          ),
-          el(
-            'section',
-            { 'aria-label': 'Homework' },
-            el('h2', { class: 'section-title' }, 'Homework', el('span', { class: 'muted hint', text: 'Most important first' })),
-            homework.shown ? homework.node : el('p', { class: 'empty', text: 'Nothing left to do. Nice.' }),
-          ),
-          view.doneToday?.length
-            ? el(
-                'div',
-                {},
-                el(
-                  'button',
-                  {
-                    class: 'done-toggle',
-                    'aria-expanded': String(showDoneToday),
-                    onclick: () => {
-                      showDoneToday = !showDoneToday
-                      render({ ...view, forceRender: true })
-                    },
-                  },
-                  el('span', { text: `Done today (${view.doneToday.length})` }),
-                  el('span', { text: showDoneToday ? 'Hide' : 'Show' }),
-                ),
-                showDoneToday ? doneList(view.doneToday, { view, onToggle: toggle, onDelete: del }) : null,
-              )
-            : null,
-        ),
-      ),
+            {},
+            el(
+              'button',
+              {
+                class: 'done-toggle',
+                'aria-expanded': String(showDoneToday),
+                onclick: () => {
+                  showDoneToday = !showDoneToday
+                  render({ ...view, forceRender: true })
+                },
+              },
+              el('span', { text: `Done today (${view.doneToday.length})` }),
+              el('span', { text: showDoneToday ? 'Hide' : 'Show' }),
+            ),
+            showDoneToday ? doneList(view.doneToday, { view, onToggle: toggle, onDelete: del }) : null,
+          )
+        : null,
+    ),
+    el(
+      'section',
+      { class: 'card todo-focus', 'aria-label': 'Focus' },
       el(
         'div',
-        { class: 'stack' },
-        focusCard(view, rerender),
-        el(
-          'section',
-          { class: 'card', 'aria-label': 'Tests and quizzes' },
-          el('h2', { class: 'section-title', text: 'Tests and quizzes' }),
-          tests.shown ? tests.node : el('p', { class: 'empty', text: 'No tests or quizzes in the next four weeks.' }),
-        ),
+        { class: 'todo-focus-status' },
+        strip(view),
+        view.lock.reason === 'break' ? el('button', { class: 'linklike', text: 'End break', onclick: async () => rerender(await send('end-break')) }) : null,
       ),
+      focusControl(view, { send, rerender, compact: true }),
     ),
   )
 }
 
-function focusCard(view, rerender) {
+const SVG = 'http://www.w3.org/2000/svg'
+function svg(tag, attrs = {}, ...children) {
+  const node = document.createElementNS(SVG, tag)
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value)
+  node.append(...children.flat())
+  return node
+}
+
+/** One ring of the progress circle: a track, and an arc for the share that's done. */
+function ring(radius, share, color, label) {
+  const around = 2 * Math.PI * radius
+  const title = svg('title')
+  title.textContent = label
+  return svg(
+    'g',
+    {},
+    title,
+    svg('circle', { class: 'ring-track', cx: 90, cy: 90, r: radius }),
+    share > 0
+      ? svg('circle', { class: 'ring-done', cx: 90, cy: 90, r: radius, stroke: color, 'stroke-dasharray': `${(around * share).toFixed(1)} ${around.toFixed(1)}`, transform: 'rotate(-90 90 90)' })
+      : document.createComment(''),
+  )
+}
+
+/** The circle of how much is done, and every course with what it has left. */
+function progressCard(view, courses) {
+  const done = courses.reduce((sum, c) => sum + c.done, 0)
+  const total = done + courses.reduce((sum, c) => sum + c.open, 0)
+  const percent = total ? Math.round((done / total) * 100) : 0
+  // The outer ring is everything; inside it, one ring for each course that has work (the busiest four).
+  const withWork = courses.filter((c) => c.open + c.done > 0).sort((a, b) => b.open + b.done - (a.open + a.done)).slice(0, 4)
+  const circle = svg(
+    'svg',
+    { class: 'progress-ring', viewBox: '0 0 180 180', role: 'img', 'aria-label': total ? `${done} of ${total} done, ${percent} percent` : 'Nothing due' },
+    ring(82, total ? done / total : 0, 'var(--ink)', `All courses: ${done} of ${total} done`),
+    withWork.map((c, i) => ring(72 - i * 10, c.done / (c.open + c.done), courseColor(c.name), `${c.name}: ${c.done} of ${c.open + c.done} done`)),
+  )
+  const choose = (name) => () => {
+    courseFilter = name
+    render({ ...view, forceRender: true })
+  }
+  const row = (name, label, note, color) =>
+    el(
+      'li',
+      {},
+      el(
+        'button',
+        { class: 'course-row', 'aria-pressed': String(courseFilter === name), onclick: choose(name) },
+        el('span', { class: 'course-dot', style: `background:${color}` }),
+        el('span', { class: 'course-row-name', text: label }),
+        el('span', { class: 'course-row-note', text: note }),
+      ),
+    )
+  const noteFor = (c) => {
+    if (!c.open && !c.done) return 'Nothing due'
+    if (!c.open) return `All ${c.done} done`
+    return `${c.open} to do${c.overdue ? `, ${c.overdue} late` : ''}`
+  }
+
+  return el(
+    'section',
+    { class: 'card progress-card', 'aria-label': 'Progress' },
+    el(
+      'div',
+      { class: 'progress-figure' },
+      circle,
+      el('div', { class: 'progress-center' }, total ? [el('strong', { text: `${percent}%` }), el('span', { text: `${done}/${total}` })] : el('span', { text: 'Nothing due' })),
+    ),
+    courses.length
+      ? el(
+          'ul',
+          { class: 'course-rows', 'aria-label': 'Courses' },
+          row('all', 'All courses', total ? `${total - done} to do` : 'Nothing due', 'var(--ink)'),
+          [...courses].sort((a, b) => a.name.localeCompare(b.name)).map((c) => row(c.name, c.name, noteFor(c), courseColor(c.name))),
+        )
+      : el('p', { class: 'empty', text: 'No courses found in Canvas yet.' }),
+  )
+}
+
+function focusWeekCard(view) {
   const log = view.focusLog
   const week = view.focusWeek ?? []
   const maxMin = Math.max(25, ...week.map((d) => d.minutes))
@@ -365,23 +373,14 @@ function focusCard(view, rerender) {
 
   return el(
     'section',
-    { class: 'card focus-card', 'aria-label': 'Focus' },
+    { class: 'card focus-card', 'aria-label': 'Focus this week', style: 'margin-top:16px' },
     el(
       'div',
-      { class: 'focus-head' },
-      strip(view),
-      view.lock.reason === 'break'
-        ? el('button', { class: 'linklike', text: 'End break', onclick: async () => rerender(await send('end-break')) })
-        : null,
-    ),
-    focusControl(view, { send, rerender }),
-    el(
-      'div',
-      { class: 'focus-week' },
+      { class: 'focus-week', style: 'border-top:0' },
       el(
         'div',
         { class: 'focus-week-head' },
-        el('span', { class: 'muted', text: log.sessions ? `${log.sessions} session${log.sessions === 1 ? '' : 's'} today · ${log.minutes} min` : 'No sessions yet today' }),
+        el('span', { class: 'muted', text: log.sessions ? `${log.sessions} focus session${log.sessions === 1 ? '' : 's'} today · ${log.minutes} min` : 'No focus sessions yet today' }),
         el('span', { class: 'mono muted', text: `${minutesLabel(weekTotal)} / 7d` }),
       ),
       el(
@@ -452,6 +451,7 @@ function upcomingView(view) {
             }),
           )
         : el('div', { class: 'card' }, el('p', { class: 'empty', text: 'Nothing upcoming across your classes.' })),
+      focusWeekCard(view),
     )
   }
 
@@ -480,6 +480,7 @@ function upcomingView(view) {
           }),
         )
       : el('div', { class: 'card' }, el('p', { class: 'empty', text: 'Nothing scheduled for the next week.' })),
+    focusWeekCard(view),
   )
 }
 

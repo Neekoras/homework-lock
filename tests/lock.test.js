@@ -3,6 +3,8 @@ import { test } from 'node:test'
 import {
   blockRules, blockedPageUrl, returnUrl, blockingItems, breaksLeft, cleanSite, courseSummaries, current, diffItems, estimate, groupOf, importance, isDone, lockState, logFocus, passesToday, pauseWait, pruneFresh, ranked,
   recordFocusHistory, startFocus, takeBreak, takePass, tonightPlan, weekFocusSeries, weeklySchedule, whyImportant, withDefaults, withinHours,
+  byUrgency,
+  urgency,
 } from '../src/lib/lock.js'
 
 const NOW = new Date(2026, 10, 18, 15, 0) // Wed 18 Nov 2026, 3:00 pm local
@@ -308,4 +310,31 @@ test('courseSummaries and weeklySchedule organize items by class and day', () =>
   const week = weeklySchedule(items, {}, {}, s, NOW)
   assert.deepEqual(week.map((b) => b.label), ['Overdue'])
   assert.equal(week[0].minutes, 30)
+})
+
+test('urgency runs from 0 for work far off to 4 for work due within a day', () => {
+  const now = new Date('2026-03-02T16:00:00')
+  const due = (hours, extra = {}) => ({ id: `u${hours}`, dueAt: new Date(now.getTime() + hours * 3_600_000).toISOString(), status: 'todo', ...extra })
+  assert.equal(urgency(due(-5), now), 4) // overdue
+  assert.equal(urgency(due(6), now), 4)
+  assert.equal(urgency(due(30), now), 3)
+  assert.equal(urgency(due(72), now), 2)
+  assert.equal(urgency(due(120), now), 1)
+  assert.equal(urgency(due(400), now), 0)
+  assert.equal(urgency({ id: 'n', dueAt: null, status: 'todo' }, now), 0)
+  // A test counts one step sooner, but not when it's more than two weeks away.
+  assert.equal(urgency(due(72, { isTest: true }), now), 3)
+  assert.equal(urgency(due(400, { isTest: true }), now), 0)
+})
+
+test('byUrgency puts the reddest work first and leaves out finished work', () => {
+  const now = new Date('2026-03-02T16:00:00')
+  const at = (hours) => new Date(now.getTime() + hours * 3_600_000).toISOString()
+  const items = [
+    { id: 'far-big', dueAt: at(200), points: 200, status: 'todo' },
+    { id: 'soon-small', dueAt: at(30), points: 5, status: 'todo' },
+    { id: 'late', dueAt: at(-2), points: 10, status: 'todo' },
+    { id: 'handed-in', dueAt: at(3), points: 10, status: 'done' },
+  ]
+  assert.deepEqual(byUrgency(items, {}, now).map((i) => i.id), ['late', 'soon-small', 'far-big'])
 })

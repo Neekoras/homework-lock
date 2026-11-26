@@ -92,32 +92,41 @@ try {
     assert.equal(s.items.length, 7) // seven pieces of work; the announcement is dropped
   })
 
-  await step('the dashboard ranks homework most important first, lists tests, and shows the lock', async () => {
+  await step('the dashboard shows one list, most urgent first and coloured by urgency, and shows the lock', async () => {
     await dash.getByRole('status').filter({ hasText: 'Locked' }).first().waitFor()
-    const tests = dash.getByLabel('Tests and quizzes', { exact: true })
-    await tests.getByText('Quiz 3: Neural network structure').waitFor()
-    await tests.getByText('Unit 5 test').waitFor()
-    assert.equal(await dash.getByText('Quiz 2: Unit circle').count(), 0) // a quiz that already happened isn't listed
-    const rows = dash.getByLabel('Homework', { exact: true }).locator('ol.ranked > li')
+    const rows = dash.locator('section.todo-card ol.todo > li')
     await rows.first().waitFor()
-    const order = await rows.evaluateAll((list) => list.map((li) => li.textContent))
-    assert.match(order[0], /Cell respiration lab report.*Overdue/s) // overdue first
-    assert.ok(order.findIndex((t) => t.includes('DBQ')) < order.findIndex((t) => t.includes('Problem set 4')), 'due today outranks due in three days')
-    assert.equal(await dash.getByLabel('Just posted').count(), 0) // connecting for the first time isn't news
-  })
-
-  await step('tonight\u2019s plan adds up the work and takes a corrected time', async () => {
-    const plan = dash.getByLabel('Tonight’s plan')
-    // Late lab 30 min + quiz 45 + DBQ 45 = 2 h, which is 5 sessions of 25.
-    await plan.getByText('About 2 h', { exact: true }).waitFor()
-    await plan.getByText('5 focus sessions of 25 min').waitFor()
-    await plan.getByLabel('Time for DBQ: Causes of the Civil War').selectOption('90')
-    await plan.getByText('About 2 h 45 min').waitFor()
-    assert.equal((await state()).estimates['assignment-3'], 90)
+    const order = await rows.evaluateAll((list) => list.map((li) => ({ text: li.textContent, urgency: li.dataset.urgency })))
+    const row = (name) => order.findIndex((r) => r.text.includes(name))
+    assert.match(order[0].text, /Cell respiration lab report.*Overdue/s) // overdue first
+    assert.equal(order[0].urgency, '4')
+    assert.ok(row('Quiz 3: Neural network structure') >= 0 && row('Unit 5 test') >= 0, 'tests are in the same list')
+    assert.ok(row('DBQ') < row('Problem set 4'), 'due today comes before due in three days')
+    assert.equal(order[row('DBQ')].urgency, '4')
+    assert.ok(Number(order[row('Problem set 4')].urgency) < 4, 'work days away is not red')
+    assert.equal(await dash.getByText('Quiz 2: Unit circle').count(), 0) // a quiz that already happened isn't listed
+    assert.equal(await dash.locator('.tag.new').count(), 0) // connecting for the first time isn't news
+    // Every course is listed, including one with nothing due, and the circle counts what's done.
+    const courses = dash.getByLabel('Courses', { exact: true })
+    await courses.getByRole('button', { name: /Beginning Band.*Nothing due/ }).waitFor()
+    await courses.getByRole('button', { name: /AP Biology.*1 to do, 1 late/ }).waitFor()
+    await dash.getByRole('img', { name: /^\d+ of \d+ done/ }).waitFor()
+    await courses.getByRole('button', { name: /Beginning Band/ }).click()
+    await dash.getByText('Nothing due for Beginning Band.').waitFor()
+    await courses.getByRole('button', { name: /All courses/ }).click()
+    await rows.first().waitFor()
     await dash.screenshot({ path: path.join(shots, '2-dashboard.png'), fullPage: true })
     await dash.emulateMedia({ colorScheme: 'dark' })
     await dash.screenshot({ path: path.join(shots, '2-dashboard-dark.png'), fullPage: true })
     await dash.emulateMedia({ colorScheme: 'light' })
+  })
+
+  await step('a corrected time for a piece of work is kept', async () => {
+    await dash.getByRole('tab', { name: 'Upcoming' }).click()
+    await dash.getByLabel('Time for DBQ: Causes of the Civil War').first().selectOption('90')
+    await dash.waitForFunction(async () => (await chrome.storage.local.get('estimates')).estimates?.['assignment-3'] === 90)
+    await dash.screenshot({ path: path.join(shots, '2b-upcoming.png'), fullPage: true })
+    await dash.getByRole('tab', { name: 'To do' }).click()
   })
 
   await step('the toolbar badge counts what is blocking', async () => {
@@ -131,7 +140,7 @@ try {
     await dash.locator('.sites li', { hasText: SITE }).waitFor()
     assert.ok((await state()).settings.sites.includes(SITE))
     await dash.screenshot({ path: path.join(shots, '6-settings.png'), fullPage: true })
-    await dash.getByRole('tab', { name: 'Overview' }).click()
+    await dash.getByRole('tab', { name: 'To do' }).click()
   })
 
   const tab = await context.newPage()
@@ -207,9 +216,8 @@ try {
     ITEMS.push(item(8, 'assignment', 'Precalculus', 'Worksheet 5.3: Trig identities', new Date(Date.now() + 30 * 3_600_000).toISOString(), 15))
     await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
     await dash.reload()
-    const posted = dash.getByLabel('Just posted')
-    await posted.getByText('Worksheet 5.3: Trig identities').waitFor()
-    await dash.getByLabel('Homework', { exact: true }).locator('li', { hasText: 'Worksheet 5.3' }).getByText('New', { exact: true }).waitFor()
+    const todo = dash.locator('section.todo-card')
+    await todo.locator('li', { hasText: 'Worksheet 5.3: Trig identities' }).getByText('New', { exact: true }).waitFor()
     const s = await state()
     assert.equal(s.fresh['assignment-8'].kind, 'new')
     const shown = Object.keys(await worker.evaluate(() => chrome.notifications.getAll()))
@@ -217,8 +225,8 @@ try {
     await dash.screenshot({ path: path.join(shots, '9-just-posted.png'), fullPage: true })
     await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
     assert.equal(Object.keys(await worker.evaluate(() => chrome.notifications.getAll())).filter((k) => k.startsWith('new:')).length, 1) // not announced again
-    await posted.getByRole('button', { name: 'Got it' }).click()
-    await dash.getByLabel('Just posted').waitFor({ state: 'detached' })
+    await todo.getByRole('button', { name: 'Got it' }).click()
+    await todo.locator('.tag.new').waitFor({ state: 'detached' })
   })
 
   await step('pause style waits, then lets the site through for a few minutes', async () => {
@@ -322,7 +330,7 @@ try {
     await dash.getByRole('tab', { name: 'Settings' }).click()
     await dash.getByLabel('Block these sites until my work is done').uncheck()
     await dash.getByText('Saved').waitFor()
-    await dash.getByRole('tab', { name: 'Overview' }).click()
+    await dash.getByRole('tab', { name: 'To do' }).click()
     await dash.getByRole('status').filter({ hasText: 'Blocking is off' }).first().waitFor()
     await visit(tab)
     await tab.locator('#distraction').waitFor()

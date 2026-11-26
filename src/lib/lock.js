@@ -255,6 +255,22 @@ export function ranked(items, manualDone, now) {
   return items.filter((item) => !isDone(item, manualDone, now)).sort((a, b) => importance(b, now) - importance(a, now))
 }
 
+/**
+ * How pressing an item is, from 0 (plenty of time) to 4 (overdue or due within a day).
+ * A test counts one step sooner than homework due at the same time, because studying takes days.
+ */
+export function urgency(item, now) {
+  if (!item.dueAt) return 0
+  const hours = (new Date(item.dueAt).getTime() - now.getTime()) / 3_600_000
+  const base = hours < 24 ? 4 : hours < 48 ? 3 : hours < 96 ? 2 : hours < 168 ? 1 : 0
+  return Math.min(4, base + (item.isTest && hours < 336 ? 1 : 0))
+}
+
+/** Open items, most urgent first; within the same urgency, the most important first. */
+export function byUrgency(items, manualDone, now) {
+  return ranked(items, manualDone, now).sort((a, b) => urgency(b, now) - urgency(a, now))
+}
+
 // ---- noticing what teachers post -------------------------------------------------
 
 /**

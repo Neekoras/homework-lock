@@ -1,7 +1,7 @@
 // Shared UI builders for the popup, dashboard, and blocked page.
 // All text from Canvas goes in with textContent, never as HTML.
 
-import { ESTIMATE_CHOICES, GROUPS, estimate, groupOf, isDone, ranked, whyImportant } from './lock.js'
+import { ESTIMATE_CHOICES, GROUPS, byUrgency, estimate, groupOf, isDone, ranked, urgency, whyImportant } from './lock.js'
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag)
@@ -190,6 +190,40 @@ export function rankedList(items, { view, onToggle, onDelete, onEstimate, limit 
           { class: 'due-col' },
           showEstimate ? estimateSelect(item, view, onEstimate) : null,
           el('span', { class: 'due' }, el('span', { class: 'why', text: why }), item.dueAt ? el('span', { class: 'when', text: dueLabel(item, groupOf(item, now), now) }) : null),
+          item.isCustom && onDelete
+            ? el('button', { class: 'del-btn', 'aria-label': `Delete ${item.title}`, title: 'Delete task', text: '×', onclick: () => onDelete(item) })
+            : null,
+        ),
+      ),
+    )
+  }
+  return { node: list, shown: Math.min(order.length, limit), total: order.length }
+}
+
+const URGENCY_WORDS = ['Plenty of time', 'This week', 'Coming up', 'Soon', 'Now']
+
+/**
+ * Everything still to do in one list, most urgent first. Each row is coloured from green (plenty of
+ * time) to red (due now); the words on the row say the same thing, so colour is never the only cue.
+ * @param {object[]} items
+ */
+export function todoList(items, { view, onToggle, onDelete, limit = Infinity }) {
+  const now = new Date()
+  const order = byUrgency(items, view.manualDone, now)
+  const list = el('ol', { class: 'work todo' })
+  for (const item of order.slice(0, limit)) {
+    const level = urgency(item, now)
+    const kind = item.isTest && item.typeLabel !== 'Quiz' ? ['Test'] : []
+    list.append(
+      el(
+        'li',
+        { 'data-urgency': level, title: URGENCY_WORDS[level] },
+        checkbox(item, view, false, onToggle),
+        el('span', {}, titleOf(item, view), metaNode(item, kind)),
+        el(
+          'span',
+          { class: 'due-col' },
+          el('span', { class: 'due' }, el('span', { class: 'why', text: whyImportant(item, now) }), item.dueAt ? el('span', { class: 'when', text: dueLabel(item, groupOf(item, now), now) }) : null),
           item.isCustom && onDelete
             ? el('button', { class: 'del-btn', 'aria-label': `Delete ${item.title}`, title: 'Delete task', text: '×', onclick: () => onDelete(item) })
             : null,
