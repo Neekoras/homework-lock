@@ -1,30 +1,66 @@
 #app {
   max-width: 1080px;
   margin: 0 auto;
-  padding: 28px 16px 56px;
+  padding: 20px 20px 56px;
 }
 
-.top {
+/* ---- top bar ---- */
+
+.topbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: 14px;
+  padding-bottom: 16px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
 }
 
-.top h1 {
-  font-size: 30px;
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
+
+.brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--bg);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.brand h1 {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.brand .muted {
+  margin-top: 2px;
+  font-size: 12.5px;
+}
+
+.top-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- main overview grid ---- */
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1.45fr) minmax(300px, 0.95fr);
   gap: 16px;
   align-items: start;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 880px) {
   .layout {
     grid-template-columns: 1fr;
   }
@@ -35,18 +71,331 @@
   gap: 16px;
 }
 
-.card > .strip {
-  border-radius: 0;
+/* ---- unified work queue + tonight's plan bar ---- */
+
+.plan-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  padding: 10px 16px;
+  background: var(--sunken);
+  border-bottom: 1px solid var(--line);
 }
 
-.panel {
-  padding: 14px;
+.plan-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.plan-stats .eyebrow {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-3);
+  margin-right: 2px;
+}
+
+.plan-stats strong {
+  font-family: var(--display);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.plan-stats span {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-select {
+  width: auto;
+  height: 28px;
+  font-size: 12px;
+  padding: 0 24px 0 9px;
+}
+
+/* ---- inline add task form ---- */
+
+.add-task-card {
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+  background: var(--surface);
+}
+
+.add-task-grid {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 1fr auto;
+  gap: 8px;
+  align-items: end;
+}
+
+@media (max-width: 720px) {
+  .add-task-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.add-task-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* ---- focus card & 7-day bar chart ---- */
+
+.focus-card .focus-head {
+  padding: 12px 16px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.focus-card .focus {
+  padding: 12px 16px 14px;
+}
+
+.focus-card .focus.idle {
+  display: grid;
+  justify-content: stretch;
+  gap: 10px;
+}
+
+.focus-card .timer {
+  font-size: 40px;
+  color: var(--accent);
+}
+
+.focus-card .focus.resting .timer {
+  color: var(--ok);
+}
+
+.focus-card .focus-start {
+  display: flex;
+  gap: 8px;
+}
+
+.focus-card .focus-start .btn.primary {
+  flex: 1;
+}
+
+.focus-task-select {
+  font-size: 12.5px;
+  height: 30px;
+}
+
+.focus-week {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+
+.focus-week-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.week-bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  align-items: end;
+  height: 54px;
+}
+
+.week-bar {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 4px;
+  height: 100%;
+  align-items: end;
+  justify-items: center;
+}
+
+.week-bar .bar-track {
+  width: 100%;
+  height: 36px;
+  border-radius: 4px;
+  background: var(--sunken);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.week-bar .bar-fill {
+  width: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+  opacity: 0.72;
+  min-height: 2px;
+}
+
+.week-bar.today .bar-fill {
+  opacity: 1;
+}
+
+.week-bar .bar-day {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+
+.week-bar.today .bar-day {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ---- posted & notice ---- */
+
+.work.posted li {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.notice {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--late-soft);
+  color: var(--late);
+  font-size: 13px;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.hint {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* ---- upcoming & courses views ---- */
+
+.subview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.subview-head h2 {
+  font-size: 18px;
+}
+
+.upcoming-grid {
   display: grid;
   gap: 12px;
 }
 
+.day-card .section-header {
+  background: var(--sunken);
+  padding: 9px 16px;
+}
+
+.day-card.is-overdue .section-header {
+  background: var(--late-soft);
+  color: var(--late);
+}
+
+.courses-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+
+.course-card {
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.course-card.muted-course {
+  opacity: 0.68;
+}
+
+.course-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.course-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14.5px;
+}
+
+.grade-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--sunken);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.course-counts {
+  display: flex;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.course-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* ---- structured settings ---- */
+
+.settings-wrap {
+  max-width: 760px;
+  display: grid;
+  gap: 14px;
+}
+
+.panel {
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .panel h2 {
-  font-size: 15px;
+  font-size: 15.5px;
 }
 
 .panel p {
@@ -57,6 +406,22 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
+  align-items: end;
+}
+
+@media (max-width: 600px) {
+  .row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sub-settings {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  border: 1px solid var(--line);
 }
 
 .sites {
@@ -71,19 +436,21 @@
 .sites li {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 4px 3px 9px;
-  border-radius: 999px;
+  gap: 5px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
   background: var(--sunken);
-  font-size: 13px;
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 .sites button {
   border: 0;
   background: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
   cursor: pointer;
   color: var(--ink-2);
   line-height: 1;
@@ -96,29 +463,35 @@
 
 .add-site {
   display: flex;
-  gap: 6px;
+  gap: 8px;
 }
 
-.notice {
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: var(--lock-soft);
-  font-size: 13px;
-  display: grid;
-  gap: 8px;
-  justify-items: start;
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
 }
+
+.saved {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ok);
+}
+
+/* ---- connect screen ---- */
 
 .connect {
-  max-width: 520px;
+  max-width: 480px;
   margin: 8vh auto 0;
-  padding: 22px;
+  padding: 24px;
   display: grid;
   gap: 14px;
 }
 
 .connect h1 {
-  font-size: 26px;
+  font-size: 24px;
 }
 
 .connect ol {
@@ -126,19 +499,16 @@
   padding-left: 18px;
   color: var(--ink-2);
   font-size: 13px;
+  display: grid;
+  gap: 4px;
 }
 
 details summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--ink-2);
 }
 
 details .field {
   margin-top: 8px;
-}
-
-.saved {
-  font-size: 12px;
-  color: var(--ok);
 }

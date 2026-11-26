@@ -98,3 +98,21 @@ test('lists work across pages, dropping old finished items', async () => {
   assert.deepEqual(items.map((i) => i.title), ['Old and missing', 'Due tomorrow', 'Later essay'])
   assert.equal(fetch.calls.length, 2)
 })
+
+test('reads active courses with grades and falls back to [] on error', async () => {
+  const fetch = fakeFetch({
+    '/api/v1/courses': {
+      body: [
+        { id: 1, name: 'AP Biology', course_code: 'BIO-401', enrollments: [{ type: 'student', computed_current_score: 92.4, computed_current_grade: 'A-' }] },
+        { id: 2, name: 'Homeroom', course_code: 'HR', enrollments: [] },
+      ],
+    },
+  })
+  const courses = await canvasClient(BASE, { fetch }).courses()
+  assert.deepEqual(courses, [
+    { id: 1, name: 'AP Biology', courseCode: 'BIO-401', score: 92.4, grade: 'A-' },
+    { id: 2, name: 'Homeroom', courseCode: 'HR', score: null, grade: null },
+  ])
+  const broken = canvasClient(BASE, { fetch: fakeFetch({}) })
+  assert.deepEqual(await broken.courses(), [])
+})

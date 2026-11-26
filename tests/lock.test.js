@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blockRules, blockingItems, breaksLeft, cleanSite, groupOf, isDone, lockState, takeBreak, withDefaults, withinHours } from '../src/lib/lock.js'
+import {
+  blockRules, blockedPageUrl, returnUrl, blockingItems, breaksLeft, cleanSite, courseSummaries, current, diffItems, estimate, groupOf, importance, isDone, lockState, logFocus, passesToday, pauseWait, pruneFresh, ranked,
+  recordFocusHistory, startFocus, takeBreak, takePass, tonightPlan, weekFocusSeries, weeklySchedule, whyImportant, withDefaults, withinHours,
+} from '../src/lib/lock.js'
 
 const NOW = new Date(2026, 10, 18, 15, 0) // Wed 18 Nov 2026, 3:00 pm local
 const at = (dayOffset, hour) => new Date(2026, 10, 18 + dayOffset, hour, 0).toISOString()
@@ -74,11 +77,34 @@ test('cleans up sites the student types', () => {
 })
 
 test('blocking rules exist only while locked and send sites to the blocked page', () => {
-  assert.deepEqual(blockRules(['youtube.com'], false), [])
-  const rules = blockRules(['youtube.com', 'reddit.com'], true)
+  const page = 'chrome-extension://abc/src/blocked/blocked.html'
+  assert.deepEqual(blockRules(['youtube.com'], false, page), [])
+  const rules = blockRules(['youtube.com', 'reddit.com'], true, page)
   assert.deepEqual(rules.map((r) => r.id), [1, 2])
-  assert.deepEqual(rules[0].condition, { requestDomains: ['youtube.com'], resourceTypes: ['main_frame'] })
-  assert.equal(rules[1].action.redirect.extensionPath, '/src/blocked/blocked.html?site=reddit.com')
+  assert.deepEqual(rules[0].condition.resourceTypes, ['main_frame'])
+  // The whole address being opened is carried after the "#".
+  assert.equal(rules[1].action.redirect.regexSubstitution, `${page}?site=reddit.com#\\0`)
+  const matches = (url) => new RegExp(rules[0].condition.regexFilter).test(url)
+  assert.ok(matches('https://www.youtube.com/watch?v=abc'))
+  assert.ok(matches('http://youtube.com'))
+  assert.ok(matches('https://m.youtube.com/shorts/x#t=3'))
+  assert.ok(!matches('https://notyoutube.com/'))
+  assert.ok(!matches('https://youtube.com.evil.example/'))
+  assert.ok(!matches('https://example.com/?u=https://youtube.com/'))
+  assert.equal(blockedPageUrl(page, 'youtube.com', 'https://www.youtube.com/watch?v=abc'), `${page}?site=youtube.com#https://www.youtube.com/watch?v=abc`)
+})
+
+test('the blocked page only sends you on to a real page of the blocked site', () => {
+  assert.equal(returnUrl('https://www.youtube.com/watch?v=abc&t=10s', 'youtube.com'), 'https://www.youtube.com/watch?v=abc&t=10s')
+  assert.equal(returnUrl('http://youtube.com', 'youtube.com'), 'http://youtube.com/')
+  assert.equal(returnUrl('', 'youtube.com'), null)
+  assert.equal(returnUrl('not an address', 'youtube.com'), null)
+  assert.equal(returnUrl('https://evil.example/watch', 'youtube.com'), null) // another site
+  assert.equal(returnUrl('https://youtube.com.evil.example/', 'youtube.com'), null)
+  assert.equal(returnUrl('https://notyoutube.com/', 'youtube.com'), null)
+  assert.equal(returnUrl('javascript:alert(1)//youtube.com', 'youtube.com'), null)
+  assert.equal(returnUrl('https://youtube.com@evil.example/', 'youtube.com'), null)
+  assert.equal(returnUrl('https://user:pw@youtube.com/', 'youtube.com'), null)
 })
 
 test('groups items by when they are due', () => {
@@ -97,4 +123,189 @@ test('settings from an older version get the new defaults', () => {
   assert.equal(merged.notify.dailyAt, null)
   assert.deepEqual(merged.notify.hoursBefore, [24, 2])
   assert.ok(merged.sites.includes('youtube.com'))
+})
+
+test('a focus session blocks whatever is due, then gives a break that unblocks whatever is due', () => {
+  const focus = startFocus(settings, NOW)
+  assert.equal(focus.until, NOW.getTime() + 25 * 60_000)
+  assert.equal(focus.breakUntil, focus.until + 5 * 60_000)
+  assert.equal(startFocus(settings, NOW, 45).minutes, 45)
+  assert.equal(startFocus(settings, NOW, 9999).minutes, 180) // capped
+
+  const nothingDue = { items: [], settings, manualDone: {}, breakState: null, focus }
+  const during = lockState({ ...nothingDue, now: new Date(NOW.getTime() + 60_000) })
+  assert.equal(during.reason, 'focus')
+  assert.equal(during.locked, true)
+  // Focus even overrides "blocking is off" and lock hours: the student asked for it.
+  assert.equal(lockState({ ...nothingDue, settings: { ...settings, lockEnabled: false }, now: NOW }).locked, true)
+
+  const workDue = { ...nothingDue, items: [item('tonight', at(0, 23))] }
+  const resting = lockState({ ...workDue, now: new Date(focus.until + 60_000) })
+  assert.equal(resting.reason, 'rest')
+  assert.equal(resting.locked, false)
+  assert.equal(resting.restUntil, focus.breakUntil)
+
+  const after = lockState({ ...workDue, now: new Date(focus.breakUntil + 1000) })
+  assert.equal(after.reason, 'locked') // back to the due-work rules
+  assert.equal(lockState({ ...nothingDue, now: new Date(focus.breakUntil + 1000) }).reason, 'clear')
+})
+
+test('finished focus sessions are tallied per day', () => {
+  let log = logFocus(null, { minutes: 25 }, NOW)
+  log = logFocus(log, { minutes: 45 }, NOW)
+  assert.deepEqual(log, { day: '2026-11-18', sessions: 2, minutes: 70 })
+  assert.deepEqual(logFocus(log, { minutes: 25 }, new Date(2026, 10, 19, 9, 0)), { day: '2026-11-19', sessions: 1, minutes: 25 })
+})
+
+test('homework is ranked most important first, with a reason', () => {
+  const items = [
+    item('small-tomorrow', at(1, 9), { points: 5 }),
+    item('big-in-3-days', at(3, 9), { points: 100 }),
+    item('tonight', at(0, 21), { points: 10 }),
+    item('overdue-small', at(-1, 9), { points: 5, status: 'missing' }),
+    item('overdue-big', at(-2, 9), { points: 50, status: 'missing' }),
+    item('next-week', at(8, 9), { points: 10 }),
+    item('finished', at(0, 20), { status: 'done', points: 500 }),
+  ]
+  assert.deepEqual(ranked(items, {}, NOW).map((i) => i.id), ['overdue-big', 'overdue-small', 'tonight', 'small-tomorrow', 'big-in-3-days', 'next-week'])
+  // Ticking something off takes it out of the ranking.
+  assert.ok(!ranked(items, { tonight: '2026-11-18' }, NOW).some((i) => i.id === 'tonight'))
+  // Worth breaks ties: of things due at the same time, a test comes first, then the bigger assignment.
+  const tie = [item('a', at(1, 9), { points: 10 }), item('b', at(1, 9), { points: 80 }), item('c', at(1, 9), { points: 10, isTest: true })]
+  assert.deepEqual(ranked(tie, {}, NOW).map((i) => i.id), ['c', 'b', 'a'])
+  assert.ok(importance(items[4], NOW) > importance(items[2], NOW))
+
+  assert.equal(whyImportant(items[3], NOW), 'Overdue')
+  assert.equal(whyImportant(items[2], NOW), 'Due in 6 h')
+  assert.equal(whyImportant(item('x', at(0, 15) /* now */, {}), new Date(NOW.getTime() - 30 * 60_000)), 'Due in 30 min')
+  assert.equal(whyImportant(items[0], NOW), 'Due tomorrow')
+  assert.equal(whyImportant(item('y', at(1, 9), { points: 80 }), NOW), 'Tomorrow · 80 pts')
+  assert.equal(whyImportant(items[1], NOW), 'Worth 100 pts')
+  assert.equal(whyImportant(items[5], NOW), 'In 8 days')
+})
+
+test('spots newly posted work and moved due dates, but not on the first load', () => {
+  const a = item('a', at(1, 9))
+  const b = item('b', at(2, 9))
+  const first = diffItems(undefined, [a, b])
+  assert.deepEqual(first.events, []) // connecting for the first time isn't news
+  assert.deepEqual(first.known, { a: a.dueAt, b: b.dueAt })
+
+  const moved = { ...b, dueAt: at(4, 9) }
+  const c = item('c', at(3, 9))
+  const alreadyDone = item('d', at(3, 9), { status: 'done' })
+  const second = diffItems(first.known, [a, moved, c, alreadyDone])
+  assert.deepEqual(second.events, [{ id: 'b', kind: 'moved', from: b.dueAt }, { id: 'c', kind: 'new' }])
+  assert.deepEqual(diffItems(second.known, [a, moved, c, alreadyDone]).events, []) // told once
+})
+
+test('new and moved marks last two days and disappear with the item', () => {
+  const fresh = { a: { kind: 'new', at: NOW.getTime() - 3_600_000 }, old: { kind: 'new', at: NOW.getTime() - 50 * 3_600_000 }, gone: { kind: 'new', at: NOW.getTime() } }
+  assert.deepEqual(Object.keys(pruneFresh(fresh, [item('a', at(1, 9)), item('old', at(1, 9))], NOW)), ['a'])
+})
+
+test('tests and quizzes that have already happened are dropped; late homework stays', () => {
+  const items = [
+    item('old-quiz', at(-1, 9), { isTest: true, status: 'missing' }),
+    item('quiz-this-morning', at(0, 9), { isTest: true }),
+    item('quiz-tonight', at(0, 20), { isTest: true }),
+    item('late-homework', at(-1, 9), { status: 'missing' }),
+    item('no-date-test', null, { isTest: true }),
+  ]
+  assert.deepEqual(current(items, NOW).map((i) => i.id), ['quiz-tonight', 'late-homework', 'no-date-test'])
+})
+
+test('pause style: waiting out the pause opens the sites for a few minutes, and is counted', () => {
+  const pausing = { ...settings, blockStyle: 'pause', passMinutes: 5 }
+  const base = { items: [item('tonight', at(0, 23))], manualDone: {}, breakState: null, focus: null }
+  assert.equal(lockState({ ...base, settings: pausing, pass: null, now: NOW }).reason, 'locked')
+
+  const pass = takePass(null, pausing, NOW)
+  assert.deepEqual(pass, { day: '2026-11-18', count: 1, until: NOW.getTime() + 5 * 60_000 })
+  const during = lockState({ ...base, settings: pausing, pass, now: new Date(NOW.getTime() + 60_000) })
+  assert.equal(during.reason, 'pass')
+  assert.equal(during.locked, false)
+  assert.equal(lockState({ ...base, settings: pausing, pass, now: new Date(pass.until + 1000) }).reason, 'locked')
+
+  // A pass means nothing in block style, and never opens the sites during focus time.
+  assert.equal(lockState({ ...base, settings: { ...settings, blockStyle: 'block' }, pass, now: NOW }).reason, 'locked')
+  assert.equal(lockState({ ...base, settings: pausing, pass, focus: startFocus(pausing, NOW), now: NOW }).reason, 'focus')
+
+  assert.equal(takePass(pass, pausing, NOW).count, 2)
+  assert.equal(takePass(null, pausing, NOW, 15).until, NOW.getTime() + 15 * 60_000) // a length picked on the pause screen
+  assert.equal(takePass(null, pausing, NOW, 999).until, NOW.getTime() + 30 * 60_000) // capped
+
+  // The wait doubles each time it's been waited out today, up to five minutes, and starts over the next day.
+  const waits = [0, 1, 2, 3, 5, 9].map((count) => pauseWait(pausing, { day: '2026-11-18', count, until: 0 }, NOW))
+  assert.deepEqual(waits, [10, 20, 40, 80, 300, 300])
+  assert.equal(pauseWait(pausing, null, NOW), 10)
+  assert.equal(pauseWait(pausing, { day: '2026-11-17', count: 6, until: 0 }, NOW), 10)
+  assert.equal(passesToday(pass, NOW), 1)
+  assert.equal(passesToday(pass, new Date(2026, 10, 19, 9, 0)), 0)
+  assert.equal(takePass(pass, pausing, new Date(2026, 10, 19, 9, 0)).count, 1) // a new day starts the count again
+})
+
+test('tonight\'s plan adds up late work and what is due by the end of tomorrow', () => {
+  assert.equal(estimate(item('a', at(0, 20), { points: 5 })), 15)
+  assert.equal(estimate(item('a', at(0, 20), { points: 30 })), 30)
+  assert.equal(estimate(item('a', at(0, 20), { points: 50 })), 45)
+  assert.equal(estimate(item('a', at(0, 20), { points: 100 })), 60)
+  assert.equal(estimate(item('a', at(0, 20), {})), 30)
+  assert.equal(estimate(item('a', at(0, 20), { isTest: true, points: 100 })), 45)
+  assert.equal(estimate(item('a', at(0, 20), { points: 5 }), { a: 90 }), 90) // the student's own number wins
+
+  const items = [
+    item('late', at(-1, 9), { points: 30, status: 'missing' }),
+    item('tonight', at(0, 23), { points: 50 }),
+    item('tomorrow-test', at(1, 10), { isTest: true }),
+    item('next-week', at(6, 9), { points: 100 }),
+    item('finished', at(0, 22), { points: 100, status: 'done' }),
+    item('old-quiz', at(-1, 9), { isTest: true }),
+  ]
+  const plan = tonightPlan({ items, manualDone: {}, estimates: { tonight: 60 }, settings, now: NOW })
+  assert.deepEqual(plan.rows.map((r) => [r.item.id, r.minutes]), [['late', 30], ['tonight', 60], ['tomorrow-test', 45]])
+  assert.equal(plan.minutes, 135)
+  assert.equal(plan.sessions, 6) // 135 minutes in 25-minute sessions
+  assert.deepEqual(tonightPlan({ items: [], manualDone: {}, estimates: {}, settings, now: NOW }), { rows: [], minutes: 0, sessions: 0 })
+})
+
+test('muted courses are excluded from blocking and tonight plan', () => {
+  const items = [
+    item('bio', at(0, 23), { course: 'AP Biology' }),
+    item('hr', at(0, 23), { course: 'Homeroom' }),
+  ]
+  const mutedSettings = { ...settings, mutedCourses: ['Homeroom'] }
+  assert.deepEqual(blockingItems(items, mutedSettings, {}, NOW).map((i) => i.id), ['bio'])
+  assert.deepEqual(tonightPlan({ items, manualDone: {}, estimates: {}, settings: mutedSettings, now: NOW }).rows.map((r) => r.item.id), ['bio'])
+})
+
+test('focus history rolls over 14 days and builds a 7-day series', () => {
+  let history = recordFocusHistory({ '2026-10-01': { sessions: 2, minutes: 50 } }, { minutes: 25 }, NOW)
+  history = recordFocusHistory(history, { minutes: 45 }, NOW)
+  assert.equal(history['2026-10-01'], undefined)
+  assert.deepEqual(history['2026-11-18'], { sessions: 2, minutes: 70 })
+  const series = weekFocusSeries(history, NOW)
+  assert.equal(series.length, 7)
+  assert.equal(series[6].label, 'Today')
+  assert.equal(series[6].minutes, 70)
+})
+
+test('courseSummaries and weeklySchedule organize items by class and day', () => {
+  const items = [
+    item('a', at(-1, 9), { course: 'AP Biology', status: 'missing', points: 20 }),
+    item('b', at(0, 20), { course: 'AP Biology', status: 'done', points: 10 }),
+    item('c', at(1, 10), { course: 'Homeroom', points: 10 }),
+  ]
+  const courses = [{ id: 1, name: 'AP Biology', courseCode: 'BIO', score: 91.5, grade: 'A-' }]
+  const s = { ...settings, mutedCourses: ['Homeroom'] }
+  const summary = courseSummaries(items, courses, {}, s, NOW)
+  assert.equal(summary[0].name, 'AP Biology')
+  assert.equal(summary[0].overdue, 1)
+  assert.equal(summary[0].done, 1)
+  assert.equal(summary[1].name, 'Homeroom')
+  assert.equal(summary[1].muted, true)
+
+  const week = weeklySchedule(items, {}, {}, s, NOW)
+  assert.deepEqual(week.map((b) => b.label), ['Overdue'])
+  assert.equal(week[0].minutes, 30)
 })

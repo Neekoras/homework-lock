@@ -1,8 +1,19 @@
 // The service worker: keeps the list of work fresh, turns blocking on and off, and sends reminders.
 
 import { CanvasError, canvasClient, normalizeBaseUrl } from './lib/canvas.js'
-import { blockRules, dayKey, lockState, takeBreak } from './lib/lock.js'
-import { dueReminders, pruneSent } from './lib/notify.js'
+import {
+  blockRules,
+  dayKey,
+  diffItems,
+  lockState,
+  logFocus,
+  pruneFresh,
+  recordFocusHistory,
+  startFocus,
+  takeBreak,
+  takePass,
+  withDefaults, blockedPageUrl } from './lib/lock.js'
+import { dueReminders, freshNotices, pruneSent } from './lib/notify.js'
 import { readAll, siteOrigins, viewOf, write } from './lib/store.js'
 
 const REFRESH_MINUTES = 15
@@ -10,12 +21,45 @@ const BLOCKED_PAGE = 'src/blocked/blocked.html'
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   await ensureAlarms()
-  if (reason === 'install') chrome.runtime.openOptionsPage()
+  if (reason === 'install') {
+    await pullSyncedSettingsIfUnset()
+    chrome.runtime.openOptionsPage()
+  }
   await apply()
 })
 chrome.runtime.onStartup.addListener(async () => {
   await ensureAlarms()
   await refresh()
+})
+
+async function pullSyncedSettingsIfUnset() {
+  try {
+    const local = await chrome.storage.local.get('settings')
+    if (local.settings) return
+    const synced = await chrome.storage.sync?.get('settings')
+    if (synced?.settings) await write({ settings: withDefaults(synced.settings) })
+  } catch {
+    // sync unavailable
+  }
+}
+
+async function pushSyncedSettings(settings) {
+  if (!settings?.syncEnabled) return
+  try {
+    await chrome.storage.sync?.set({ settings })
+  } catch {
+    // ignore quota or unavailable sync
+  }
+}
+
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'sync' || !changes.settings?.newValue) return
+  const state = await readAll()
+  if (!state.settings.syncEnabled) return
+  const incoming = withDefaults(changes.settings.newValue)
+  if (JSON.stringify(incoming) === JSON.stringify(state.settings)) return
+  await write({ settings: incoming })
+  await apply()
 })
 
 async function ensureAlarms() {
@@ -26,7 +70,24 @@ async function ensureAlarms() {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'refresh') await refresh()
-  else if (alarm.name === 'break-end') {
+  else if (alarm.name === 'focus-end') {
+    // The session ran its full length: count it, and say the break has started.
+    const state = await readAll()
+    if (state.focus && !state.focus.logged) {
+      const now = new Date()
+      await write({
+        focus: { ...state.focus, logged: true },
+        focusLog: logFocus(state.focusLog, state.focus, now),
+        focusHistory: recordFocusHistory(state.focusHistory, state.focus, now),
+      })
+      notify('focus-end', 'Focus done', `Nice work. Take a ${state.settings.focusBreakMinutes}-minute break.`)
+    }
+    await apply()
+  } else if (alarm.name === 'rest-end') {
+    await apply()
+    const state = await readAll()
+    notify('rest-end', 'Break’s over', viewOf(state).lock.locked ? 'Your sites are blocked again until today’s work is done.' : 'Ready for another focus session?')
+  } else if (alarm.name === 'break-end') {
     await apply()
     const state = await readAll()
     if (viewOf(state).lock.locked) notify('break-end', 'Break’s over', 'Your sites are blocked again until today’s work is done.')
@@ -39,8 +100,18 @@ async function refresh() {
   if (!state.canvas) return apply()
   try {
     const client = canvasClient(state.canvas.baseUrl, { token: state.canvas.token })
-    const items = await client.items()
-    await write({ items, fetchedAt: Date.now(), lastError: null })
+    const [items, courses] = await Promise.all([client.items(), client.courses()])
+    // Anything Canvas lists now that it didn't before is news; so is a due date that moved.
+    const { known, events } = diffItems(state.known, items)
+    const now = new Date()
+    const fresh = pruneFresh(state.fresh, items, now)
+    for (const event of events) fresh[event.id] = { kind: event.kind, at: now.getTime(), ...(event.from !== undefined ? { from: event.from } : {}) }
+    const notifUrls = { ...(state.notifUrls ?? {}) }
+    for (const notice of freshNotices(events, items, state.settings)) {
+      notifUrls[notice.key] = notice.url
+      notify(notice.key, notice.title, notice.message)
+    }
+    await write({ items, courses, known, fresh, notifUrls, fetchedAt: Date.now(), lastError: null })
   } catch (error) {
     const known = error instanceof CanvasError
     await write({ lastError: { message: known ? error.message : 'Something went wrong reading Canvas.', kind: known ? error.kind : 'server' } })
@@ -59,23 +130,34 @@ function apply() {
 async function applyNow() {
   const state = await readAll()
   const now = new Date()
-  const lock = lockState({ items: state.items, settings: state.settings, manualDone: state.manualDone, breakState: state.breakState, now })
+  const allItems = [...state.items, ...state.customTasks]
+  const lock = lockState({
+    items: allItems,
+    settings: state.settings,
+    manualDone: state.manualDone,
+    breakState: state.breakState,
+    focus: state.focus,
+    pass: state.pass,
+    now,
+  })
 
   const existing = await chrome.declarativeNetRequest.getDynamicRules()
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds: existing.map((rule) => rule.id),
-    addRules: blockRules(state.settings.sites, lock.locked),
+    addRules: blockRules(state.settings.sites, lock.locked, chrome.runtime.getURL(BLOCKED_PAGE)),
   })
 
+  // The badge shows minutes left while focusing, otherwise how many things are due.
   const count = lock.blocking.length
-  await chrome.action.setBadgeText({ text: state.canvas && count ? String(count) : '' })
-  await chrome.action.setBadgeBackgroundColor({ color: lock.locked ? '#d92d20' : '#667085' })
+  const badge = lock.focusUntil ? `${Math.max(1, Math.ceil((lock.focusUntil - now.getTime()) / 60_000))}m` : state.canvas && count ? String(count) : ''
+  await chrome.action.setBadgeText({ text: badge })
+  await chrome.action.setBadgeBackgroundColor({ color: lock.locked ? '#c2410c' : '#52525b' })
 
   // Tabs already sitting on a blocked site when the lock comes on don't navigate, so move them.
   if (lock.locked && state.wasLocked === false) await redirectOpenTabs(state.settings.sites)
   if (state.wasLocked !== lock.locked) await write({ wasLocked: lock.locked })
 
-  await sendReminders(state, now)
+  await sendReminders(state, allItems, now)
   return lock
 }
 
@@ -88,13 +170,13 @@ async function redirectOpenTabs(sites) {
   }
   for (const tab of tabs) {
     const site = sites.find((s) => tab.url && new URL(tab.url).hostname.endsWith(s))
-    if (tab.id != null && site) chrome.tabs.update(tab.id, { url: chrome.runtime.getURL(`${BLOCKED_PAGE}?site=${encodeURIComponent(site)}`) })
+    if (tab.id != null && site) chrome.tabs.update(tab.id, { url: blockedPageUrl(chrome.runtime.getURL(BLOCKED_PAGE), site, tab.url) })
   }
 }
 
-async function sendReminders(state, now) {
+async function sendReminders(state, allItems, now) {
   if (!state.canvas) return
-  const reminders = dueReminders({ items: state.items, settings: state.settings, manualDone: state.manualDone, sent: state.sent ?? {}, now })
+  const reminders = dueReminders({ items: allItems, settings: state.settings, manualDone: state.manualDone, sent: state.sent ?? {}, now })
   if (!reminders.length) return
   const sent = pruneSent(state.sent, now)
   const notifUrls = { ...(state.notifUrls ?? {}) }
@@ -108,14 +190,20 @@ async function sendReminders(state, now) {
 }
 
 /** Show a notification. Where a click on it goes is recorded by the caller, in `notifUrls`. */
-function notify(id, title, message) {
-  chrome.notifications.create(id, {
-    type: 'basic',
-    iconUrl: chrome.runtime.getURL('icons/128.png'),
-    title,
-    message: message || ' ',
-    priority: 1,
-  })
+async function notify(id, title, message) {
+  try {
+    await chrome.notifications.create(id, {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icons/128.png'),
+      title,
+      message: message || ' ',
+      priority: 2,
+    })
+    return { ok: true }
+  } catch (error) {
+    console.warn('Homework Lock could not show a notification:', error)
+    return { ok: false, error: String(error?.message ?? error) }
+  }
 }
 
 chrome.notifications.onClicked.addListener(async (id) => {
@@ -143,8 +231,15 @@ const handlers = {
   },
 
   async disconnect() {
-    await chrome.storage.local.remove(['canvas', 'items', 'fetchedAt', 'lastError', 'sent', 'notifUrls'])
+    await chrome.storage.local.remove(['canvas', 'items', 'courses', 'fetchedAt', 'lastError', 'sent', 'notifUrls', 'known', 'fresh', 'estimates'])
     await apply()
+    return viewOf(await readAll())
+  },
+
+  /** Ask Canvas again unless it was asked in the last half minute. Pages call this when they open. */
+  async 'refresh-if-stale'() {
+    const { fetchedAt = 0 } = await chrome.storage.local.get('fetchedAt')
+    if (Date.now() - fetchedAt > 30_000) await refresh()
     return viewOf(await readAll())
   },
 
@@ -154,7 +249,55 @@ const handlers = {
   },
 
   async 'save-settings'({ settings }) {
-    await write({ settings })
+    const next = withDefaults(settings)
+    await write({ settings: next })
+    await pushSyncedSettings(next)
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  async 'toggle-mute-course'({ course }) {
+    const state = await readAll()
+    const current = state.settings.mutedCourses ?? []
+    const mutedCourses = current.includes(course) ? current.filter((c) => c !== course) : [...current, course]
+    const next = { ...state.settings, mutedCourses }
+    await write({ settings: next })
+    await pushSyncedSettings(next)
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  async 'add-task'({ title, course, dueAt, isTest, estimateMinutes }) {
+    const cleanTitle = (title ?? '').trim()
+    if (!cleanTitle) return { ...(viewOf(await readAll())), error: 'Enter a task title.' }
+    const state = await readAll()
+    const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const task = {
+      id,
+      title: cleanTitle,
+      type: 'custom',
+      typeLabel: isTest ? 'Study' : 'Task',
+      isTest: Boolean(isTest),
+      isCustom: true,
+      course: (course ?? '').trim() || 'Personal',
+      dueAt: dueAt || null,
+      points: null,
+      url: null,
+      status: 'todo',
+    }
+    const estimates = { ...(state.estimates ?? {}) }
+    if (estimateMinutes && Number(estimateMinutes) >= 5) estimates[id] = Math.round(Number(estimateMinutes))
+    await write({ customTasks: [...state.customTasks, task], estimates })
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  async 'delete-task'({ id }) {
+    const state = await readAll()
+    const customTasks = state.customTasks.filter((t) => t.id !== id)
+    const manualDone = { ...state.manualDone }
+    delete manualDone[id]
+    await write({ customTasks, manualDone })
     await apply()
     return viewOf(await readAll())
   },
@@ -179,6 +322,28 @@ const handlers = {
     return viewOf(await readAll())
   },
 
+  /** Pause style: the wait is over, so open the sites for a few minutes. */
+  async 'take-pass'({ minutes } = {}) {
+    const state = await readAll()
+    if (state.settings.blockStyle !== 'pause') return viewOf(state)
+    const next = takePass(state.pass, state.settings, new Date(), minutes)
+    await write({ pass: next })
+    chrome.alarms.create('pass-end', { when: next.until })
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  /** How long the student thinks something will take. Only kept for work that still exists. */
+  async 'set-estimate'({ id, minutes }) {
+    const state = await readAll()
+    const ids = new Set([...state.items, ...state.customTasks].map((i) => i.id))
+    const estimates = Object.fromEntries(Object.entries(state.estimates ?? {}).filter(([key]) => ids.has(key)))
+    const value = Math.round(Number(minutes))
+    if (ids.has(id) && value >= 5 && value <= 600) estimates[id] = value
+    await write({ estimates })
+    return viewOf(await readAll())
+  },
+
   async 'end-break'() {
     const state = await readAll()
     if (state.breakState) await write({ breakState: { ...state.breakState, until: 0 } })
@@ -186,9 +351,38 @@ const handlers = {
     return viewOf(await readAll())
   },
 
-  async 'test-notification'() {
-    notify(`test:${Date.now()}`, 'Reminders are working', 'This is what a Homework Lock reminder looks like.')
+  /** Block the sites for a set time, whatever is or isn't due, then give a break. */
+  async 'start-focus'({ minutes, taskId, taskTitle }) {
+    const state = await readAll()
+    const focus = startFocus(state.settings, new Date(), minutes || state.settings.focusMinutes, taskTitle ? { id: taskId, title: taskTitle } : null)
+    await write({ focus })
+    chrome.alarms.create('focus-end', { when: focus.until })
+    chrome.alarms.create('rest-end', { when: focus.breakUntil })
+    await apply()
     return viewOf(await readAll())
+  },
+
+  /** Stop a focus session early (no break is earned), or skip the rest of the break after one. */
+  async 'end-focus'() {
+    const state = await readAll()
+    if (state.focus) await write({ focus: { ...state.focus, until: 0, breakUntil: 0, logged: true } })
+    await chrome.alarms.clear('focus-end')
+    await chrome.alarms.clear('rest-end')
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  /** The student has seen what was posted: clear the "New" marks. */
+  async 'clear-fresh'() {
+    await write({ fresh: {} })
+    return viewOf(await readAll())
+  },
+
+  async 'test-notification'() {
+    // Report what Chrome said, so the settings page can explain a notification that never shows up.
+    const result = await notify(`test:${Date.now()}`, 'Reminders are working', 'This is what a Homework Lock reminder looks like.')
+    const level = await chrome.notifications.getPermissionLevel()
+    return { ...viewOf(await readAll()), notifyTest: { ...result, level } }
   },
 }
 

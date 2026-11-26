@@ -66,3 +66,20 @@ export function pruneSent(sent, now) {
   const cutoff = now.getTime() - 14 * 86_400_000
   return Object.fromEntries(Object.entries(sent ?? {}).filter(([, at]) => at > cutoff))
 }
+
+/** Notifications for things a teacher just posted or moved. */
+export function freshNotices(events, items, settings) {
+  if (!settings.notify?.enabled || !settings.notify?.newItems) return []
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const fmt = (iso) =>
+    iso ? new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'no due date'
+  return events
+    .map((event) => ({ event, item: byId.get(event.id) }))
+    .filter(({ item }) => item)
+    .map(({ event, item }) => ({
+      key: `${event.kind}:${item.id}:${item.dueAt ?? 'none'}`,
+      title: event.kind === 'new' ? `New ${item.isTest ? 'test' : 'assignment'}: ${item.title}` : `Due date changed: ${item.title}`,
+      message: [item.course, event.kind === 'new' ? `Due ${fmt(item.dueAt)}` : `Now due ${fmt(item.dueAt)}`].filter(Boolean).join(' · '),
+      url: item.url,
+    }))
+}

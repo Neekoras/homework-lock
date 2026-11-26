@@ -1,43 +1,96 @@
 // Everything the extension remembers lives in chrome.storage.local under these keys.
 //
-//   canvas      { baseUrl, name, shortName, avatarUrl, token? }  the connected school, or absent
-//   settings    see DEFAULT_SETTINGS in lock.js
-//   items       work fetched from Canvas
-//   fetchedAt   when items were last fetched (ms)
-//   lastError   the last refresh error, shown in the UI: { message, kind }
-//   manualDone  { [itemId]: 'YYYY-MM-DD' }  items the student ticked off by hand
-//   breakState  { day, used, until }
-//   sent        { [reminderKey]: sentAtMs }
-//   notifUrls   { [reminderKey]: url }  where clicking a notification goes
+//   canvas        { baseUrl, name, shortName, avatarUrl, token? }  the connected school, or absent
+//   settings      see DEFAULT_SETTINGS in lock.js
+//   items         work fetched from Canvas
+//   courses       active courses + grades fetched from Canvas
+//   customTasks   manual/non-Canvas tasks added by the student
+//   fetchedAt     when items were last fetched (ms)
+//   pass          { day, count, until }  the few minutes of access earned by waiting out a pause
+//   estimates     id -> minutes the student thinks an item will take
+//   lastError     the last refresh error, shown in the UI: { message, kind }
+//   manualDone    { [itemId]: 'YYYY-MM-DD' }  items the student ticked off by hand
+//   breakState    { day, used, until }
+//   focus         { startedAt, minutes, until, breakUntil, taskId?, taskTitle? }  the current or last focus session
+//   focusLog      { day, sessions, minutes }  finished sessions today
+//   focusHistory  { [YYYY-MM-DD]: { sessions, minutes } }  rolling 14-day focus log
+//   known         { [itemId]: dueAt }  what Canvas listed at the last refresh, to spot new and moved items
+//   fresh         { [itemId]: { kind: 'new'|'moved', at, from? } }  shown as "New" / "Date changed" for two days
+//   sent          { [reminderKey]: sentAtMs }
+//   notifUrls     { [reminderKey]: url }  where clicking a notification goes
 
-import { lockState, withDefaults, breaksLeft } from './lock.js'
+import {
+  activeItems,
+  breaksLeft,
+  courseSummaries,
+  current,
+  dayKey,
+  isDone,
+  lockState,
+  passesToday,
+  pauseWait,
+  tonightPlan,
+  weekFocusSeries,
+  weeklySchedule,
+  withDefaults,
+} from './lock.js'
 
 export async function readAll() {
   const raw = await chrome.storage.local.get(null)
-  return { ...raw, settings: withDefaults(raw.settings), items: raw.items ?? [], manualDone: raw.manualDone ?? {} }
+  return {
+    ...raw,
+    settings: withDefaults(raw.settings),
+    items: raw.items ?? [],
+    courses: raw.courses ?? [],
+    customTasks: raw.customTasks ?? [],
+    manualDone: raw.manualDone ?? {},
+  }
 }
 
 export const write = (patch) => chrome.storage.local.set(patch)
 
 /** What the pages render: stored data plus the lock decision for right now. */
 export function viewOf(state, now = new Date()) {
+  const settings = withDefaults(state.settings)
+  const allRaw = [...(state.items ?? []), ...(state.customTasks ?? [])]
+  const allItems = current(allRaw, now) // tests and quizzes that have already happened are dropped
+  const items = activeItems(allItems, settings)
   const lock = lockState({
-    items: state.items,
-    settings: state.settings,
+    items: allItems,
+    settings,
     manualDone: state.manualDone,
     breakState: state.breakState,
+    focus: state.focus,
+    pass: state.pass,
     now,
   })
+  const today = dayKey(now)
+  const focusHistory = { ...(state.focusHistory ?? {}) }
+  if (state.focusLog?.day === today && !focusHistory[today]) {
+    focusHistory[today] = { sessions: state.focusLog.sessions, minutes: state.focusLog.minutes }
+  }
+  const doneToday = items.filter((item) => isDone(item, state.manualDone, now))
   return {
     connected: Boolean(state.canvas),
     canvas: state.canvas ? { baseUrl: state.canvas.baseUrl, name: state.canvas.name, shortName: state.canvas.shortName } : null,
-    settings: state.settings,
-    items: state.items,
+    settings,
+    items,
+    allItems,
+    doneToday,
     manualDone: state.manualDone,
     fetchedAt: state.fetchedAt ?? null,
     lastError: state.lastError ?? null,
     lock,
-    breaksLeft: breaksLeft(state.breakState, state.settings, now),
+    breaksLeft: breaksLeft(state.breakState, settings, now),
+    fresh: state.fresh ?? {},
+    passesToday: passesToday(state.pass, now),
+    pauseWait: pauseWait(settings, state.pass, now),
+    estimates: state.estimates ?? {},
+    plan: tonightPlan({ items: allItems, manualDone: state.manualDone, estimates: state.estimates, settings, now }),
+    courses: courseSummaries(allItems, state.courses, state.manualDone, settings, now),
+    weekly: weeklySchedule(allItems, state.manualDone, state.estimates, settings, now),
+    focusLog: state.focusLog?.day === today ? state.focusLog : { day: today, sessions: 0, minutes: 0 },
+    focusWeek: weekFocusSeries(focusHistory, now),
   }
 }
 
