@@ -343,6 +343,8 @@ try {
     await dash.getByLabel('Courses', { exact: true }).getByRole('button', { name: /Personal.*1 to do/ }).waitFor()
     await dash.screenshot({ path: path.join(shots, '11-personal-task.png'), fullPage: true })
     await row.getByRole('checkbox').check()
+    await dash.waitForTimeout(110)
+    await dash.screenshot({ path: path.join(shots, '12-confetti.png') })
     await dash.waitForFunction(async (was) => {
       const { customTasks } = await chrome.storage.local.get('customTasks')
       const task = customTasks?.find((t) => t.title === 'Do the dishes')

@@ -821,12 +821,12 @@ details .field {
 
   /* Ticking something off: the row strikes through, fades and closes up. */
   .work.todo li {
-    transition: opacity 0.24s ease, transform 0.24s ease, background-color 0.1s ease;
+    transition: opacity 0.2s cubic-bezier(0.7, 0, 0.84, 0), transform 0.2s cubic-bezier(0.7, 0, 0.84, 0), background-color 0.1s ease;
   }
 
   .work.todo li.leaving {
     opacity: 0;
-    transform: translateX(12px);
+    transform: translateX(24px);
   }
 
   .work.todo li.leaving .title {

@@ -15,6 +15,7 @@ import {
   workList,
 } from '../lib/render.js'
 import { normalizeBaseUrl } from '../lib/canvas.js'
+import { confetti } from '../lib/confetti.js'
 import { canvasOrigin, siteOrigins } from '../lib/store.js'
 
 const app = document.getElementById('app')
@@ -22,6 +23,7 @@ let savedFlash = null
 let showAddTask = false
 let animateNext = true // play the entrance once per page load or tab change, not on every redraw
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 let showDoneToday = false
 let courseFilter = 'all'
 let upcomingMode = 'days' // 'days' | 'course'
@@ -237,11 +239,26 @@ function addTaskPanel(view, rerender) {
 function overview(view) {
   const rerender = (next) => render({ ...next, forceRender: true })
   const toggle = async (item, done, box) => {
-    // Let the row finish its goodbye before the list redraws without it.
     const row = done ? box?.closest('ol.todo > li') : null
     if (row && !calm.matches) {
+      // The tick pops and throws confetti; the row strikes through, slides off and closes up.
+      // Finishing the last thing on the list gets a bigger burst.
+      const last = row.parentElement.children.length === 1
+      const at = box.getBoundingClientRect()
+      box.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25, 1.15)' }, { transform: 'scale(1)' }], { duration: 160, easing: 'ease-out' })
+      confetti(at.left + at.width / 2, at.top + at.height / 2, last ? { count: 40, spread: 150 } : {})
+      await wait(120)
       row.classList.add('leaving')
-      await new Promise((r) => setTimeout(r, 260))
+      await wait(220)
+      const style = getComputedStyle(row)
+      row.style.overflow = 'hidden'
+      await row.animate(
+        [
+          { height: `${row.offsetHeight}px`, paddingTop: style.paddingTop, paddingBottom: style.paddingBottom, borderBottomWidth: style.borderBottomWidth },
+          { height: '0px', paddingTop: '0px', paddingBottom: '0px', borderBottomWidth: '0px' },
+        ],
+        { duration: 180, easing: 'cubic-bezier(0.7, 0, 0.84, 0)', fill: 'forwards' },
+      ).finished
     }
     rerender(await send('mark-done', { id: item.id, done }))
   }
