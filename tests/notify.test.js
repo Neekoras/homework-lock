@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { withDefaults } from '../src/lib/lock.js'
-import { dueReminders, freshNotices, pruneSent } from '../src/lib/notify.js'
+import { dueReminders, freshNotices, pruneSent, openSummary } from '../src/lib/notify.js'
 
 const NOW = new Date(2026, 10, 18, 15, 0)
 const inHours = (h) => new Date(NOW.getTime() + h * 3_600_000).toISOString()
@@ -67,4 +67,21 @@ test('newly posted and moved work gets a notice with its due date', () => {
   assert.notEqual(notices[1].key, freshNotices(events, [items[0], { ...items[1], dueAt: inHours(70) }], settings)[1].key)
   assert.deepEqual(freshNotices(events, items, withDefaults({ notify: { newItems: false } })), [])
   assert.deepEqual(freshNotices(events, items, withDefaults({ notify: { enabled: false } })), [])
+})
+
+test('opening Chrome summarises what is late or due in the next two days, unless turned off', () => {
+  const now = new Date(2026, 10, 18, 8, 0)
+  const at = (hours) => new Date(now.getTime() + hours * 3_600_000).toISOString()
+  const items = [
+    { id: 'late', title: 'Lab report', dueAt: at(-5), status: 'todo' },
+    { id: 'today', title: 'Essay', dueAt: at(10), status: 'todo' },
+    { id: 'done', title: 'Worksheet', dueAt: at(12), status: 'done' },
+    { id: 'far', title: 'Project', dueAt: at(200), status: 'todo' },
+    { id: 'old-quiz', title: 'Quiz 1', dueAt: at(-3), status: 'todo', isTest: true },
+  ]
+  const on = withDefaults({})
+  assert.deepEqual(openSummary({ items, settings: on, manualDone: {}, now }), { title: '2 things due soon, 1 late', message: 'Lab report, Essay' })
+  assert.equal(openSummary({ items: [items[3]], settings: on, manualDone: {}, now }), null)
+  assert.equal(openSummary({ items, settings: withDefaults({ notify: { onOpen: false } }), manualDone: {}, now }), null)
+  assert.equal(openSummary({ items, settings: withDefaults({ notify: { enabled: false } }), manualDone: {}, now }), null)
 })

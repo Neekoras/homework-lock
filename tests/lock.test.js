@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  blockRules, blockedPageUrl, returnUrl, blockingItems, breaksLeft, cleanSite, courseSummaries, current, diffItems, estimate, groupOf, importance, isDone, lockState, logFocus, passesToday, pauseWait, pruneFresh, ranked,
+  blockRules, blockedPageUrl, returnUrl, blockingItems, breaksLeft, cleanSite, courseSummaries, current, diffItems, estimate, groupOf, importance, isDone, lockState, logFocus, scheduleUntil, isShellCourse, repeatLabel, markDone, recentFirst, DEFAULT_SETTINGS, passesToday, pauseWait, pruneFresh, ranked,
   recordFocusHistory, startFocus, takeBreak, takePass, tonightPlan, weekFocusSeries, weeklySchedule, whyImportant, withDefaults, withinHours,
   byUrgency,
   nextOccurrence,
@@ -220,7 +220,7 @@ test('tests and quizzes that have already happened are dropped; late homework st
 })
 
 test('pause style: waiting out the pause opens the sites for a few minutes, and is counted', () => {
-  const pausing = { ...settings, blockStyle: 'pause', passMinutes: 5 }
+  const pausing = { ...settings, blockStyle: 'pause', pauseSeconds: 10, passMinutes: 5 }
   const base = { items: [item('tonight', at(0, 23))], manualDone: {}, breakState: null, focus: null }
   assert.equal(lockState({ ...base, settings: pausing, pass: null, now: NOW }).reason, 'locked')
 
@@ -365,4 +365,94 @@ test('ticking a repeating task moves it on; a one-off task is left for the done 
   assert.equal(rolled[1], tasks[1])
   assert.equal(rollTask(tasks, 'once', now), null)
   assert.equal(rollTask(tasks, 'missing', now), null)
+})
+
+test('focus hours run on the chosen days between the chosen times, including past midnight', () => {
+  const weekdays = { enabled: true, start: '16:00', end: '22:00', days: [1, 2, 3, 4, 5] }
+  const wed = (h, m = 0) => new Date(2026, 10, 18, h, m) // a Wednesday
+  assert.equal(scheduleUntil(weekdays, wed(15, 59)), null)
+  assert.equal(scheduleUntil(weekdays, wed(16, 0)), wed(22).getTime())
+  assert.equal(scheduleUntil(weekdays, wed(21, 59)), wed(22).getTime())
+  assert.equal(scheduleUntil(weekdays, wed(22, 0)), null)
+  assert.equal(scheduleUntil(weekdays, new Date(2026, 10, 21, 18, 0)), null) // Saturday
+  assert.equal(scheduleUntil({ ...weekdays, enabled: false }, wed(18)), null)
+  assert.equal(scheduleUntil({ ...weekdays, days: [] }, wed(18)), null)
+  // 9pm to 1am on Wednesdays: still running after midnight on Thursday, but not on Wednesday morning.
+  const late = { enabled: true, start: '21:00', end: '01:00', days: [3] }
+  assert.equal(scheduleUntil(late, wed(23)), new Date(2026, 10, 19, 1, 0).getTime())
+  assert.equal(scheduleUntil(late, new Date(2026, 10, 19, 0, 30)), new Date(2026, 10, 19, 1, 0).getTime())
+  assert.equal(scheduleUntil(late, wed(0, 30)), null)
+})
+
+test('focus hours block with nothing due, and waiting out the pause lets the sites through', () => {
+  const now = new Date(2026, 10, 18, 18, 0)
+  const settings = withDefaults({ blockStyle: 'block', schedule: { enabled: true, start: '16:00', end: '22:00', days: [3] } })
+  const base = { items: [], settings, manualDone: {}, breakState: null, focus: null }
+  const locked = lockState({ ...base, pass: null, now })
+  assert.equal(locked.reason, 'schedule')
+  assert.equal(locked.locked, true)
+  assert.equal(locked.scheduleUntil, new Date(2026, 10, 18, 22, 0).getTime())
+  // The pause applies in focus hours even when homework uses the wall style.
+  const pass = { day: '2026-11-18', count: 1, until: now.getTime() + 5 * 60_000 }
+  const through = lockState({ ...base, pass, now })
+  assert.equal(through.reason, 'pass')
+  assert.equal(through.locked, false)
+  // Outside the hours, with nothing due, it's clear.
+  assert.equal(lockState({ ...base, pass: null, now: new Date(2026, 10, 18, 23, 0) }).reason, 'clear')
+  assert.deepEqual(DEFAULT_SETTINGS.schedule.days, [1, 2, 3, 4, 5])
+})
+
+test('ticking records when, the done list shows the latest first, and anything can be unticked', () => {
+  const now = new Date(2026, 10, 18, 18, 0)
+  const paper = { id: 'paper', status: 'todo', dueAt: null }
+  const handedIn = { id: 'handed-in', status: 'done', dueAt: null }
+  const older = { id: 'older', status: 'todo', dueAt: null }
+
+  let state = markDone({}, {}, older, true, new Date(now.getTime() - 60_000))
+  state = markDone(state.manualDone, state.doneAt, paper, true, now)
+  assert.equal(isDone(paper, state.manualDone, now), true)
+  // Latest tick first; work handed in on Canvas has no time, so it comes after.
+  assert.deepEqual(recentFirst([handedIn, older, paper], state.doneAt).map((i) => i.id), ['paper', 'older', 'handed-in'])
+
+  // Unticking a hand-ticked item puts it back.
+  state = markDone(state.manualDone, state.doneAt, paper, false, now)
+  assert.equal(isDone(paper, state.manualDone, now), false)
+  assert.equal(state.doneAt.paper, undefined)
+
+  // Unticking something Canvas calls submitted reopens it; ticking it again restores it.
+  assert.equal(isDone(handedIn, state.manualDone, now), true)
+  state = markDone(state.manualDone, state.doneAt, handedIn, false, now)
+  assert.equal(isDone(handedIn, state.manualDone, now), false)
+  state = markDone(state.manualDone, state.doneAt, handedIn, true, now)
+  assert.equal(isDone(handedIn, state.manualDone, now), true)
+  assert.equal(state.manualDone['handed-in'], undefined)
+})
+
+test('year-group pages like Sophomores are not classes and are left out', () => {
+  for (const name of ['Sophomores', 'sophomore', 'Sophomore Class', 'Sophomores 2028', 'Class of 2028', 'Freshmen', 'Juniors', 'Senior Class of 2027', '991200 - Sophomores']) {
+    assert.equal(isShellCourse(name), true, name)
+  }
+  for (const name of ['Physics-P', '052082 - English II-ICAP-P', 'Senior Seminar', 'Junior Achievement Economics', 'Personal', '', null]) {
+    assert.equal(isShellCourse(name), false, String(name))
+  }
+  const now = new Date(2026, 10, 18, 18, 0)
+  const items = [
+    { id: 'a', course: 'Sophomores', dueAt: new Date(2026, 10, 18, 23, 0).toISOString(), status: 'todo' },
+    { id: 'b', course: 'Physics-P', dueAt: new Date(2026, 10, 18, 23, 0).toISOString(), status: 'todo' },
+  ]
+  const settings = withDefaults({})
+  assert.deepEqual(blockingItems(items, settings, {}, now).map((i) => i.id), ['b'])
+  assert.deepEqual(courseSummaries(items, [{ name: 'Sophomores' }, { name: 'Physics-P' }], {}, settings, now).map((c) => c.name), ['Physics-P'])
+})
+
+test('a task on picked days comes round on the next picked day', () => {
+  const monday5 = new Date(2026, 2, 2, 17, 0) // Monday
+  const days = [1, 4] // Monday and Thursday
+  const after = (now) => new Date(nextOccurrence(monday5.toISOString(), 'custom', now, days)).getTime()
+  assert.equal(after(new Date(2026, 2, 2, 18, 0)), new Date(2026, 2, 5, 17, 0).getTime()) // Thursday
+  assert.equal(after(new Date(2026, 2, 5, 18, 0)), new Date(2026, 2, 9, 17, 0).getTime()) // next Monday
+  assert.equal(nextOccurrence(monday5.toISOString(), 'custom', monday5, []), monday5.toISOString()) // no days: left alone
+  assert.equal(repeatLabel({ repeat: 'custom', repeatDays: [4, 1] }), 'Every Mon, Thu')
+  assert.equal(repeatLabel({ repeat: 'weekly' }), 'Every week')
+  assert.equal(repeatLabel({ repeat: null }), null)
 })
