@@ -61,6 +61,26 @@ export function dueReminders({ items, settings, manualDone, sent, now }) {
   return out
 }
 
+/**
+ * The summary shown when Chrome starts: what's late and what's due in the next two days.
+ * @returns {{ title: string, message: string } | null} null when there's nothing to say or it's turned off.
+ */
+export function openSummary({ items, settings, manualDone, now }) {
+  if (!settings.notify?.enabled || !settings.notify?.onOpen) return null
+  const soon = now.getTime() + 48 * 3_600_000
+  const open = items
+    .filter((item) => item.dueAt && !isDone(item, manualDone, now) && new Date(item.dueAt).getTime() <= soon)
+    .filter((item) => !(item.isTest && new Date(item.dueAt).getTime() < now.getTime())) // a test that's over isn't news
+    .sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt))
+  if (!open.length) return null
+  const late = open.filter((item) => new Date(item.dueAt).getTime() < now.getTime()).length
+  const names = open.slice(0, 3).map((i) => i.title).join(', ')
+  return {
+    title: `${open.length} thing${open.length === 1 ? '' : 's'} due soon${late ? `, ${late} late` : ''}`,
+    message: open.length > 3 ? `${names}, and ${open.length - 3} more` : names,
+  }
+}
+
 /** Drop sent-reminder records older than two weeks so storage doesn't grow forever. */
 export function pruneSent(sent, now) {
   const cutoff = now.getTime() - 14 * 86_400_000

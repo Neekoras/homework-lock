@@ -21,7 +21,7 @@ export const DEFAULT_SETTINGS = {
   // then the site opens for a few minutes) or 'block' (a wall until the work is done, with limited breaks).
   // Focus time is always a wall.
   blockStyle: 'pause',
-  pauseSeconds: 10,
+  pauseSeconds: 5,
   passMinutes: 5,
   breakMinutes: 10,
   breaksPerDay: 3,
@@ -29,6 +29,9 @@ export const DEFAULT_SETTINGS = {
   focusMinutes: 25,
   focusBreakMinutes: 5,
   focusSound: true,
+  // Focus hours: block the sites at set times on set days, whatever is due. Days are 0 (Sunday) to 6.
+  // A blocked site opened in these hours gets the pause: a growing wait, then a few minutes in.
+  schedule: { enabled: false, start: '16:00', end: '22:00', days: [1, 2, 3, 4, 5] },
   theme: 'system', // 'system' | 'light' | 'dark'
   syncEnabled: true,
   notify: {
@@ -37,6 +40,8 @@ export const DEFAULT_SETTINGS = {
     newItems: true,
     // Remind this many hours before something is due.
     hoursBefore: [24, 2],
+    // A summary of what's due soon each time Chrome starts.
+    onOpen: true,
     // A summary of today's work at this local time. null = off.
     dailyAt: '16:00',
   },
@@ -49,6 +54,7 @@ export function withDefaults(settings) {
     ...s,
     mutedCourses: Array.isArray(s.mutedCourses) ? s.mutedCourses : DEFAULT_SETTINGS.mutedCourses,
     sites: Array.isArray(s.sites) ? s.sites : DEFAULT_SETTINGS.sites,
+    schedule: { ...DEFAULT_SETTINGS.schedule, ...(s.schedule ?? {}), days: Array.isArray(s.schedule?.days) ? s.schedule.days : DEFAULT_SETTINGS.schedule.days },
     notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}) },
   }
 }
@@ -60,8 +66,17 @@ export function dayKey(date) {
 
 const endOfDay = (now) => new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
 
+/**
+ * A Canvas "course" that is really a year-group page (Sophomores, Class of 2028), not a class.
+ * These are left out everywhere: they never have real homework and shouldn't block anything.
+ */
+export function isShellCourse(name) {
+  return /^\s*(\d+\s*-\s*)?(class\s+of\s+\d{4}|(freshm[ae]n|sophomores?|juniors?|seniors?)(\s+class)?(\s+(of\s+)?\d{4})?)\s*$/i.test(name ?? '')
+}
+
 export function isMutedCourse(item, settings) {
   const muted = settings?.mutedCourses
+  if (isShellCourse(item?.course)) return true
   return Boolean(item?.course && Array.isArray(muted) && muted.includes(item.course))
 }
 
@@ -71,14 +86,44 @@ export function activeItems(items, settings) {
 }
 
 /** Is the item finished, either in Canvas or because the student marked it done? Marks on tests last one day. */
+/** The mark on something Canvas calls submitted that the student has put back on their list. */
+export const REOPENED = 'open'
+
 export function isDone(item, manualDone, now) {
-  if (item.status === 'done') return true
   const mark = manualDone?.[item.id]
+  if (mark === REOPENED) return false
+  if (item.status === 'done') return true
   if (!mark) return false
   return item.isTest ? mark === dayKey(now) : true
 }
 
 /** The open items that count toward the lock right now. */
+/**
+ * Tick an item off or put it back, and note when, so the done list can show the latest first.
+ * Unticking something Canvas calls submitted marks it reopened; ticking it again clears that.
+ * @returns {{ manualDone: object, doneAt: object }}
+ */
+export function markDone(manualDone, doneAt, item, done, now) {
+  const marks = { ...(manualDone ?? {}) }
+  const times = { ...(doneAt ?? {}) }
+  const inCanvas = item.status === 'done'
+  if (done) {
+    if (inCanvas) delete marks[item.id]
+    else marks[item.id] = dayKey(now)
+    times[item.id] = now.getTime()
+  } else {
+    if (inCanvas) marks[item.id] = REOPENED
+    else delete marks[item.id]
+    delete times[item.id]
+  }
+  return { manualDone: marks, doneAt: times }
+}
+
+/** Done items, the most recently ticked first; ones with no recorded time (handed in on Canvas) after them. */
+export function recentFirst(items, doneAt) {
+  return [...items].sort((a, b) => (doneAt?.[b.id] ?? 0) - (doneAt?.[a.id] ?? 0))
+}
+
 export function blockingItems(items, settings, manualDone, now) {
   const limit =
     settings.window === '48h'
@@ -116,30 +161,54 @@ export function withinHours(hours, now) {
  *
  * @returns {{ locked: boolean, reason: 'focus'|'rest'|'off'|'clear'|'outside-hours'|'break'|'locked'|'pass', blocking: object[], breakUntil: number|null, focusUntil: number|null, restUntil: number|null, passUntil: number|null, focusTask: string|null }}
  */
+/**
+ * When the focus hours that are running now end, as a timestamp, or null if they aren't running.
+ * Hours that run past midnight (9pm to 1am) belong to the day they started on.
+ */
+export function scheduleUntil(schedule, now) {
+  if (!schedule?.enabled || !schedule.start || !schedule.end || schedule.start === schedule.end) return null
+  const days = schedule.days ?? []
+  const at = (hhmm, dayOffset) => {
+    const [h, m] = hhmm.split(':').map(Number)
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, h, m).getTime()
+  }
+  const overnight = schedule.end < schedule.start
+  for (const offset of overnight ? [0, -1] : [0]) {
+    const start = at(schedule.start, offset)
+    const end = at(schedule.end, offset + (overnight ? 1 : 0))
+    if (days.includes(new Date(start).getDay()) && now.getTime() >= start && now.getTime() < end) return end
+  }
+  return null
+}
+
 export function lockState({ items, settings, manualDone, breakState, focus, pass, now }) {
   const t = now.getTime()
   const blocking = blockingItems(items ?? [], settings, manualDone, now)
   const breakUntil = breakState?.until && breakState.until > t ? breakState.until : null
   const focusUntil = focus?.until && focus.until > t ? focus.until : null
   const restUntil = !focusUntil && focus?.breakUntil && focus.breakUntil > t ? focus.breakUntil : null
+  const scheduledUntil = scheduleUntil(settings.schedule, now)
   let reason = 'locked'
   if (focusUntil) reason = 'focus'
   else if (restUntil) reason = 'rest'
+  else if (scheduledUntil) reason = 'schedule'
   else if (!settings.lockEnabled) reason = 'off'
   else if (blocking.length === 0) reason = 'clear'
   else if (!withinHours(settings.hours, now)) reason = 'outside-hours'
   else if (breakUntil) reason = 'break'
   // In pause style, waiting out the pause opens the sites for a few minutes.
-  const passUntil = settings.blockStyle === 'pause' && pass?.until > t ? pass.until : null
-  if (reason === 'locked' && passUntil) reason = 'pass'
+  // Focus hours always use the pause, whatever the style for homework is.
+  const passUntil = (settings.blockStyle === 'pause' || scheduledUntil) && pass?.until > t ? pass.until : null
+  if ((reason === 'locked' || reason === 'schedule') && passUntil) reason = 'pass'
   return {
-    locked: reason === 'locked' || reason === 'focus',
+    locked: reason === 'locked' || reason === 'focus' || reason === 'schedule',
     reason,
     blocking,
     breakUntil,
     focusUntil,
     restUntil,
     passUntil,
+    scheduleUntil: scheduledUntil,
     focusTask: focusUntil ? focus?.taskTitle ?? null : null,
   }
 }
@@ -242,18 +311,27 @@ export function whyImportant(item, now) {
 }
 
 /** A test or quiz whose time has passed. Unlike late homework, it can't be done any more. */
-export const REPEATS = { daily: 'Every day', weekly: 'Every week' }
+export const REPEATS = { daily: 'Every day', weekly: 'Every week', custom: 'On days I pick' }
+
+const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** "Every week", or "Every Mon, Thu" for a task on picked days. */
+export function repeatLabel(task) {
+  if (task?.repeat === 'custom') return `Every ${[...(task.repeatDays ?? [])].sort().map((d) => DAY_SHORT[d]).join(', ')}`
+  return REPEATS[task?.repeat] ?? null
+}
 
 /**
  * When a repeating task comes round next: the first time after `now` that falls on its schedule.
  * Steps by calendar days, so "5pm every week" stays at 5pm across a clock change.
  */
-export function nextOccurrence(dueAt, repeat, now) {
-  const step = repeat === 'daily' ? 1 : repeat === 'weekly' ? 7 : 0
+export function nextOccurrence(dueAt, repeat, now, days = []) {
+  const picked = repeat === 'custom' ? days.filter((d) => d >= 0 && d <= 6) : null
+  const step = repeat === 'weekly' ? 7 : repeat === 'daily' || picked?.length ? 1 : 0
   if (!step || !dueAt) return dueAt ?? null
   const next = new Date(dueAt)
   do next.setDate(next.getDate() + step)
-  while (next.getTime() <= now.getTime())
+  while (next.getTime() <= now.getTime() || (picked && !picked.includes(next.getDay())))
   return next.toISOString()
 }
 
@@ -264,7 +342,7 @@ export function nextOccurrence(dueAt, repeat, now) {
 export function rollTask(customTasks, id, now) {
   const task = customTasks.find((t) => t.id === id)
   if (!task?.repeat || !REPEATS[task.repeat] || !task.dueAt) return null
-  return customTasks.map((t) => (t.id === id ? { ...t, dueAt: nextOccurrence(t.dueAt, t.repeat, now) } : t))
+  return customTasks.map((t) => (t.id === id ? { ...t, dueAt: nextOccurrence(t.dueAt, t.repeat, now, t.repeatDays) } : t))
 }
 
 export function hasPassed(item, now) {
@@ -429,7 +507,7 @@ export function tonightPlan({ items, manualDone, estimates, settings, now }) {
 export function courseSummaries(items, courses, manualDone, settings, now) {
   const map = new Map()
   for (const c of courses ?? []) {
-    if (!c?.name) continue
+    if (!c?.name || isShellCourse(c.name)) continue
     map.set(c.name, {
       id: c.id ?? null,
       name: c.name,
@@ -444,6 +522,7 @@ export function courseSummaries(items, courses, manualDone, settings, now) {
   }
   for (const item of items ?? []) {
     const name = item.course || 'Personal'
+    if (isShellCourse(name)) continue
     if (!map.has(name)) {
       map.set(name, {
         id: null,

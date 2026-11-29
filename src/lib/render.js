@@ -1,7 +1,7 @@
 // Shared UI builders for the popup, dashboard, and blocked page.
 // All text from Canvas goes in with textContent, never as HTML.
 
-import { ESTIMATE_CHOICES, GROUPS, REPEATS, byUrgency, estimate, groupOf, isDone, ranked, urgency, whyImportant } from './lock.js'
+import { ESTIMATE_CHOICES, GROUPS, repeatLabel, byUrgency, estimate, groupOf, isDone, ranked, urgency, whyImportant } from './lock.js'
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag)
@@ -80,7 +80,7 @@ function metaNode(item, extra = []) {
       ),
     )
   }
-  const tail = [item.isCustom ? null : item.typeLabel, item.repeat ? REPEATS[item.repeat] : null, item.points ? `${item.points} pts` : null, ...extra].filter(Boolean).join(' · ')
+  const tail = [item.isCustom ? null : item.typeLabel, item.repeat ? repeatLabel(item) : null, item.points ? `${item.points} pts` : null, ...extra].filter(Boolean).join(' · ')
   if (tail) parts.push(el('span', { class: 'meta-tail', text: tail }))
   return el('span', { class: 'meta-row' }, parts)
 }
@@ -161,9 +161,8 @@ function checkbox(item, view, done, onToggle) {
   return el('input', {
     type: 'checkbox',
     checked: done,
-    disabled: inCanvas,
     'aria-label': `${item.isTest ? 'Studied for' : 'Done'}: ${item.title}`,
-    title: inCanvas ? 'Submitted in Canvas' : item.isTest ? 'Tick when you’ve studied for it today' : 'Tick if you finished it another way (on paper, for example)',
+    title: inCanvas ? (done ? 'Submitted in Canvas. Untick to put it back on your list.' : 'Canvas says this is submitted. Tick to mark it done again.') : item.isTest ? 'Tick when you’ve studied for it today' : 'Tick if you finished it another way (on paper, for example)',
     onchange: (e) => onToggle(item, e.target.checked, e.target),
   })
 }
@@ -383,6 +382,10 @@ export function lockSentence(view) {
       return { cls: 'focusing', main: 'Focusing', sub: 'sites blocked until timer ends' }
     case 'rest':
       return { cls: 'clear', main: 'On a break', sub: n ? `then ${things} to finish` : 'you earned it' }
+    case 'schedule': {
+      const until = new Date(view.lock.scheduleUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      return { cls: 'focusing', main: 'Focus hours', sub: `sites blocked until ${until}` }
+    }
     case 'locked':
       return { cls: 'locked', main: 'Locked', sub: `${things} to finish first` }
     case 'pass': {

@@ -33,8 +33,9 @@ let latestSound = true
 function lockSvg() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   svg.setAttribute('viewBox', '0 0 24 24')
-  svg.setAttribute('width', '17')
-  svg.setAttribute('height', '17')
+  svg.setAttribute('width', '18')
+  svg.setAttribute('height', '18')
+  svg.setAttribute('aria-hidden', 'true')
   svg.setAttribute('fill', 'none')
   svg.setAttribute('stroke', 'currentColor')
   svg.setAttribute('stroke-width', '2')
@@ -48,7 +49,13 @@ function lockSvg() {
   rect.setAttribute('rx', '2')
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
   path.setAttribute('d', 'M8 11V7a4 4 0 0 1 8 0v4')
-  svg.append(rect, path)
+  const keyhole = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+  keyhole.setAttribute('cx', '12')
+  keyhole.setAttribute('cy', '16')
+  keyhole.setAttribute('r', '1.25')
+  keyhole.setAttribute('fill', 'currentColor')
+  keyhole.setAttribute('stroke', 'none')
+  svg.append(rect, path, keyhole)
   return svg
 }
 
@@ -64,6 +71,11 @@ async function render(view) {
   app.classList.toggle('enter', animateNext)
   animateNext = false
   app.replaceChildren(page)
+  const dialog = app.querySelector('dialog.task-dialog')
+  if (dialog) {
+    dialog.showModal()
+    dialog.querySelector('input')?.focus()
+  }
 }
 
 // ---- connecting -------------------------------------------------------------
@@ -172,8 +184,8 @@ async function dashboard(view) {
           el('button', { role: 'tab', 'aria-selected': String(tab === 'settings'), onclick: pick('settings'), text: 'Settings' }),
         ),
         el('button', {
-          class: `btn${showAddTask ? ' primary' : ''}`,
-          text: showAddTask ? 'Close' : '+ New task',
+          class: 'btn',
+          text: '+ New task',
           onclick: () => {
             showAddTask = !showAddTask
             render({ ...view, forceRender: true })
@@ -183,13 +195,15 @@ async function dashboard(view) {
       ),
     ),
     view.lastError ? el('p', { class: 'notice', role: 'alert', text: view.lastError.message }) : null,
+    addTaskPanel(view, (next) => render({ ...next, forceRender: true })),
     tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : overview(view),
   )
 }
 
+/** The New task pop-up: a dialog in the middle of the screen, reachable from every tab. */
 function addTaskPanel(view, rerender) {
   if (!showAddTask) return null
-  const title = el('input', { type: 'text', placeholder: 'e.g. Do the dishes', 'aria-label': 'Task title' })
+  const title = el('input', { type: 'text', placeholder: 'e.g. Do the dishes', 'aria-label': 'Task title', autofocus: true })
   const courseNames = [...new Set(view.courses.filter((c) => !c.muted).map((c) => c.name))]
   const course = el('input', { type: 'text', list: 'course-options', placeholder: 'Personal', 'aria-label': 'Course or category' })
   const datalist = el('datalist', { id: 'course-options' }, courseNames.map((n) => el('option', { value: n })))
@@ -199,41 +213,79 @@ function addTaskPanel(view, rerender) {
     { 'aria-label': 'Estimated time' },
     ESTIMATE_CHOICES.map((m) => el('option', { value: m, selected: m === 30, text: minutesLabel(m) })),
   )
-  const repeat = el('select', { 'aria-label': 'Repeats' }, el('option', { value: '', text: 'Doesn’t repeat' }), Object.entries(REPEATS).map(([value, text]) => el('option', { value, text })))
+  // Custom repeat: the days of the week it comes round on.
+  const days = new Set()
+  const dayPicker = el(
+    'div',
+    { class: 'days', role: 'group', 'aria-label': 'Repeat on', hidden: true },
+    DAY_NAMES.map((name, day) =>
+      el('button', {
+        type: 'button',
+        class: 'day',
+        'aria-pressed': 'false',
+        'aria-label': name,
+        title: name,
+        text: name.slice(0, 2),
+        onclick: (e) => {
+          days.has(day) ? days.delete(day) : days.add(day)
+          e.currentTarget.setAttribute('aria-pressed', String(days.has(day)))
+          err.textContent = ''
+        },
+      }),
+    ),
+  )
+  const repeat = el(
+    'select',
+    { 'aria-label': 'Repeats', onchange: (e) => { dayPicker.hidden = e.target.value !== 'custom' } },
+    el('option', { value: '', text: 'Doesn’t repeat' }),
+    Object.entries(REPEATS).map(([value, text]) => el('option', { value, text })),
+  )
   const isTest = el('input', { type: 'checkbox' })
   const err = el('span', { class: 'error', role: 'alert' })
+  const close = () => {
+    showAddTask = false
+    rerender(view)
+  }
 
-  return el(
+  const form = el(
     'form',
     {
-      class: 'card add-task-card',
-      style: 'margin-bottom:16px',
+      method: 'dialog',
+      class: 'task-form',
       onsubmit: async (e) => {
         e.preventDefault()
         if (!title.value.trim()) return void (err.textContent = 'Enter a task title.')
         if (repeat.value && !due.value) return void (err.textContent = 'Pick the first date and time for a repeating task.')
+        if (repeat.value === 'custom' && !days.size) return void (err.textContent = 'Pick at least one day.')
         const dueIso = due.value ? new Date(due.value).toISOString() : null
         showAddTask = false
-        rerender(await send('add-task', { title: title.value.trim(), course: course.value.trim(), dueAt: dueIso, isTest: isTest.checked, estimateMinutes: Number(est.value), repeat: repeat.value || null }))
+        rerender(await send('add-task', { title: title.value.trim(), course: course.value.trim(), dueAt: dueIso, isTest: isTest.checked, estimateMinutes: Number(est.value), repeat: repeat.value || null, repeatDays: [...days] }))
       },
     },
     datalist,
+    el('div', { class: 'task-form-head' }, el('h2', { id: 'task-dialog-title', text: 'New task' }), el('button', { type: 'button', class: 'del-btn', 'aria-label': 'Close', text: '×', onclick: close })),
+    el('label', { class: 'field' }, el('span', { text: 'Task' }), title),
     el(
       'div',
-      { class: 'add-task-grid' },
-      el('label', { class: 'field' }, el('span', { text: 'Task' }), title),
+      { class: 'row' },
       el('label', { class: 'field' }, el('span', { text: 'Class (optional)' }), course),
-      el('label', { class: 'field' }, el('span', { text: 'When (optional)' }), due),
-      el('label', { class: 'field' }, el('span', { text: 'Repeats' }), repeat),
       el('label', { class: 'field' }, el('span', { text: 'Estimate' }), est),
     ),
     el(
       'div',
-      { class: 'add-task-foot' },
-      el('label', { class: 'check' }, isTest, 'Treat as test / study session'),
-      el('div', { style: 'display:flex;align-items:center;gap:8px' }, err, el('button', { class: 'btn primary', type: 'submit', text: 'Save task' })),
+      { class: 'row' },
+      el('label', { class: 'field' }, el('span', { text: 'When (optional)' }), due),
+      el('label', { class: 'field' }, el('span', { text: 'Repeats' }), repeat),
     ),
+    dayPicker,
+    el('label', { class: 'check' }, isTest, 'Treat as test / study session'),
+    err,
+    el('div', { class: 'task-form-foot' }, el('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: close }), el('button', { class: 'btn primary', type: 'submit', text: 'Save task' })),
   )
+  const dialog = el('dialog', { class: 'task-dialog', 'aria-labelledby': 'task-dialog-title' }, form)
+  dialog.addEventListener('cancel', (e) => { e.preventDefault(); close() }) // Esc
+  dialog.addEventListener('click', (e) => { if (e.target === dialog) close() }) // the dimmed area around it
+  return dialog
 }
 
 function overview(view) {
@@ -241,23 +293,24 @@ function overview(view) {
   const toggle = async (item, done, box) => {
     const row = done ? box?.closest('ol.todo > li') : null
     if (row && !calm.matches) {
-      // The tick pops and throws confetti; the row strikes through, slides off and closes up.
+      // The tick pops and throws confetti while a line draws through the title and the row turns green.
+      // Then the row slides out to the right as its space closes, so the rows below glide up.
       // Finishing the last thing on the list gets a bigger burst.
       const last = row.parentElement.children.length === 1
       const at = box.getBoundingClientRect()
       box.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25, 1.15)' }, { transform: 'scale(1)' }], { duration: 160, easing: 'ease-out' })
       confetti(at.left + at.width / 2, at.top + at.height / 2, last ? { count: 40, spread: 150 } : {})
-      await wait(120)
-      row.classList.add('leaving')
-      await wait(220)
+      row.classList.add('ticked')
+      await wait(300)
       const style = getComputedStyle(row)
       row.style.overflow = 'hidden'
+      row.animate([{ transform: 'translateX(0)', opacity: 1 }, { transform: 'translateX(56px)', opacity: 0 }], { duration: 240, easing: 'cubic-bezier(0.7, 0, 0.84, 0)', fill: 'forwards' })
       await row.animate(
         [
           { height: `${row.offsetHeight}px`, paddingTop: style.paddingTop, paddingBottom: style.paddingBottom, borderBottomWidth: style.borderBottomWidth },
           { height: '0px', paddingTop: '0px', paddingBottom: '0px', borderBottomWidth: '0px' },
         ],
-        { duration: 180, easing: 'cubic-bezier(0.7, 0, 0.84, 0)', fill: 'forwards' },
+        { duration: 260, delay: 90, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'forwards' },
       ).finished
     }
     rerender(await send('mark-done', { id: item.id, done }))
@@ -272,7 +325,6 @@ function overview(view) {
   return el(
     'div',
     {},
-    addTaskPanel(view, rerender),
     el(
       'div',
       { class: 'layout' },
@@ -362,49 +414,79 @@ function svg(tag, attrs = {}, ...children) {
   const node = document.createElementNS(SVG, tag)
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value)
   node.append(...children.flat())
+  node.also = (fn) => (fn(node), node)
   return node
 }
 
-/** One ring of the progress circle: a track, and an arc for the share that's done. */
-function ring(radius, share, color, label) {
-  const around = 2 * Math.PI * radius
+/**
+ * One ring of the progress circle: a track, and an arc for the share that's done.
+ * The whole ring is a button that picks its course.
+ */
+function ring(radius, share, color, label, { pressed, dim, onPick }) {
   const title = svg('title')
   title.textContent = label
   return svg(
     'g',
-    {},
+    {
+      class: `ring${dim ? ' dim' : ''}`,
+      role: 'button',
+      tabindex: 0,
+      'aria-label': label,
+      'aria-pressed': String(pressed),
+    },
     title,
-    svg('circle', { class: 'ring-track', cx: 90, cy: 90, r: radius }),
+    svg('circle', { class: 'ring-hit', cx: 110, cy: 110, r: radius }),
+    svg('circle', { class: 'ring-track', cx: 110, cy: 110, r: radius }),
     share > 0
-      ? svg('circle', { class: 'ring-done', cx: 90, cy: 90, r: radius, stroke: color, pathLength: 100, style: `--len:${(share * 100).toFixed(1)}`, 'stroke-dasharray': `${(share * 100).toFixed(1)} 100`, transform: 'rotate(-90 90 90)' })
+      ? svg('circle', { class: 'ring-done', cx: 110, cy: 110, r: radius, stroke: color, pathLength: 100, style: `--len:${(share * 100).toFixed(1)}`, 'stroke-dasharray': `${(share * 100).toFixed(1)} 100`, transform: 'rotate(-90 110 110)' })
       : document.createComment(''),
-  )
+  ).also((g) => {
+    g.addEventListener('click', onPick)
+    g.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      e.preventDefault()
+      onPick()
+    })
+  })
 }
 
-/** The circle of how much is done, and every course with what it has left. */
+/** The circle of how much is done, and every course with what it has left. Rings and rows pick a course. */
 function progressCard(view, courses) {
   const done = courses.reduce((sum, c) => sum + c.done, 0)
   const total = done + courses.reduce((sum, c) => sum + c.open, 0)
-  const percent = total ? Math.round((done / total) * 100) : 0
-  // The outer ring is everything; inside it, one ring for each course that has work (the busiest four).
-  const withWork = courses.filter((c) => c.open + c.done > 0).sort((a, b) => b.open + b.done - (a.open + a.done)).slice(0, 4)
-  const circle = svg(
-    'svg',
-    { class: 'progress-ring', viewBox: '0 0 180 180', role: 'img', 'aria-label': total ? `${done} of ${total} done, ${percent} percent` : 'Nothing due' },
-    ring(82, total ? done / total : 0, 'var(--ink)', `All courses: ${done} of ${total} done`),
-    withWork.map((c, i) => ring(72 - i * 10, c.done / (c.open + c.done), courseColor(c.name), `${c.name}: ${c.done} of ${c.open + c.done} done`)),
-  )
+  const picked = courseFilter === 'all' ? null : courses.find((c) => c.name === courseFilter)
+  // What the middle shows: the picked course, or everything.
+  const shownDone = picked ? picked.done : done
+  const shownTotal = picked ? picked.done + picked.open : total
+  const percent = shownTotal ? Math.round((shownDone / shownTotal) * 100) : 0
   const choose = (name) => () => {
-    courseFilter = name
+    courseFilter = courseFilter === name ? 'all' : name // picking the same one again goes back to everything
     render({ ...view, forceRender: true })
   }
+  // The outer ring is everything; inside it, one ring for each course that has work (the busiest four,
+  // always including the one that's picked).
+  const busiest = courses.filter((c) => c.open + c.done > 0).sort((a, b) => b.open + b.done - (a.open + a.done))
+  const withWork = busiest.slice(0, 4)
+  if (picked && picked.open + picked.done > 0 && !withWork.includes(picked)) withWork[withWork.length - 1] = picked
+  const circle = svg(
+    'svg',
+    { class: 'progress-ring', viewBox: '0 0 220 220', role: 'group', 'aria-label': 'Progress by course. Pick a ring to see that course.' },
+    ring(103, total ? done / total : 0, 'var(--ink)', `All courses: ${done} of ${total} done`, { pressed: !picked, dim: Boolean(picked), onPick: choose('all') }),
+    withWork.map((c, i) =>
+      ring(89 - i * 14, c.done / (c.open + c.done), courseColor(c.name), `${c.name}: ${c.done} of ${c.open + c.done} done`, {
+        pressed: picked === c,
+        dim: Boolean(picked) && picked !== c,
+        onPick: choose(c.name),
+      }),
+    ),
+  )
   const row = (name, label, note, color) =>
     el(
       'li',
       {},
       el(
         'button',
-        { class: 'course-row', 'aria-pressed': String(courseFilter === name), onclick: choose(name) },
+        { class: 'course-row', 'aria-pressed': String(courseFilter === name), onclick: name === 'all' ? () => { courseFilter = 'all'; render({ ...view, forceRender: true }) } : choose(name) },
         el('span', { class: 'course-dot', style: `background:${color}` }),
         el('span', { class: 'course-row-name', text: label }),
         el('span', { class: 'course-row-note', text: note }),
@@ -423,8 +505,13 @@ function progressCard(view, courses) {
       'div',
       { class: 'progress-figure' },
       circle,
-      el('div', { class: 'progress-center' }, total ? [el('strong', { text: `${percent}%` }), el('span', { text: `${done}/${total}` })] : el('span', { text: 'Nothing due' })),
+      el(
+        'div',
+        { class: 'progress-center', role: 'status' },
+        shownTotal ? [el('strong', { text: `${percent}%` }), el('span', { text: `${shownDone}/${shownTotal}` })] : el('span', { text: 'Nothing due' }),
+      ),
     ),
+    picked ? el('p', { class: 'progress-picked' }, el('span', { class: 'course-dot', style: `background:${courseColor(picked.name)}` }), el('strong', { text: picked.name }), el('span', { text: noteFor(picked) })) : null,
     courses.length
       ? el(
           'ul',
@@ -639,6 +726,39 @@ function summary(view) {
   return parts.join(' · ')
 }
 
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+/** Focus hours: block the sites at set times on set days, whatever is due. */
+function focusHours(view) {
+  const sch = view.settings.schedule
+  const set = (patch) => save(view, { schedule: { ...sch, ...patch } })
+  const flip = (day) => set({ days: sch.days.includes(day) ? sch.days.filter((d) => d !== day) : [...sch.days, day].sort() })
+  return [
+    el('h2', { style: 'margin-top:4px', text: 'Focus hours' }),
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: sch.enabled, onchange: (e) => set({ enabled: e.target.checked }) }), 'Block these sites at set times, whatever is due'),
+    sch.enabled
+      ? el(
+          'div',
+          { class: 'sub-settings' },
+          el(
+            'div',
+            { class: 'row' },
+            el('label', { class: 'field' }, el('span', { text: 'From' }), el('input', { type: 'time', value: sch.start, 'aria-label': 'Focus hours start', onchange: (e) => e.target.value && set({ start: e.target.value }) })),
+            el('label', { class: 'field' }, el('span', { text: 'Until' }), el('input', { type: 'time', value: sch.end, 'aria-label': 'Focus hours end', onchange: (e) => e.target.value && set({ end: e.target.value }) })),
+          ),
+          el(
+            'div',
+            { class: 'days', role: 'group', 'aria-label': 'Days' },
+            DAY_NAMES.map((name, day) => el('button', { type: 'button', class: 'day', 'aria-pressed': String(sch.days.includes(day)), 'aria-label': name, title: name, text: name.slice(0, 2), onclick: () => flip(day) })),
+          ),
+          sch.days.length ? null : el('p', { class: 'muted', text: 'Pick at least one day, or nothing is blocked.' }),
+          el('p', { class: 'muted', text: `Opening a blocked site in these hours makes you wait ${view.settings.pauseSeconds} seconds, doubling each time that day. Then you choose 5 to 15 minutes before it’s blocked again.` }),
+          el('label', { class: 'field' }, el('span', { text: 'First wait (seconds)' }), number(view.settings.pauseSeconds, 5, 120, (v) => save(view, { pauseSeconds: v }))),
+        )
+      : null,
+  ]
+}
+
 async function save(view, patch) {
   const settings = { ...view.settings, ...patch, notify: { ...view.settings.notify, ...(patch.notify ?? {}) } }
   savedFlash = Date.now()
@@ -721,6 +841,7 @@ async function blockingPanel(view) {
           el('button', { class: 'btn small primary', text: 'Allow blocking', onclick: async () => { await requestOrigins(siteOrigins(s.sites)); save(view, {}) } }),
         )
       : null,
+    focusHours(view),
     el('h2', { style: 'margin-top:4px', text: 'Block while work is due' }),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: s.lockEnabled, onchange: (e) => save(view, { lockEnabled: e.target.checked }) }), 'Block these sites until my work is done'),
     s.lockEnabled
@@ -780,8 +901,11 @@ function remindersPanel(view) {
     el('h2', { text: 'Reminders & Sync' }),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: n.enabled, onchange: (e) => save(view, { notify: { enabled: e.target.checked } }) }), 'Send me notifications'),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: n.newItems, disabled: !n.enabled, onchange: (e) => save(view, { notify: { newItems: e.target.checked } }) }), 'When something new is posted or a due date changes'),
-    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: has(24), disabled: !n.enabled, onchange: () => flip(24) }), 'A day before something is due'),
-    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: has(2), disabled: !n.enabled, onchange: () => flip(2) }), 'Two hours before'),
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: n.onOpen, disabled: !n.enabled, onchange: (e) => save(view, { notify: { onOpen: e.target.checked } }) }), 'What’s due soon, each time I open Chrome'),
+    el('h3', { class: 'sub-head', text: 'Before something is due' }),
+    [[72, 'Three days before'], [24, 'A day before'], [2, 'Two hours before'], [1, 'One hour before']].map(([hours, label]) =>
+      el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: has(hours), disabled: !n.enabled, onchange: () => flip(hours) }), label),
+    ),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: Boolean(n.dailyAt), disabled: !n.enabled, onchange: (e) => save(view, { notify: { dailyAt: e.target.checked ? '16:00' : null } }) }), 'A daily summary of what’s due'),
     n.dailyAt ? el('label', { class: 'field' }, el('span', { text: 'Summary time' }), el('input', { type: 'time', value: n.dailyAt, disabled: !n.enabled, onchange: (e) => save(view, { notify: { dailyAt: e.target.value } }) })) : null,
     el('button', {

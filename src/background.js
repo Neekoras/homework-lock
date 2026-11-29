@@ -11,11 +11,15 @@ import {
   recordFocusHistory,
   startFocus,
   takeBreak,
+  markDone,
+  nextOccurrence,
+  activeItems,
+  current,
   REPEATS,
   rollTask,
   takePass,
   withDefaults, blockedPageUrl } from './lib/lock.js'
-import { dueReminders, freshNotices, pruneSent } from './lib/notify.js'
+import { dueReminders, freshNotices, pruneSent, openSummary } from './lib/notify.js'
 import { readAll, siteOrigins, viewOf, write } from './lib/store.js'
 
 const REFRESH_MINUTES = 15
@@ -32,6 +36,11 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 chrome.runtime.onStartup.addListener(async () => {
   await ensureAlarms()
   await refresh()
+  // Chrome has just been opened: say what's due soon, if that's turned on.
+  const state = await readAll()
+  if (!state.canvas) return
+  const summary = openSummary({ items: activeItems(current([...state.items, ...state.customTasks], new Date()), state.settings), settings: state.settings, manualDone: state.manualDone, now: new Date() })
+  if (summary) notify(`open:${Date.now()}`, summary.title, summary.message)
 })
 
 async function pullSyncedSettingsIfUnset() {
@@ -269,11 +278,15 @@ const handlers = {
     return viewOf(await readAll())
   },
 
-  async 'add-task'({ title, course, dueAt, isTest, estimateMinutes, repeat }) {
+  async 'add-task'({ title, course, dueAt, isTest, estimateMinutes, repeat, repeatDays }) {
     const cleanTitle = (title ?? '').trim()
     if (!cleanTitle) return { ...(viewOf(await readAll())), error: 'Enter a task title.' }
     const repeats = REPEATS[repeat] ? repeat : null
     if (repeats && !dueAt) return { ...(viewOf(await readAll())), error: 'A repeating task needs a first date and time.' }
+    const days = repeats === 'custom' ? [...new Set((repeatDays ?? []).map(Number).filter((d) => d >= 0 && d <= 6))].sort() : null
+    if (repeats === 'custom' && !days.length) return { ...(viewOf(await readAll())), error: 'Pick at least one day.' }
+    // If the first date isn't one of the picked days, start on the next one that is.
+    if (days && !days.includes(new Date(dueAt).getDay())) dueAt = nextOccurrence(dueAt, 'custom', new Date(dueAt), days)
     const state = await readAll()
     const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const task = {
@@ -286,6 +299,7 @@ const handlers = {
       course: (course ?? '').trim() || 'Personal',
       dueAt: dueAt || null,
       repeat: repeats,
+      repeatDays: days,
       points: null,
       url: null,
       status: 'todo',
@@ -317,9 +331,9 @@ const handlers = {
       await apply()
       return viewOf(await readAll())
     }
-    if (done) manualDone[id] = dayKey(new Date())
-    else delete manualDone[id]
-    await write({ manualDone })
+    const state = await readAll()
+    const item = [...state.items, ...state.customTasks].find((i) => i.id === id) ?? { id, status: 'todo' }
+    await write(markDone(manualDone, state.doneAt, item, done, new Date()))
     await apply()
     return viewOf(await readAll())
   },
@@ -337,7 +351,7 @@ const handlers = {
   /** Pause style: the wait is over, so open the sites for a few minutes. */
   async 'take-pass'({ minutes } = {}) {
     const state = await readAll()
-    if (state.settings.blockStyle !== 'pause') return viewOf(state)
+    if (state.settings.blockStyle !== 'pause' && !viewOf(state).lock.scheduleUntil) return viewOf(state)
     const next = takePass(state.pass, state.settings, new Date(), minutes)
     await write({ pass: next })
     chrome.alarms.create('pass-end', { when: next.until })

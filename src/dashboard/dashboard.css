@@ -27,8 +27,8 @@
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: var(--ink);
-  color: var(--bg);
+  background: var(--accent);
+  color: var(--accent-ink);
   display: grid;
   place-items: center;
   flex: none;
@@ -584,8 +584,8 @@ details .field {
 
 .progress-figure {
   position: relative;
-  width: 180px;
-  height: 180px;
+  width: 220px;
+  height: 220px;
 }
 
 .progress-ring {
@@ -596,7 +596,55 @@ details .field {
 
 .progress-ring circle {
   fill: none;
-  stroke-width: 7;
+  stroke-width: 10;
+}
+
+/* A slightly wider invisible band, so a ring is easy to click. */
+.progress-ring .ring-hit {
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+}
+
+.ring {
+  cursor: pointer;
+  outline: none;
+  transition: opacity 0.2s ease;
+}
+
+.ring.dim {
+  opacity: 0.28;
+}
+
+.ring:hover,
+.ring:focus-visible {
+  opacity: 1;
+}
+
+.ring:hover .ring-track,
+.ring:focus-visible .ring-track {
+  stroke: var(--line-strong);
+}
+
+.progress-picked {
+  margin: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.progress-picked strong {
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progress-picked span:last-child {
+  flex: none;
 }
 
 .ring-track {
@@ -620,7 +668,7 @@ details .field {
 
 .progress-center strong {
   font-family: var(--display);
-  font-size: 24px;
+  font-size: 26px;
   line-height: 1.1;
   color: var(--ink);
 }
@@ -819,18 +867,25 @@ details .field {
     transition: stroke-dasharray 0.5s ease;
   }
 
-  /* Ticking something off: the row strikes through, fades and closes up. */
+  /* Ticking something off: the row turns green and a line draws through the title, then it slides out. */
   .work.todo li {
-    transition: opacity 0.2s cubic-bezier(0.7, 0, 0.84, 0), transform 0.2s cubic-bezier(0.7, 0, 0.84, 0), background-color 0.1s ease;
+    transition: background-color 0.2s ease;
   }
 
-  .work.todo li.leaving {
-    opacity: 0;
-    transform: translateX(24px);
+  .work.todo .title {
+    width: fit-content; /* so the line is as long as the words, not the row */
+    max-width: 100%;
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 56% / 0 1.5px;
+    transition: background-size 0.24s cubic-bezier(0.65, 0, 0.35, 1), color 0.24s ease;
   }
 
-  .work.todo li.leaving .title {
-    text-decoration: line-through;
+  .work.todo li.ticked {
+    background: var(--u0-soft);
+  }
+
+  .work.todo li.ticked .title {
+    background-size: 100% 1.5px;
+    color: var(--ink-2);
   }
 
   .work.todo .why {
@@ -854,4 +909,119 @@ details .field {
 
 .layout .todo-focus .focus {
   display: block;
+}
+
+/* ---- focus hours: day picker ---- */
+
+.days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.day {
+  width: 38px;
+  height: 34px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+
+.day:hover {
+  border-color: var(--accent);
+}
+
+.day[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.day:active {
+  transform: scale(0.96);
+}
+
+.day:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- new task pop-up ---- */
+
+.task-dialog {
+  width: min(480px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+}
+
+.task-dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+.task-form {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+}
+
+.task-form-head,
+.task-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.task-form-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.task-form-foot {
+  justify-content: flex-end;
+}
+
+.sub-head {
+  margin: 6px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .task-dialog[open] {
+    animation: dialog-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .task-dialog[open]::backdrop {
+    animation: backdrop-in 0.2s ease-out;
+  }
+}
+
+.days[hidden] {
+  display: none;
 }

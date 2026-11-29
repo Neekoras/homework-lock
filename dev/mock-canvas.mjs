@@ -49,6 +49,7 @@ export async function startMockCanvas(port = PORT) {
           { id: 11, name: 'AP Biology', course_code: 'BIO-401', enrollments: [{ type: 'student', computed_current_score: 92.4, computed_current_grade: 'A-' }] },
           { id: 12, name: 'Intro to Machine Learning', course_code: 'CS-310', enrollments: [{ type: 'student', computed_current_score: 96.2, computed_current_grade: 'A' }] },
           { id: 13, name: 'AP US History', course_code: 'HIST-402', enrollments: [{ type: 'student', computed_current_score: 88.5, computed_current_grade: 'B+' }] },
+          { id: 16, name: 'Sophomores', course_code: 'SOPH', enrollments: [{ type: 'student' }] },
           { id: 15, name: 'Beginning Band', course_code: 'MUS-101', enrollments: [{ type: 'student' }] },
           { id: 14, name: 'Precalculus', course_code: 'MATH-305', enrollments: [{ type: 'student', computed_current_score: 84.1, computed_current_grade: 'B' }] },
         ])

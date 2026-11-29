@@ -100,8 +100,10 @@ export function activeTabSite() {
 
 export async function send(type, payload = {}) {
   if (type === 'mark-done') {
-    if (payload.done) state.manualDone[payload.id] = dayKey(new Date())
-    else delete state.manualDone[payload.id]
+    if (payload.done) {
+      state.manualDone[payload.id] = dayKey(new Date())
+      state.doneAt = { ...state.doneAt, [payload.id]: Date.now() }
+    } else delete state.manualDone[payload.id]
   } else if (type === 'save-settings') {
     state.settings = withDefaults(payload.settings)
   } else if (type === 'toggle-mute-course') {

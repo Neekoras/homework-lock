@@ -11,6 +11,9 @@ const siteUrl = site === 'this site' ? null : (returnUrl(location.hash.slice(1),
 
 // The wait before a break starts. Long enough to notice you're doing it, short enough to use.
 const WAIT_SECONDS = 20
+// After the pause, the site opens for between this many minutes and this many.
+const PASS_MIN = 5
+const PASS_MAX = 15
 
 // Pause style: the wait starts when this page opens and isn't restarted by redraws.
 let pauseEndsAt = null
@@ -81,14 +84,17 @@ async function render(view) {
   const n = view.lock.blocking.length
   const list = workList(view.lock.blocking, { view, onToggle: toggle, onEstimate: setEstimate })
 
-  if (view.settings.blockStyle === 'pause') {
+  const scheduled = view.lock.reason === 'schedule'
+  if (view.settings.blockStyle === 'pause' || scheduled) {
     // A pause, not a wall: wait a few seconds looking at what's due, then choose.
     if (pauseEndsAt === null) {
       pauseTotal = view.pauseWait * 1000
       pauseEndsAt = Date.now() + pauseTotal
     }
-    passMinutes ??= view.settings.passMinutes
-    const lengths = [...new Set([1, 5, 10, 15, view.settings.passMinutes])].sort((a, b) => a - b)
+    passMinutes ??= Math.max(PASS_MIN, Math.min(PASS_MAX, view.settings.passMinutes))
+    const minutesOut = el('output', { class: 'pass-minutes', for: 'pass-length', text: `for ${passMinutes} min` })
+    const until = scheduled ? new Date(view.lock.scheduleUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null
+    const due = `${n} thing${n === 1 ? ' is' : 's are'} due${view.plan.minutes ? `, about ${minutesLabel(view.plan.minutes)} of work` : ''}.`
     const opened = view.passesToday
     const go = el('button', {
       class: 'btn',
@@ -102,8 +108,8 @@ async function render(view) {
     app.append(
       topMeta(site),
       heading,
-      el('p', { class: 'lede', text: `Take a breath. ${n} thing${n === 1 ? ' is' : 's are'} due${view.plan.minutes ? `, about ${minutesLabel(view.plan.minutes)} of work` : ''}.` }),
-      el('div', { class: 'card' }, list.node),
+      el('p', { class: 'lede', text: scheduled ? `Focus hours until ${until}.${n ? ` ${due}` : ''}` : `Take a breath. ${due}` }),
+      n ? el('div', { class: 'card' }, list.node) : '', // append() would print a null
       el('figure', { class: 'quote' }, el('blockquote', { text: quote.text }), quote.by ? el('figcaption', { text: quote.by }) : null),
       el(
         'div',
@@ -118,7 +124,21 @@ async function render(view) {
           'span',
           { class: 'pass-pair' },
           go,
-          el('select', { class: 'pass-length', 'aria-label': 'How long to be let in', onchange: (e) => { passMinutes = Number(e.target.value) } }, lengths.map((m) => el('option', { value: m, selected: m === passMinutes, text: `for ${m} min` }))),
+          el('input', {
+            type: 'range',
+            id: 'pass-length',
+            class: 'pass-length',
+            min: PASS_MIN,
+            max: PASS_MAX,
+            step: 1,
+            value: passMinutes,
+            'aria-label': 'How long to be let in, in minutes',
+            oninput: (e) => {
+              passMinutes = Number(e.target.value)
+              minutesOut.textContent = `for ${passMinutes} min`
+            },
+          }),
+          minutesOut,
         ),
       ),
       el('p', {
@@ -172,8 +192,8 @@ function paintPause(view = lastView) {
 }
 setInterval(paintPause, 250)
 
-// Don't redraw while a countdown ("End early in 8s") is running, or it would reset.
-const busy = () => Boolean(document.querySelector('.slow strong'))
+// Don't redraw while a countdown ("End early in 8s") is running, or it would reset; nor under a slider being dragged.
+const busy = () => Boolean(document.querySelector('.slow strong')) || document.activeElement?.id === 'pass-length'
 onChange(() => busy() || render())
 startTicker(() => render(), { playSoundOnFinish: () => latestSound })
 render()

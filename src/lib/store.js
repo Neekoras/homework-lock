@@ -33,6 +33,7 @@ import {
   weekFocusSeries,
   weeklySchedule,
   withDefaults,
+  recentFirst,
 } from './lock.js'
 
 export async function readAll() {
@@ -69,7 +70,7 @@ export function viewOf(state, now = new Date()) {
   if (state.focusLog?.day === today && !focusHistory[today]) {
     focusHistory[today] = { sessions: state.focusLog.sessions, minutes: state.focusLog.minutes }
   }
-  const doneToday = items.filter((item) => isDone(item, state.manualDone, now))
+  const doneToday = recentFirst(items.filter((item) => isDone(item, state.manualDone, now)), state.doneAt)
   return {
     connected: Boolean(state.canvas),
     canvas: state.canvas ? { baseUrl: state.canvas.baseUrl, name: state.canvas.name, shortName: state.canvas.shortName } : null,

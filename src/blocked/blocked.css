@@ -90,7 +90,20 @@ main {
 }
 
 .pass-length {
-  width: auto;
+  width: 120px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.pass-minutes {
+  min-width: 76px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
 }
 
 /* The wait fills the button smoothly from left to right. */
