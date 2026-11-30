@@ -45,7 +45,7 @@ async function render(view) {
 
   // Asked before the page is cleared: nothing below may wait, or two redraws would both add their content.
   const st = view.settings ?? {}
-  const needsSetup = Boolean(view.connected && st.sites?.length && (st.lockEnabled || st.schedule?.enabled) && !(await hasOrigins(siteOrigins(st.sites))))
+  const needsSetup = Boolean(view.connected && !view.demo && st.sites?.length && (st.lockEnabled || st.schedule?.enabled) && !(await hasOrigins(siteOrigins(st.sites))))
 
   const active = document.activeElement
   if (active && app.contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && active.type !== 'checkbox' && showQuickAdd) return
@@ -63,6 +63,16 @@ async function render(view) {
         el('div', { class: 'pop-brand' }, el('div', { class: 'pop-mark' }, lockSvg()), el('h1', { text: 'See what’s due, and get it done first' })),
         el('p', { class: 'muted', text: 'Connect your school’s Canvas to list your assignments and tests here, get reminders, and block distracting sites while you work.' }),
         el('button', { class: 'btn primary', onclick: () => openDashboard(), text: 'Connect Canvas' }),
+        // Made-up classes and homework, shown on the dashboard: no permission asked, nothing read from Canvas.
+        el('button', {
+          class: 'linklike',
+          type: 'button',
+          text: 'Try it with sample data',
+          onclick: async () => {
+            await send('start-demo')
+            openDashboard()
+          },
+        }),
       ),
     )
     return
@@ -126,6 +136,22 @@ async function render(view) {
             })
           : null,
       ),
+      view.demo
+        ? el(
+            'div',
+            { class: 'status-row' },
+            el('span', { class: 'muted', style: 'font-size:12px', text: 'You’re looking at sample data.' }),
+            el('button', {
+              class: 'btn small primary',
+              type: 'button',
+              text: 'Connect Canvas',
+              onclick: async () => {
+                await send('leave-demo')
+                openDashboard()
+              },
+            }),
+          )
+        : null,
       needsSetup
         ? el(
             'div',
@@ -144,7 +170,7 @@ async function render(view) {
               'div',
               { class: 'plan-line' },
               el('span', {}, 'Tonight: ', el('strong', { text: `about ${minutesLabel(view.plan.minutes)}` })),
-              el('span', { text: `${view.plan.sessions} focus session${view.plan.sessions === 1 ? '' : 's'}` }),
+              el('span', { text: `about ${view.plan.sessions} focus session${view.plan.sessions === 1 ? '' : 's'}` }),
             )
           : null,
         el('h2', { class: 'section-title', text: 'Homework, most important first' }),
@@ -201,7 +227,7 @@ function quickAddForm(view) {
   const est = el(
     'select',
     { 'aria-label': 'Minutes', style: 'width:auto' },
-    [15, 30, 45, 60].map((m) => el('option', { value: m, selected: m === 30, text: `${m}m` })),
+    [15, 30, 45, 60].map((m) => el('option', { value: m, selected: m === 30, text: `${m} min` })),
   )
   return el(
     'form',

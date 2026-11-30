@@ -23,9 +23,45 @@ import {
   withDefaults, blockedPageUrl } from './lib/lock.js'
 import { addToInbox, dueReminders, freshNotices, pruneSent, openSummary } from './lib/notify.js'
 import { readAll, siteOrigins, viewOf, write } from './lib/store.js'
+import { demoGrades, demoRefresh, disconnectPatch, leaveDemo, startDemo } from './lib/demo.js'
 
 const REFRESH_MINUTES = 15
 const BLOCKED_PAGE = 'src/blocked/blocked.html'
+
+// ---- changeovers ------------------------------------------------------------------
+//
+// Connecting, disconnecting, deleting everything, and starting or leaving the sample each rewrite storage
+// wholesale. Anything that read storage before one of them (a refresh waiting on Canvas, say) must not
+// write what it worked out afterwards, or deleted work would come back. So every such write goes through
+// a `guardedWriter()`, taken before the read: it writes nothing once a changeover has begun or finished.
+// Kept in memory on purpose: if Chrome restarts the worker, whatever was waiting to write dies with it.
+let epoch = 0
+let changing = 0
+
+async function changeover(rewrite) {
+  changing++
+  try {
+    return await rewrite()
+  } finally {
+    changing--
+    epoch++
+  }
+}
+
+function guardedWriter() {
+  const mine = epoch
+  return async (patch) => {
+    if (changing || mine !== epoch) return false
+    await write(patch)
+    return true
+  }
+}
+
+/** Apply a `{ set, remove }` patch. Set comes first, so the key that marks the old state is the last to go. */
+async function rewriteStorage({ set, remove }) {
+  if (Object.keys(set).length) await write(set)
+  if (remove.length) await chrome.storage.local.remove(remove)
+}
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   await ensureAlarms()
@@ -39,12 +75,13 @@ chrome.runtime.onStartup.addListener(async () => {
   await ensureAlarms()
   await refresh()
   // Chrome has just been opened: say what's due soon, if that's turned on.
+  const save = guardedWriter()
   const state = await readAll()
-  if (!state.canvas) return
+  if (!state.canvas || state.demo) return
   const summary = openSummary({ items: activeItems(current([...state.items, ...state.customTasks], new Date()), state.settings), settings: state.settings, manualDone: state.manualDone, now: new Date() })
   if (!summary) return
   notify(`open:${Date.now()}`, summary.title, summary.message)
-  await write({ inbox: addToInbox(state.inbox, [{ key: 'open', kind: 'summary', ...summary }], new Date()) })
+  await save({ inbox: addToInbox(state.inbox, [{ key: 'open', kind: 'summary', ...summary }], new Date()) })
 })
 
 async function pullSyncedSettingsIfUnset() {
@@ -58,9 +95,11 @@ async function pullSyncedSettingsIfUnset() {
   }
 }
 
+/** Copy the settings to Chrome sync, if that's on. Never while the sample is showing: nothing done there leaves this browser. */
 async function pushSyncedSettings(settings) {
   if (!settings?.syncEnabled) return
   try {
+    if ((await chrome.storage.local.get('demo')).demo) return
     await chrome.storage.sync?.set({ settings })
   } catch {
     // ignore quota or unavailable sync
@@ -70,8 +109,13 @@ async function pushSyncedSettings(settings) {
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'sync' || !changes.settings?.newValue) return
   const state = await readAll()
-  if (!state.settings.syncEnabled) return
   const incoming = withDefaults(changes.settings.newValue)
+  // While the sample is showing, the real settings are the ones put aside in `beforeDemo`: those are the ones to update.
+  if (state.demo && state.beforeDemo) {
+    if (withDefaults(state.beforeDemo.settings).syncEnabled) await write({ beforeDemo: { ...state.beforeDemo, settings: incoming } })
+    return
+  }
+  if (!state.settings.syncEnabled) return
   if (JSON.stringify(incoming) === JSON.stringify(state.settings)) return
   await write({ settings: incoming })
   await apply()
@@ -87,15 +131,18 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'refresh') await refresh()
   else if (alarm.name === 'focus-end') {
     // The session ran its full length: count it, and say the break has started.
+    // In the sample this counts towards the sample's own totals, which are thrown away on leaving.
+    const save = guardedWriter()
     const state = await readAll()
     if (state.focus && !state.focus.logged) {
       const now = new Date()
-      await write({
+      const counted = await save({
         focus: { ...state.focus, logged: true },
         focusLog: logFocus(state.focusLog, state.focus, now),
         focusHistory: recordFocusHistory(state.focusHistory, state.focus, now),
       })
-      notify('focus-end', 'Focus done', `Nice work. Take a ${state.settings.focusBreakMinutes}-minute break.`)
+      // No "take a break" for a session that ended a while ago, behind the sample.
+      if (counted && now.getTime() - state.focus.until < 60_000) notify('focus-end', 'Focus done', `Nice work. Take a ${state.settings.focusBreakMinutes}-minute break.`)
     }
     await apply()
   } else if (alarm.name === 'rest-end') {
@@ -111,7 +158,13 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
 /** Fetch work from Canvas and store it. Errors are stored for the UI, never thrown. */
 async function refresh() {
+  const save = guardedWriter() // taken before the read: see "changeovers" above
   const state = await readAll()
+  if (state.demo) {
+    // Sample data: nothing is asked of Canvas. The same work is written again with its dates counted from now.
+    await save(demoRefresh(new Date()))
+    return apply()
+  }
   if (!state.canvas) return apply()
   try {
     const client = canvasClient(state.canvas.baseUrl, { token: state.canvas.token })
@@ -123,14 +176,13 @@ async function refresh() {
     for (const event of events) fresh[event.id] = { kind: event.kind, at: now.getTime(), ...(event.from !== undefined ? { from: event.from } : {}) }
     const notifUrls = { ...(state.notifUrls ?? {}) }
     const notices = freshNotices(events, items, state.settings)
-    for (const notice of notices) {
-      notifUrls[notice.key] = notice.url
-      notify(notice.key, notice.title, notice.message)
-    }
-    await write({ items, courses, known, fresh, notifUrls, inbox: addToInbox(state.inbox, notices, now), fetchedAt: Date.now(), lastError: null })
+    for (const notice of notices) notifUrls[notice.key] = notice.url
+    // Nothing is written, and nobody is told, if the student disconnected or deleted their data while Canvas was answering.
+    const saved = await save({ items, courses, known, fresh, notifUrls, inbox: addToInbox(state.inbox, notices, now), fetchedAt: Date.now(), lastError: null })
+    if (saved) for (const notice of notices) notify(notice.key, notice.title, notice.message)
   } catch (error) {
     const known = error instanceof CanvasError
-    await write({ lastError: { message: known ? error.message : 'Something went wrong reading Canvas.', kind: known ? error.kind : 'server' } })
+    await save({ lastError: { message: known ? error.message : 'Something went wrong reading Canvas.', kind: known ? error.kind : 'server' } })
   }
   return apply()
 }
@@ -144,6 +196,7 @@ function apply() {
 
 /** Bring Chrome in line with the current state: block rules, the badge, open tabs, reminders. */
 async function applyNow() {
+  const save = guardedWriter()
   const state = await readAll()
   const now = new Date()
   const allItems = [...state.items, ...state.customTasks]
@@ -157,23 +210,28 @@ async function applyNow() {
     now,
   })
 
+  // With sample data the lock is only shown, never applied: no site is really blocked.
+  const blocked = lock.locked && !state.demo
+
   const existing = await chrome.declarativeNetRequest.getDynamicRules()
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds: existing.map((rule) => rule.id),
-    addRules: blockRules(state.settings.sites, lock.locked, chrome.runtime.getURL(BLOCKED_PAGE)),
+    addRules: blockRules(state.settings.sites, blocked, chrome.runtime.getURL(BLOCKED_PAGE)),
   })
 
   // The badge shows minutes left while focusing, otherwise how many things are due.
+  // With sample data there is no badge: the count would be made-up work, and nothing is blocked.
   const count = lock.blocking.length
-  const badge = lock.focusUntil ? `${Math.max(1, Math.ceil((lock.focusUntil - now.getTime()) / 60_000))}m` : state.canvas && count ? String(count) : ''
+  const badge = state.demo ? '' : lock.focusUntil ? `${Math.max(1, Math.ceil((lock.focusUntil - now.getTime()) / 60_000))}m` : state.canvas && count ? String(count) : ''
   await chrome.action.setBadgeText({ text: badge })
-  await chrome.action.setBadgeBackgroundColor({ color: lock.locked ? '#c2410c' : '#52525b' })
+  await chrome.action.setBadgeBackgroundColor({ color: blocked ? '#c2410c' : '#52525b' })
 
   // Tabs already sitting on a blocked site when the lock comes on don't navigate, so move them.
-  if (lock.locked && state.wasLocked === false) await redirectOpenTabs(state.settings.sites)
-  if (state.wasLocked !== lock.locked) await write({ wasLocked: lock.locked })
+  // `wasLocked` records whether sites were really blocked, so the sample never leaves it saying they were.
+  if (blocked && state.wasLocked === false) await redirectOpenTabs(state.settings.sites)
+  if (state.wasLocked !== blocked) await save({ wasLocked: blocked })
 
-  await sendReminders(state, allItems, now)
+  await sendReminders(state, allItems, now, save)
   return lock
 }
 
@@ -190,8 +248,8 @@ async function redirectOpenTabs(sites) {
   }
 }
 
-async function sendReminders(state, allItems, now) {
-  if (!state.canvas) return
+async function sendReminders(state, allItems, now, save) {
+  if (!state.canvas || state.demo) return
   const reminders = dueReminders({ items: allItems, settings: state.settings, manualDone: state.manualDone, sent: state.sent ?? {}, now })
   if (!reminders.length) return
   const sent = pruneSent(state.sent, now)
@@ -200,14 +258,19 @@ async function sendReminders(state, allItems, now) {
     sent[reminder.key] = now.getTime()
     for (const key of reminder.alsoMark) sent[key] = now.getTime()
     notifUrls[reminder.key] = reminder.url
-    notify(reminder.key, reminder.title, reminder.message)
   }
-  await write({ sent, notifUrls, inbox: addToInbox(state.inbox, reminders, now) })
+  // Recorded first, then shown: a reminder about work that has just been deleted is never sent.
+  if (!(await save({ sent, notifUrls, inbox: addToInbox(state.inbox, reminders, now) }))) return
+  for (const reminder of reminders) notify(reminder.key, reminder.title, reminder.message)
 }
 
-/** Show a notification. Where a click on it goes is recorded by the caller, in `notifUrls`. */
-async function notify(id, title, message) {
+/**
+ * Show a notification. Where a click on it goes is recorded by the caller, in `notifUrls`.
+ * With sample data nothing is sent, except the test notification the student asks for (`evenInDemo`).
+ */
+async function notify(id, title, message, { evenInDemo = false } = {}) {
   try {
+    if (!evenInDemo && (await chrome.storage.local.get('demo')).demo) return { ok: false, error: 'Reminders are off while you look at sample data.' }
     await chrome.notifications.create(id, {
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icons/128.png'),
@@ -230,6 +293,22 @@ chrome.notifications.onClicked.addListener(async (id) => {
   chrome.notifications.clear(id)
 })
 
+/**
+ * If the sample data is on, put storage back to what it held before (see `leaveDemo`) and drop the sample's timers.
+ * Only call inside a `changeover`.
+ */
+async function clearDemo() {
+  const raw = await chrome.storage.local.get(null)
+  if (!raw.demo) return
+  await rewriteStorage(leaveDemo(raw))
+  for (const name of ['focus-end', 'rest-end', 'break-end', 'pass-end']) await chrome.alarms.clear(name)
+  // A real focus session from before the sample gets its timers back. One that ended meanwhile is counted straight away.
+  const { focus } = await chrome.storage.local.get('focus')
+  if (!focus || focus.logged || !focus.until) return
+  chrome.alarms.create('focus-end', { when: focus.until })
+  if (focus.breakUntil > Date.now()) chrome.alarms.create('rest-end', { when: focus.breakUntil })
+}
+
 // ---- messages from the popup, dashboard and blocked page ----------------------
 
 const handlers = {
@@ -241,13 +320,69 @@ const handlers = {
   async connect({ url, token }) {
     const baseUrl = normalizeBaseUrl(url)
     const profile = await canvasClient(baseUrl, { token: token || undefined }).profile()
-    await write({ canvas: { baseUrl, ...profile, ...(token ? { token } : {}) }, lastError: null })
+    await changeover(async () => {
+      await clearDemo() // nothing from the sample may follow the student into their real account
+      await write({ canvas: { baseUrl, ...profile, ...(token ? { token } : {}) }, lastError: null })
+    })
     await refresh()
     return viewOf(await readAll())
   },
 
+  /** Fill storage with the sample student's work and grades. Never replaces a real connection. */
+  async 'start-demo'() {
+    await changeover(async () => {
+      const raw = await chrome.storage.local.get(null)
+      // One write: the copy of what was there before and the sample go in together, or not at all.
+      if (!raw.canvas || raw.demo) await write(startDemo(raw, new Date()))
+    })
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  /** Leave the sample: storage goes back to what it held before, and the connect screen comes back. */
+  async 'leave-demo'() {
+    await changeover(clearDemo)
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  /** Remove everything that came from Canvas; keep the student's own tasks, focus totals, settings and grade choices (see `disconnectPatch`). */
   async disconnect() {
-    await chrome.storage.local.remove(['canvas', 'items', 'courses', 'fetchedAt', 'lastError', 'sent', 'notifUrls', 'known', 'fresh', 'estimates', 'inbox', 'gradeData'])
+    let settings = null
+    await changeover(async () => {
+      await clearDemo()
+      const patch = disconnectPatch(await chrome.storage.local.get(null))
+      await rewriteStorage(patch)
+      settings = patch.set.settings
+    })
+    // The names of hidden Canvas classes leave the synced copy too.
+    if (settings) await pushSyncedSettings(withDefaults(settings))
+    await apply()
+    return viewOf(await readAll())
+  },
+
+  /** Delete everything Homework Lock has kept: this browser's copy, the synced settings, and the site access Chrome gave it. */
+  async 'erase-all'() {
+    await changeover(async () => {
+      await chrome.storage.local.clear() // the copy put aside by the sample (`beforeDemo`) goes with everything else
+      try {
+        await chrome.storage.sync?.remove('settings')
+      } catch {
+        // sync unavailable
+      }
+    })
+    // Ask Chrome to take back access to Canvas and the blocked sites. Chrome asks again if the student reconnects.
+    try {
+      const { origins = [] } = await chrome.permissions.getAll()
+      if (origins.length) await chrome.permissions.remove({ origins })
+    } catch {
+      // nothing to hand back
+    }
+    for (const id of Object.keys(await chrome.notifications.getAll())) chrome.notifications.clear(id)
+    // Drop the one-off timers (focus, break, pass), then put back the two that keep the clock checked.
+    await chrome.alarms.clearAll()
+    await ensureAlarms()
+    // With nothing stored, nothing is due, so this takes the block rules and the badge away.
     await apply()
     return viewOf(await readAll())
   },
@@ -421,14 +556,19 @@ const handlers = {
 
   /** One course's categories and scores, for the Grades tab. Kept for ten minutes so flicking between courses is instant. */
   async 'course-grades'({ id, force }) {
-    const { canvas, gradeData = {}, courses = [] } = await chrome.storage.local.get(['canvas', 'gradeData', 'courses'])
+    const save = guardedWriter()
+    const { canvas, gradeData = {}, courses = [], demo } = await chrome.storage.local.get(['canvas', 'gradeData', 'courses', 'demo'])
+    if (demo) {
+      const sample = demoGrades(id, new Date())
+      return sample ? { grades: { ...sample, at: Date.now() } } : { error: 'That class isn’t in the sample data.' }
+    }
     if (!canvas) return { error: 'Connect Canvas first.' }
     const kept = gradeData[id]
     if (kept && !force && Date.now() - kept.at < 10 * 60_000) return { grades: kept }
     // Match the grade on the course list: only the current grading period's work, when the school uses grading periods.
     const gradingPeriodId = courses.find((course) => String(course.id) === String(id))?.gradingPeriodId ?? undefined
     const data = { ...(await canvasClient(canvas.baseUrl, { token: canvas.token }).grades(id, { gradingPeriodId })), at: Date.now() }
-    await chrome.storage.local.set({ gradeData: { ...gradeData, [id]: data } })
+    await save({ gradeData: { ...gradeData, [id]: data } })
     return { grades: data }
   },
 
@@ -453,7 +593,7 @@ const handlers = {
 
   async 'test-notification'() {
     // Report what Chrome said, so the settings page can explain a notification that never shows up.
-    const result = await notify(`test:${Date.now()}`, 'Reminders are working', 'This is what a Homework Lock reminder looks like.')
+    const result = await notify(`test:${Date.now()}`, 'Reminders are working', 'This is what a Homework Lock reminder looks like.', { evenInDemo: true })
     const level = await chrome.notifications.getPermissionLevel()
     return { ...viewOf(await readAll()), notifyTest: { ...result, level } }
   },

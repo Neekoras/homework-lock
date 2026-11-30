@@ -4,6 +4,9 @@ import {
   blockRules, blockedPageUrl, returnUrl, blockingItems, breaksLeft, cleanSite, courseSummaries, current, diffItems, estimate, groupOf, importance, isDone, lockState, logFocus, scheduleUntil, isShellCourse, repeatLabel, markDone, recentFirst, DEFAULT_SETTINGS, passesToday, pauseWait, pruneFresh, ranked,
   recordFocusHistory, startFocus, takeBreak, takePass, beginWait, hasWaited, WAIT_GRACE_MS, passLength, OVERDUE_BLOCK_DAYS, PASS_MIN_MINUTES, PASS_MAX_MINUTES, tonightPlan, weekFocusSeries, weeklySchedule, whyImportant, withDefaults, withinHours,
   byUrgency,
+  focusLength,
+  progressPercent,
+  showsBlocksChip,
   nextOccurrence,
   rollTask,
   urgency,
@@ -539,4 +542,64 @@ test('a task on picked days comes round on the next picked day', () => {
   assert.equal(repeatLabel({ repeat: 'custom', repeatDays: [4, 1] }), 'Every Mon, Thu')
   assert.equal(repeatLabel({ repeat: 'weekly' }), 'Every week')
   assert.equal(repeatLabel({ repeat: null }), null)
+})
+
+test('a class whose total the school hides reaches the pages marked hidden, with no grade', () => {
+  const stored = [
+    { id: 1, name: 'Band', score: 91.2, grade: 'A-', hideTotals: true, gradingPeriodId: 5 },
+    { id: 2, name: 'Art', score: 88, grade: 'B+', hideTotals: false, gradingPeriodId: null },
+  ]
+  const rows = courseSummaries([item('sketch', at(0, 23), { course: 'Art' }), item('own', at(0, 23))], stored, {}, settings, NOW)
+  const band = rows.find((c) => c.name === 'Band')
+  assert.deepEqual([band.hideTotals, band.gradingPeriodId, band.score, band.grade], [true, 5, null, null])
+  const art = rows.find((c) => c.name === 'Art')
+  assert.deepEqual([art.hideTotals, art.gradingPeriodId, art.score, art.grade], [false, null, 88, 'B+'])
+  const personal = rows.find((c) => c.name === 'Personal')
+  assert.deepEqual([personal.hideTotals, personal.gradingPeriodId], [false, null])
+})
+
+test('the focus bar is measured against the session that is running, not the default length', () => {
+  const start = NOW.getTime()
+  const state = (minutes, afterMin) =>
+    lockState({ items: [], settings, manualDone: {}, breakState: null, focus: startFocus(settings, NOW, minutes), pass: null, now: new Date(start + afterMin * 60_000) })
+  const long = state(60, 0)
+  assert.equal(long.focusTotalMs, 60 * 60_000)
+  assert.equal(progressPercent(long.focusUntil, long.focusTotalMs, start), 0)
+  assert.equal(progressPercent(long.focusUntil, long.focusTotalMs, start + 30 * 60_000), 50)
+  const short = state(15, 0)
+  assert.equal(progressPercent(short.focusUntil, short.focusTotalMs, start), 0) // was 40% against a 25 minute default
+  assert.equal(progressPercent(short.focusUntil, short.focusTotalMs, start + 20 * 60_000), 100) // never past the end
+  // An older session with no start time falls back to its minutes; with neither, there is nothing to measure.
+  assert.equal(focusLength({ minutes: 45, until: start + 60_000 }), 45 * 60_000)
+  assert.equal(focusLength({ until: start + 60_000 }), null)
+  assert.equal(progressPercent(start + 60_000, null, start), 0)
+  assert.equal(state(25, 26).focusTotalMs, null) // the session is over
+})
+
+test('"Blocks sites" marks what keeps the sites blocked, but not with blocking off or on sample data', () => {
+  const items = [item('tonight', at(0, 23)), item('nextweek', at(6, 9))]
+  const base = { items, settings, manualDone: {}, breakState: null, focus: null, pass: null, now: NOW }
+  const shown = (lock, extra = {}) => {
+    const view = { settings, lock, ...extra }
+    const ids = new Set(lock.blocking.map((i) => i.id))
+    return items.filter((i) => showsBlocksChip(i, view, ids)).map((i) => i.id)
+  }
+  const expected = blockingItems(items, settings, {}, NOW).map((i) => i.id)
+  assert.deepEqual(expected, ['tonight'])
+  assert.deepEqual(shown(lockState(base)), expected)
+  // A pass, a break and the hours outside the blocking hours only put the block off: the chip stays.
+  const onPass = lockState({ ...base, pass: { until: NOW.getTime() + 60_000 } })
+  assert.equal(onPass.reason, 'pass')
+  assert.deepEqual(shown(onPass), expected)
+  const onBreak = lockState({ ...base, breakState: { until: NOW.getTime() + 60_000 } })
+  assert.equal(onBreak.reason, 'break')
+  assert.deepEqual(shown(onBreak), expected)
+  const hours = { ...settings, hours: { start: '18:00', end: '22:00' } }
+  const outside = lockState({ ...base, settings: hours })
+  assert.equal(outside.reason, 'outside-hours')
+  assert.deepEqual(shown(outside, { settings: hours }), expected)
+  // Switched off, or sample data: nothing is blocked, so nothing says it blocks.
+  const off = { ...settings, lockEnabled: false }
+  assert.deepEqual(shown(lockState({ ...base, settings: off }), { settings: off }), [])
+  assert.deepEqual(shown(lockState(base), { demo: true }), [])
 })

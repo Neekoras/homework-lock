@@ -9,13 +9,13 @@ A Chrome extension for students on Canvas. It shows your assignments and tests, 
 - **Shows what's due, most important first.** Homework is ranked by how soon it's due and how much it's worth, with the reason next to each one ("Overdue", "Due in 3 h", "Worth 100 pts"). Tests and quizzes get their own list. Click the toolbar button for a quick look, or open the dashboard.
 - **Tells you when something is posted.** New assignments and tests are marked "New" with their due date and you get a notification. The same goes for a due date that moves.
 - **A plan for tonight.** Late work plus everything due by the end of tomorrow, with a time estimate for each (a guess from its points, which you can change), the total, and how many focus sessions that is.
-- **A pause before distractions.** While work is due, opening a blocked site shows what's due, a short line to think about, and a wait. The wait starts at 10 seconds and doubles each time you go through that day (up to five minutes), then lets you in for the few minutes you pick. You can switch this to a hard block in Settings.
+- **A pause before distractions.** While work is due, opening a blocked site shows what's due, a short line to think about, and a wait. The wait starts at 5 seconds and doubles each time you take a pass that day (up to five minutes), then gives you a pass for the 5 to 15 minutes you pick. You can switch this to a hard block in Settings.
 - **Focus time.** Start a focus session (25 minutes by default) and your chosen sites are blocked until the timer ends, then you get a 5-minute break. Ending early takes a 10-second wait.
 - **Blocks distractions until you're done.** While something is due today and not submitted, the sites on your list are replaced by a page listing what's left. Submit the work in Canvas (or tick it off) and the block lifts on its own. This part is optional, and the list of sites is yours to edit in Settings.
 - **Reminds you.** A notification a day before and two hours before something is due, plus a daily summary. Clicking one opens the assignment.
-- **Lets you take a real break.** A 10-minute break is one click away, after a 20-second countdown you can cancel, and there are three a day by default.
+- **A pass when you need one.** With the hard block, a 10-minute pass is one click away, after a 20-second countdown you can cancel, and there are three a day by default.
 
-No account, no server, no AI. Everything runs in your browser and nothing leaves it.
+No account, no server, no AI. Everything runs in your browser. The only thing that can leave it is your settings, through Chrome sync, which you can turn off.
 
 ## Install
 
@@ -30,7 +30,7 @@ The dashboard opens. Then:
 1. Log in to Canvas in the same browser, if you aren't already.
 2. Paste your school's Canvas address (a course or login link works too) and click **Connect Canvas**.
 3. Click **Allow** when Chrome asks to let the extension read that site.
-4. In **Blocking**, click **Allow blocking** so Chrome lets it block the sites on your list.
+4. In Settings, under **Blocked sites**, click **Allow blocking** so Chrome lets it block the sites on your list.
 
 There's no password or access token to enter: it uses the Canvas login your browser already has. If your school signs you in on a different address and that doesn't work, the connect screen has a fallback for a Canvas access token.
 
@@ -44,13 +44,27 @@ Sites are blocked while at least one of these is open:
 | An overdue assignment | Same |
 | A test or quiz due in that window | You tick "studied" that day, or the test passes |
 
-You can turn blocking off, limit it to certain hours, change the list of sites, and change how long and how many breaks you get. Ticking something off by hand covers work you hand in on paper.
+You can turn blocking off, limit it to certain hours, add blocked hours that apply whatever is due, change the list of sites, and change how long and how many passes you get. Ticking something off by hand covers work you hand in on paper.
 
 ## Privacy
 
-- It reads three things from Canvas: your name, and your planner items (titles, classes, due dates, and whether they're submitted). It never submits or changes anything.
-- It only asks Chrome for access to your Canvas site and the sites you choose to block, not every site.
-- Your data stays in the extension's local storage. There is no server and no analytics.
+The full plain-words version is in [PRIVACY.md](PRIVACY.md), and inside the extension under Settings, "Canvas & sync".
+
+- It reads your name, classes, work (titles, due dates, points, whether it's handed in), and your scores and grades from Canvas. It only reads: it never submits or changes anything.
+- Your data stays in the extension's local storage in this browser. There is no account, no server and no analytics.
+- Your settings (including your blocked sites and the names of classes you've hidden) sync through Chrome sync unless you turn that off. Nothing else is synced.
+- "Delete all my data" in Settings removes everything, including the synced settings.
+
+## Permissions
+
+| Permission | Why |
+|---|---|
+| `storage` | Keeps your work, ticks and settings in this browser, and syncs settings if that's on. |
+| `alarms` | Checks Canvas every 15 minutes, checks the clock every minute, and ends focus sessions and passes on time. |
+| `notifications` | Reminders, and news of new work or a moved due date. |
+| `declarativeNetRequestWithHostAccess` | Redirects the sites on your list to the blocked page. Only works on sites you've allowed. |
+| `activeTab` | Lets the popup offer to block the site you're on when you click the toolbar button. |
+| Optional site access (`optional_host_permissions`) | Asked for one site at a time: your Canvas site when you connect ("Read and change your data on..."), and each site you add to the blocked list. Nothing is granted at install. |
 
 ## How it's built
 
@@ -58,12 +72,13 @@ Plain JavaScript modules, no build step, no dependencies in the extension itself
 
 ```
 src/lib/canvas.js    Canvas API: session auth, pagination, turning planner items into work
-src/lib/lock.js      Pure rules: what counts, lock hours, breaks, block rules
+src/lib/lock.js      Pure rules: what counts, blocked hours, passes, block rules
 src/lib/notify.js    Pure rules: which reminders to send now
 src/background.js    Service worker: refreshes every 15 minutes, applies block rules, sends reminders
 src/popup            The toolbar popup
 src/dashboard        Full list, connecting, settings
 src/blocked          The page a blocked site turns into
+src/privacy          The plain-words privacy page
 ```
 
 A few decisions worth knowing:
@@ -73,7 +88,7 @@ A few decisions worth knowing:
 - **The rules are pure functions.** "Is it locked right now, and why?" takes the items, settings and a clock, and returns an answer. That makes the behaviour easy to test without a browser.
 - **Permissions are asked for one site at a time**, when you connect Canvas or add a site, instead of "read and change all your data on all websites" at install.
 - **One colour idea.** Two base colours (a pale lilac paper and a deep aubergine ink) and one highlighter pink that marks what matters now: the top of the list, the timer, what's new. Orange means late and nothing else. The typefaces (Bricolage Grotesque, Instrument Sans) are bundled in `fonts/` under the SIL Open Font License, so nothing loads from the network.
-- **The off switch is slow on purpose.** A break needs a 20-second wait, and the wait has no shortcut.
+- **The off switch is slow on purpose.** A pass needs a 20-second wait, and the wait has no shortcut.
 - **A pause rather than a wall, by default.** A field study of the one sec app found that a short wait with a way to back out cut app opens by about half, while hard locks tend to get abandoned. The wait here grows with use instead of being a fixed limit.
 
 ## Development
@@ -84,9 +99,9 @@ npm run e2e         # loads the real extension in Chromium against a fake Canvas
 npm run mock-canvas # a fake Canvas on http://localhost:9009 for trying the extension by hand
 ```
 
-The unit tests cover address cleanup, the `while(1);` prefix, pagination, telling tests from homework, what counts toward the lock, lock hours across midnight, breaks, block rules and reminders.
+The unit tests cover address cleanup, the `while(1);` prefix, pagination, telling tests from homework, what counts toward the lock, blocked hours across midnight, passes, block rules and reminders.
 
-The end-to-end test connects with a browser session cookie, checks the dashboard, adds a site, visits it and lands on the blocked page, cancels a break countdown, takes and ends a break, ticks work off until the site loads, checks that an open tab is moved when the lock returns, and checks reminders and notification links. Its screenshots are written to `.e2e/shots`.
+The end-to-end test connects with a browser session cookie, checks the dashboard, adds a site, visits it and lands on the blocked page, cancels a pass countdown, takes and ends a pass, ticks work off until the site loads, checks that an open tab is moved when the lock returns, and checks reminders and notification links. Its screenshots are written to `.e2e/shots`.
 
 Any page under `src/` can also be opened directly in a browser: outside the extension it loads sample data from `dev/fake-chrome.js`.
 
@@ -104,9 +119,10 @@ Any page under `src/` can also be opened directly in a browser: outside the exte
 ## Roadmap
 
 - [ ] Publish to the Chrome Web Store
-- [ ] Grades and missing-work alerts
+- [x] Grades
+- [ ] Missing-work alerts
 - [ ] A weekly "what's coming" view by class
-- [ ] Sync settings across devices with `chrome.storage.sync`
+- [x] Sync settings across devices with `chrome.storage.sync`
 - [ ] Firefox
 
 ---

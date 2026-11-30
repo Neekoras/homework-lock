@@ -1,6 +1,7 @@
 // Everything the extension remembers lives in chrome.storage.local under these keys.
 //
 //   canvas        { baseUrl, name, shortName, avatarUrl, token? }  the connected school, or absent
+//   demo          true while the student is looking at sample data instead of their own Canvas (see demo.js)
 //   settings      see DEFAULT_SETTINGS in lock.js
 //   items         work fetched from Canvas
 //   courses       active courses + grades fetched from Canvas
@@ -19,6 +20,7 @@
 //   sent          { [reminderKey]: sentAtMs }
 //   notifUrls     { [reminderKey]: url }  where clicking a notification goes
 //   gradeData     { [courseId]: { at, groups, weighted, scheme } }  a course's scores, kept for ten minutes
+//   beforeDemo    a copy of everything as it was before the sample data, put back exactly on leaving
 //   gradePrefs    { [courseName]: { level, credits, skip, whatIf, target } }  the student's Grades tab choices
 //   inbox         [{ id, kind, itemId, title, message, url, at }]  the notification center's list, newest first
 
@@ -77,6 +79,8 @@ export function viewOf(state, now = new Date()) {
   const doneToday = recentFirst(items.filter((item) => isDone(item, state.manualDone, now)), state.doneAt)
   return {
     connected: Boolean(state.canvas),
+    // Sample data is showing: nothing is read from Canvas, no site is really blocked, no reminders are sent.
+    demo: Boolean(state.demo),
     canvas: state.canvas ? { baseUrl: state.canvas.baseUrl, name: state.canvas.name, shortName: state.canvas.shortName } : null,
     settings,
     items,

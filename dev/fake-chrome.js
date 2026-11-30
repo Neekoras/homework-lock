@@ -1,12 +1,14 @@
 // A stand-in for the background worker with made-up data, used only when a page
 // is opened outside the extension (see src/lib/bridge.js). Add ?state=empty,
-// ?state=clear, ?state=break, or ?state=focus to a page's address to see other states.
+// ?state=clear, ?state=break, ?state=focus, or ?state=demo (the built-in sample data,
+// as after pressing "Try it with sample data") to a page's address to see other states.
 
 import { beginWait, dayKey, hasWaited, recordFocusHistory, startFocus, takeBreak, takePass, withDefaults } from '../src/lib/lock.js'
 import { viewOf } from '../src/lib/store.js'
 import { normalizeGroups, schemeRows } from '../src/lib/canvas.js'
 import { normalizeScheme } from '../src/lib/grades.js'
 import { sampleFor } from './sample-grades.js'
+import { demoGrades, demoRefresh, disconnectPatch, leaveDemo, startDemo } from '../src/lib/demo.js'
 
 const now = Date.now()
 const due = (hours) => new Date(now + hours * 3_600_000).toISOString()
@@ -26,16 +28,17 @@ const item = (id, title, course, hours, extra = {}) => ({
 })
 
 const mode = new URLSearchParams(location.search).get('state') ?? 'locked'
+const blank = mode === 'empty' || mode === 'demo' // nothing connected yet
 const state = {
-  canvas: mode === 'empty' ? undefined : { baseUrl: 'https://school.instructure.com', name: 'Alex Rivera', shortName: 'Alex' },
-  settings: withDefaults({ mutedCourses: mode === 'empty' ? [] : ['Student Resources'] }),
+  canvas: blank ? undefined : { baseUrl: 'https://school.instructure.com', name: 'Alex Rivera', shortName: 'Alex' },
+  settings: withDefaults({ mutedCourses: blank ? [] : ['Student Resources'] }),
   manualDone: {},
   fetchedAt: now - 4 * 60_000,
   breakState: mode === 'break' ? { day: dayKey(new Date()), used: 1, until: now + 7 * 60_000 } : null,
   focus: mode === 'focus' ? { minutes: 25, until: now + 18 * 60_000, breakUntil: now + 23 * 60_000, taskTitle: 'DBQ: Causes of the Civil War' } : null,
   focusLog: { day: dayKey(new Date()), sessions: 2, minutes: 50 },
   focusHistory:
-    mode === 'empty'
+    blank
       ? {}
       : {
           [dayAgoKey(6)]: { sessions: 1, minutes: 25 },
@@ -46,9 +49,9 @@ const state = {
           [dayAgoKey(1)]: { sessions: 2, minutes: 50 },
           [dayKey(new Date())]: { sessions: 2, minutes: 50 },
         },
-  fresh: mode === 'empty' ? {} : { a4: { kind: 'new', at: now }, t1: { kind: 'moved', at: now } },
+  fresh: blank ? {} : { a4: { kind: 'new', at: now }, t1: { kind: 'moved', at: now } },
   inbox:
-    mode === 'empty'
+    blank
       ? []
       : [
           { id: 'q1:24', kind: 'due', itemId: 'q1', title: '', message: '', url: null, at: now },
@@ -57,7 +60,7 @@ const state = {
           { id: 'open', kind: 'summary', itemId: null, title: '4 things due soon, 1 late', message: 'Cell respiration lab report, Quiz 3, DBQ, and 1 more', url: null, at: now },
         ],
   courses:
-    mode === 'empty'
+    blank
       ? []
       : [
           { id: 1, name: 'AP Biology', courseCode: 'BIO-401', score: 92.4, grade: 'A-' },
@@ -67,7 +70,7 @@ const state = {
           { id: 5, name: 'Student Resources', courseCode: 'ADV-100', score: null, grade: null },
         ],
   customTasks:
-    mode === 'empty'
+    blank
       ? []
       : [
           {
@@ -85,7 +88,7 @@ const state = {
           },
         ],
   items:
-    mode === 'empty'
+    blank
       ? []
       : [
           item('a1', 'Cell respiration lab report', 'AP Biology', -20, { status: 'missing', points: 30 }),
@@ -99,6 +102,8 @@ const state = {
         ].map((i) => (mode === 'clear' ? { ...i, status: 'done' } : i)),
 }
 
+if (mode === 'demo') Object.assign(state, startDemo(structuredClone(state), new Date()))
+
 const listeners = []
 const changed = () => listeners.forEach((fn) => fn())
 
@@ -108,6 +113,18 @@ export function onChange(callback) {
 
 export function activeTabSite() {
   return 'medium.com'
+}
+
+/** Apply a `{ set, remove }` patch the way the worker does. The pages expect a few keys always to be there. */
+function rewrite({ set, remove }) {
+  Object.assign(state, set)
+  for (const key of remove) delete state[key]
+  Object.assign(state, { settings: withDefaults(state.settings), manualDone: state.manualDone ?? {}, items: state.items ?? [], courses: state.courses ?? [], customTasks: state.customTasks ?? [], inbox: state.inbox ?? [] })
+}
+
+/** Leave the sample data the way the worker does: everything goes back to what it was before the sample. */
+function clearDemo() {
+  if (state.demo) rewrite(leaveDemo(state))
 }
 
 export async function send(type, payload = {}) {
@@ -172,13 +189,27 @@ export async function send(type, payload = {}) {
     if (!hasWaited(state.pass, state.settings, new Date())) return { ...viewOf(state), error: 'Wait out the pause first.' }
     state.pass = takePass(state.pass, state.settings, new Date(), payload.minutes)
   } else if (type === 'connect') {
+    clearDemo()
     state.canvas = { baseUrl: 'https://school.instructure.com', name: 'Alex Rivera', shortName: 'Alex' }
+  } else if (type === 'start-demo') {
+    // A copy, not the live objects: what is put aside must not change while the sample is used.
+    if (!state.canvas || state.demo) Object.assign(state, startDemo(structuredClone(state), new Date()))
+  } else if (type === 'leave-demo') {
+    clearDemo()
   } else if (type === 'disconnect') {
-    state.canvas = undefined
-    state.items = []
-    state.courses = []
+    clearDemo()
+    rewrite(disconnectPatch(state))
+  } else if (type === 'erase-all') {
+    // Everything goes, settings included: back to a fresh install.
+    for (const key of Object.keys(state)) delete state[key]
+    Object.assign(state, { settings: withDefaults(), manualDone: {}, items: [], courses: [], customTasks: [] })
   } else if (type === 'refresh') {
+    if (state.demo) Object.assign(state, demoRefresh(new Date()))
     state.fetchedAt = Date.now()
+  }
+  if (type === 'course-grades' && state.demo) {
+    const sample = demoGrades(payload.id, new Date())
+    return sample ? { grades: { ...sample, at: Date.now() } } : { error: 'That class isn’t in the sample data.' }
   }
   if (type === 'course-grades') {
     const sample = sampleFor(payload.id)

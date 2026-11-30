@@ -52,8 +52,10 @@ const step = async (name, fn) => {
     await fn()
     results.push(`ok    ${name}`)
   } catch (error) {
-    results.push(`FAIL  ${name}\n      ${String(error.message).split('\n').slice(0, 4).join(' | ')}`)
+    results.push(`FAIL  ${name}\n      ${String(error.message).split("\n").slice(0, 12).join(' | ')}`)
     process.exitCode = 1
+    // A picture of each open page at the moment it went wrong.
+    for (const [i, page] of context.pages().entries()) await page.screenshot({ path: path.join(shots, `fail-${results.length}-${i}.png`) }).catch(() => {})
   }
 }
 
@@ -121,11 +123,13 @@ try {
     await dash.locator('.progress-center').getByText('50%').waitFor()
     await dash.locator('.progress-center').getByText('1 of 2 done').waitFor()
     assert.equal(await rows.count(), 1)
+    await dash.waitForTimeout(800) // let numbers finish counting and rows finish arriving
     await dash.screenshot({ path: path.join(shots, '2c-ring-picked.png'), fullPage: true })
     // And with the mouse, on the ring's line itself (the top of the outer ring).
     const box = await dash.locator('.progress-ring').boundingBox()
     await dash.mouse.click(box.x + box.width / 2, box.y + box.height * (7 / 220))
     await dash.waitForFunction(() => document.querySelectorAll('section.todo-card ol.todo > li').length > 1)
+    await dash.waitForTimeout(800) // let numbers finish counting and rows finish arriving
     await dash.screenshot({ path: path.join(shots, '2-dashboard.png'), fullPage: true })
     await dash.emulateMedia({ colorScheme: 'dark' })
     await dash.waitForTimeout(600) // colours fade between light and dark
@@ -156,6 +160,7 @@ try {
   })
 
   const tab = await context.newPage()
+  for (const [name, page] of [['dashboard', dash], ['tab', tab]]) page.on('pageerror', (error) => results.push(`      page error on ${name}: ${error.message}`))
   await step('a blocked site is replaced by the blocked page, which lists the work', async () => {
     await visit(tab)
     assert.match(tab.url(), /blocked\.html\?site=distraction\.test/)
@@ -207,6 +212,7 @@ try {
     await tab.getByText('Focus time.').waitFor()
     assert.match(await worker.evaluate(() => chrome.action.getBadgeText({})), /^4[45]m$/)
     await tab.screenshot({ path: path.join(shots, '7-focus-blocked.png') })
+    await dash.waitForTimeout(800) // let numbers finish counting and rows finish arriving
     await dash.screenshot({ path: path.join(shots, '8-dashboard-focus.png'), fullPage: true })
     // Jump to the end of the session instead of waiting 45 minutes.
     await worker.evaluate(async () => {
@@ -234,6 +240,7 @@ try {
     assert.equal(s.fresh['assignment-8'].kind, 'new')
     const shown = Object.keys(await worker.evaluate(() => chrome.notifications.getAll()))
     assert.equal(shown.filter((k) => k.startsWith('new:assignment-8:')).length, 1, `notifications were ${shown}`)
+    await dash.waitForTimeout(800) // let numbers finish counting and rows finish arriving
     await dash.screenshot({ path: path.join(shots, '9-just-posted.png'), fullPage: true })
     await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
     assert.equal(Object.keys(await worker.evaluate(() => chrome.notifications.getAll())).filter((k) => k.startsWith('new:')).length, 1) // not announced again
@@ -366,7 +373,7 @@ try {
     // Canvas's own grade leads; the visible scores add up to less (tests 90.5 x 50, labs 46.7 x 30, homework 95 x 20).
     await card.getByText('92.4%', { exact: true }).waitFor()
     await card.getByText('A-', { exact: true }).waitFor()
-    await card.getByText(/^The scores you can see add up to 78\.3%/).waitFor()
+    await card.getByText(/^From the scores you can see, the grade works out to 78\.3%/).waitFor()
     await card.getByRole('button', { name: 'B', exact: true }).click()
     await card.getByRole('status').filter({ hasText: 'B (80%)' }).first().waitFor()
     await card.getByRole('list', { name: 'What each piece of work needs' }).getByText('Final exam').waitFor()
@@ -392,7 +399,7 @@ try {
     // A course graded on points.
     await card.getByLabel('Class').selectOption({ label: 'Intro to Machine Learning' })
     await card.getByText('96.2%', { exact: true }).waitFor()
-    await card.getByText(/^The scores you can see add up to 84%/).waitFor()
+    await card.getByText(/^From the scores you can see, the grade works out to 84%/).waitFor()
     // A class with its own letters: Canvas's A stands, and no letter cutoffs are guessed.
     await card.getByLabel('Class').selectOption({ label: 'Physics' })
     await card.getByText('81%', { exact: true }).waitFor()
@@ -569,6 +576,47 @@ try {
     const s = await state()
     assert.equal(s.canvas, undefined)
     assert.equal(s.items, undefined)
+  })
+
+  await step('sample data can be tried without Canvas, blocks nothing, and leaves nothing behind', async () => {
+    await dash.getByRole('button', { name: 'Try it with sample data' }).click()
+    await dash.getByRole('heading', { name: 'Hello, Sam' }).waitFor()
+    await dash.getByText('You’re looking at sample data.').waitFor()
+    // Nothing is really blocked while looking at the sample.
+    await visit(tab)
+    await tab.locator('#distraction').waitFor()
+    // Every sample class has a gradebook.
+    await dash.getByRole('tab', { name: 'Grades' }).click()
+    const card = dash.getByRole('region', { name: 'Class grade' })
+    const classes = await card.getByLabel('Class').locator('option').allTextContents()
+    assert.equal(classes.length, 5)
+    for (const name of classes) {
+      await card.getByLabel('Class').selectOption({ label: name })
+      await card.getByText('Categories', { exact: true }).waitFor()
+    }
+    await dash.waitForTimeout(800)
+    await dash.screenshot({ path: path.join(shots, '17-sample-grades.png'), fullPage: true })
+    await dash.getByRole('tab', { name: 'To do' }).click()
+    await dash.getByRole('checkbox').first().check()
+    await dash.waitForTimeout(1200)
+    await dash.screenshot({ path: path.join(shots, '17-sample-data.png'), fullPage: true })
+    // Leaving clears every trace of the sample.
+    await dash.getByRole('button', { name: 'Connect Canvas' }).first().click()
+    await dash.getByRole('heading', { name: 'Connect your Canvas' }).waitFor()
+    let s = await state()
+    for (const key of ['demo', 'canvas', 'items', 'courses', 'gradeData', 'inbox']) assert.equal(s[key], undefined, `${key} is gone`)
+    assert.deepEqual(Object.keys(s.manualDone ?? {}), [])
+    // "Delete all my data" empties storage altogether.
+    await dash.getByRole('button', { name: 'Try it with sample data' }).click()
+    await dash.getByRole('tab', { name: 'Settings' }).click()
+    await dash.waitForTimeout(600)
+    await dash.screenshot({ path: path.join(shots, '17-sample-settings.png'), fullPage: true })
+    await dash.getByRole('button', { name: 'Delete all my data' }).click()
+    await dash.getByRole('heading', { name: 'Connect your Canvas' }).waitFor({ timeout: 30_000 })
+    s = await state()
+    // Only blank housekeeping may be left: nothing of the student's.
+    const left = Object.keys(s).filter((key) => !['settings', 'syncedAt', 'fetchedAt', 'wasLocked'].includes(key) && JSON.stringify(s[key]) !== '{}' && JSON.stringify(s[key]) !== '[]' && s[key] != null)
+    assert.deepEqual(left, [])
   })
 } finally {
   console.log(results.join('\n'))

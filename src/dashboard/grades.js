@@ -16,7 +16,14 @@ const pts = (n) => String(round1(n))
 // What's needed is rounded up, so scoring the number shown is always enough.
 const pctUp = (n) => `${roundUp1(n)}%`
 const ptsUp = (need) => String(Math.min(roundUp1(need.score), need.points))
+const HIDDEN_NOTE = 'Your school doesn’t show grade totals for this class, so Homework Lock doesn’t either. Your scores are still listed below.'
 const WHAT_IFS = ['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'D-', 'F']
+
+/**
+ * Does the school hide this class's total from students? Either place Canvas says so counts: the class
+ * list, or the class's own settings. If the settings couldn't be read, the list's word still stands.
+ */
+const totalsHidden = (course) => Boolean(course.hideTotals || loaded.get(course.id)?.data?.hideTotals)
 
 /** @param {object} view @param {(next: object) => void} rerender */
 export function gradesView(view, rerender) {
@@ -69,6 +76,8 @@ function courseCard(view, course, courses, { rerender, savePref, pick }) {
   if (state.error) return el('section', { class: 'card gr-card', 'aria-label': 'Class grade' }, head, el('p', { class: 'notice', role: 'alert', text: state.error }))
 
   const { groups, weighted, scheme } = state.data
+  // Some schools turn totals off for students. Don't work out a number the school chose to hide.
+  const hidden = totalsHidden(course)
   const pref = view.gradePrefs?.[course.name] ?? {}
   const grade = calculateGrade(groups, weighted, countsToward(pref.left, Date.now()))
   // Canvas's own grade is the one that counts. When its letter doesn't fit the usual scale and
@@ -82,6 +91,16 @@ function courseCard(view, course, courses, { rerender, savePref, pick }) {
 
   if (grade.percent === null && !grade.remaining && !grade.skipped) {
     return el('section', { class: 'card gr-card', 'aria-label': 'Class grade' }, head, el('p', { class: 'empty', text: 'Nothing in this class is graded yet, and nothing with points is coming up.' }))
+  }
+
+  if (hidden) {
+    return el(
+      'section',
+      { class: 'card gr-card', 'aria-label': 'Class grade' },
+      head,
+      el('p', { class: 'muted gr-hidden', text: HIDDEN_NOTE }),
+      breakdown(grade, null, true),
+    )
   }
 
   const canvasGap = grade.percent !== null && course.score != null && Math.abs(grade.percent - course.score) >= 0.5
@@ -98,15 +117,17 @@ function courseCard(view, course, courses, { rerender, savePref, pick }) {
         : el('p', { class: 'gr-figure' }, el('strong', { 'data-tick': `grade-${course.id}`, text: pct(shown) }), shownLetter ? el('span', { class: 'gr-letter', text: shownLetter }) : null),
       el('p', {
         class: 'muted',
-        text: course.score != null ? 'Your grade in Canvas.' : weighted ? 'Weighted by category, the way Canvas does it.' : 'Total points earned out of points graded so far.',
+        text: course.score != null ? (course.gradingPeriodId != null ? 'Your grade in Canvas for the current grading period.' : 'Your grade in Canvas.') : weighted ? 'Weighted by category, the way Canvas does it.' : 'Total points earned out of points graded so far.',
       }),
+      // Said right under the figure, so a letter that doesn't fit the usual scale doesn't look like a mistake.
+      ownScale ? el('p', { class: 'muted', text: `This class uses its own letter scale, so ${pct(course.score)} is ${/^[AEFaef]/.test(canvasLetter) ? 'an' : 'a'} ${canvasLetter} here.` }) : null,
     ),
     canvasGap
-      ? el('p', { class: 'gr-gap', 'data-appear': `gap-${course.id}`, text: `The scores you can see add up to ${pct(grade.percent)}. A gap usually means a score that’s hidden or not posted to you yet.` })
+      ? el('p', { class: 'gr-gap', 'data-appear': `gap-${course.id}`, text: `From the scores you can see, the grade works out to ${pct(grade.percent)}. A gap usually means a score that’s hidden or not posted to you yet.` })
       : null,
     ladder(shown, target, cutoffs),
     targetPicker(course, pref, cutoffs, target, savePref, ownScale),
-    target === null ? null : needs(grade, target, cutoffs, pref, rerender, view, (left) => savePref(course.name, { left })),
+    target === null ? null : needs(grade, target, cutoffs, pref, rerender, view, (left) => savePref(course.name, { left }), canvasGap),
     breakdown(grade, target),
   )
 }
@@ -182,12 +203,12 @@ function targetPicker(course, pref, cutoffs, target, savePref, ownScale) {
 }
 
 const tone = (need) => (need.safe ? 'safe' : need.impossible ? 'over' : need.percent >= 80 ? 'high' : 'fine')
-const needText = (need) => (need.safe ? 'Any score' : need.impossible ? `Not possible (max ${pts(need.points)})` : `${pctUp(need.percent)} · ${ptsUp(need)}/${pts(need.points)}`)
+const needText = (need) => (need.safe ? 'Any score' : need.impossible ? `Not possible (max ${pts(need.points)})` : `Need ${ptsUp(need)}/${pts(need.points)} · ${pctUp(need.percent)}`)
 const needChip = (need) => el('span', { class: `gr-need is-${tone(need)}`, text: needText(need) })
 
 const dueText = (iso) => (iso ? `due ${new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : null)
 
-function needs(grade, target, cutoffs, pref, rerender, view, saveLeft) {
+function needs(grade, target, cutoffs, pref, rerender, view, saveLeft, canvasGap = false) {
   const goal = cutoffs.length ? `${letterFor(target, cutoffs)} (${pct(target)})` : pct(target)
   const list = solveTarget(grade, target)
   const skipped = grade.groups.flatMap((g) => g.skipped.map((a) => ({ id: a.id, name: a.name, group: g.name, dueAt: a.dueAt ?? null })))
@@ -231,6 +252,8 @@ function needs(grade, target, cutoffs, pref, rerender, view, saveLeft) {
     'div',
     { class: 'gr-needs', 'data-appear': 'needs' },
     el('p', { class: `gr-answer${anyOver ? ' is-over' : allSafe ? ' is-safe' : ''}`, role: 'status', text: answer }),
+    // The list starts from the visible scores, not Canvas's number, so say so when the two differ.
+    canvasGap ? el('p', { class: 'muted gr-hint', text: `Worked out from the scores we can see (${pct(grade.percent)}), so treat these as a guide.` }) : null,
     el(
       'ul',
       { class: 'gr-list', 'aria-label': 'What each piece of work needs' },
@@ -279,7 +302,8 @@ function needs(grade, target, cutoffs, pref, rerender, view, saveLeft) {
   )
 }
 
-function breakdown(grade, target) {
+/** Each category and its work. With totals hidden by the school, the category percents are left out too. */
+function breakdown(grade, target, hidden = false) {
   const needById = target === null ? new Map() : new Map(solveTarget(grade, target).map((n) => [n.id, n]))
   return el(
     'div',
@@ -300,7 +324,7 @@ function breakdown(grade, target) {
             el('span', { class: 'gr-group-name', text: group.name }),
             grade.weighted ? el('span', { class: 'muted', text: `${pts(group.weight)}% of grade` }) : null,
             group.remaining.length ? el('span', { class: 'gr-left', text: `${group.remaining.length} left` }) : null,
-            el('span', { class: 'gr-group-score mono', text: group.percent === null ? '—' : pct(group.percent) }),
+            hidden ? null : el('span', { class: 'gr-group-score mono', text: group.percent === null ? '—' : pct(group.percent) }),
           ),
           el(
             'ul',
@@ -331,16 +355,24 @@ function breakdown(grade, target) {
 
 // ---- GPA ------------------------------------------------------------------------
 
+/** A what-if on a class with hidden totals would sneak it back into the GPA, so drop it. */
+function withoutHiddenWhatIfs(courses, prefs) {
+  const out = { ...prefs }
+  for (const c of courses) if (totalsHidden(c) && out[c.name]) out[c.name] = { ...out[c.name], whatIf: null }
+  return out
+}
+
 function gpaCard(view, courses, { savePref, pick }) {
   const prefs = view.gradePrefs ?? {}
-  const out = gpa(courses, prefs)
+  // A class whose total the school hides goes in with no grade, so it's listed but never counted.
+  const out = gpa(courses.map((c) => (totalsHidden(c) ? { ...c, hideTotals: true, score: null, grade: null } : c)), withoutHiddenWhatIfs(courses, prefs))
   const anyWhatIf = out.rows.some((r) => r.whatIf)
-  const figure = (value, label) => el('div', { class: 'gpa-figure' }, el('strong', { 'data-tick': `gpa-${label}`, text: value === null ? '—' : value.toFixed(2) }), el('span', { text: label }))
+  const figure = (value, label, key) => el('div', { class: 'gpa-figure' }, el('strong', { 'data-tick': `gpa-${key}`, text: value === null ? '—' : value.toFixed(2) }), el('span', { text: label }))
 
   return el(
     'section',
     { class: 'card gpa-card', 'aria-label': 'GPA' },
-    el('div', { class: 'gpa-top' }, figure(out.unweighted, 'GPA'), figure(out.weighted, 'Weighted')),
+    el('div', { class: 'gpa-top' }, figure(out.unweighted, 'GPA this term', 'GPA'), figure(out.weighted, 'With Honors / AP bonus', 'Weighted')),
     el(
       'p',
       { class: 'muted gpa-note' },
@@ -367,7 +399,7 @@ function gpaCard(view, courses, { savePref, pick }) {
             'div',
             { class: 'gpa-line' },
             el('button', { type: 'button', class: 'gpa-name', title: 'Show this class', onclick: () => pick(row.id) }, el('span', { class: 'course-dot', style: `background:${courseColor(row.name)}` }), row.name),
-            el('span', { class: 'gpa-grade mono', text: row.letter ? `${row.letter}${row.score != null && !row.whatIf ? ` · ${pct(row.score)}` : ''}` : 'No grade' }),
+            el('span', { class: 'gpa-grade mono', text: row.letter ? `${row.letter}${row.score != null && !row.whatIf ? ` · ${pct(row.score)}` : ''}` : row.hideTotals ? 'Hidden by school' : 'No grade' }),
           ),
           row.points === null
             ? null
@@ -390,11 +422,11 @@ function gpaCard(view, courses, { savePref, pick }) {
                   el('option', { value: '', text: 'What if…' }),
                   WHAT_IFS.map((letter) => el('option', { value: letter, selected: letter === row.whatIf, text: `${letter} (${letterPoints(letter).toFixed(1)})` })),
                 ),
-                el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !row.skip, onchange: (e) => savePref(row.name, { skip: !e.target.checked }) }), 'Count'),
+                el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !row.skip, onchange: (e) => savePref(row.name, { skip: !e.target.checked }) }), 'Include in GPA'),
               ),
         ),
       ),
     ),
-    el('p', { class: 'muted gpa-note', text: 'Honors adds 0.5 and AP / IB adds 1.0 to the weighted figure. Schools differ, so set each class the way yours counts it.' }),
+    el('p', { class: 'muted gpa-note', text: 'Honors adds 0.5 and AP / IB adds 1.0 to the bonus figure. Schools differ, so set each class the way yours counts it.' }),
   )
 }
