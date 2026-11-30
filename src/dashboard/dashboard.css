@@ -1602,6 +1602,32 @@ details .field {
   color: var(--ok);
 }
 
+.gr-need.is-out {
+  background: var(--sunken);
+  color: var(--ink-3);
+}
+
+.gr-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.gr-pick input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.gr-list li.is-out .gr-item {
+  opacity: 0.6;
+}
+
 .gr-need.is-high {
   background: var(--warn-soft);
   color: var(--warn);
@@ -1834,5 +1860,51 @@ details .field {
   #app.enter .gr-dot,
   #app.enter .gr-goal {
     animation: gr-pop 0.3s cubic-bezier(0.16, 1, 0.3, 1) 0.45s backwards;
+  }
+}
+
+/* ---- motion on every tab: rows follow their card in, a few at a time ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  #app.enter .layout > :nth-child(2),
+  #app.enter .layout > :nth-child(2) .card {
+    animation-delay: 60ms;
+  }
+
+  #app.enter .work:not(.todo) li,
+  #app.enter .course-rows > *,
+  #app.enter .gpa-rows > li,
+  #app.enter .gr-list > li,
+  #app.enter .gr-group,
+  #app.enter .palette {
+    animation: rise 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation-delay: calc(90ms + var(--row, 0) * 40ms);
+  }
+
+  #app.enter :is(.work:not(.todo) li, .course-rows > *, .gpa-rows > li, .gr-list > li, .gr-group, .palette):nth-child(2) { --row: 1; }
+  #app.enter :is(.work:not(.todo) li, .course-rows > *, .gpa-rows > li, .gr-list > li, .gr-group, .palette):nth-child(3) { --row: 2; }
+  #app.enter :is(.work:not(.todo) li, .course-rows > *, .gpa-rows > li, .gr-list > li, .gr-group, .palette):nth-child(4) { --row: 3; }
+  #app.enter :is(.work:not(.todo) li, .course-rows > *, .gpa-rows > li, .gr-list > li, .gr-group, .palette):nth-child(5) { --row: 4; }
+  #app.enter :is(.work:not(.todo) li, .course-rows > *, .gpa-rows > li, .gr-list > li, .gr-group, .palette):nth-child(n + 6) { --row: 5; }
+
+  .gr-chip,
+  .day {
+    transition: background-color 0.15s ease-out, border-color 0.15s ease-out, color 0.15s ease-out, transform 0.1s ease-out;
+  }
+
+  .gr-chip:active {
+    transform: scale(0.95);
+  }
+
+  .gr-pick input {
+    transition: scale 0.12s ease-out;
+  }
+
+  .gr-pick:active input {
+    scale: 0.88;
+  }
+
+  .gr-list li .gr-item {
+    transition: opacity 0.2s ease-out;
   }
 }

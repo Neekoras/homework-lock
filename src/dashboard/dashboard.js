@@ -1,3 +1,4 @@
+import { settle } from '../lib/motion.js'
 import { hasOrigins, onChange, requestOrigins, send } from '../lib/bridge.js'
 import { ESTIMATE_CHOICES, PALETTES, REPEATS, SITE_PRESETS, cleanSite, groupOf, isDone } from '../lib/lock.js'
 import {
@@ -69,9 +70,11 @@ async function render(view) {
   const active = document.activeElement
   if (active && app.contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && active.type !== 'checkbox' && !view.forceRender) return
   const page = view.connected ? await dashboard(view) : connect(view)
-  app.classList.toggle('enter', animateNext)
+  const entering = animateNext
+  app.classList.toggle('enter', entering)
   animateNext = false
   app.replaceChildren(page)
+  settle(app, { enter: entering })
   const dialog = app.querySelector('dialog.task-dialog')
   if (dialog) {
     dialog.showModal()
@@ -688,7 +691,7 @@ function progressCard(view, courses) {
       el(
         'div',
         { class: 'progress-center', role: 'status' },
-        shownTotal ? [el('strong', { text: `${percent}%` }), el('span', { text: `${shownDone}/${shownTotal}` })] : el('span', { text: 'Nothing due' }),
+        shownTotal ? [el('strong', { 'data-tick': 'done', text: `${percent}%` }), el('span', { text: `${shownDone}/${shownTotal}` })] : el('span', { text: 'Nothing due' }),
       ),
     ),
     picked ? el('p', { class: 'progress-picked' }, el('span', { class: 'course-dot', style: `background:${courseColor(picked.name)}` }), el('strong', { text: picked.name }), el('span', { text: noteFor(picked) })) : null,

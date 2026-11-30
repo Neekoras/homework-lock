@@ -729,6 +729,90 @@ select {
   }
 }
 
+/* ---- shared motion: the sliding tab pill, folding sections, and a short entrance ---- */
+
+.tabs {
+  position: relative;
+}
+
+.tabs button {
+  position: relative;
+  z-index: 1;
+  transition: color 0.15s ease-out, transform 0.1s ease-out;
+}
+
+.tabs button:active {
+  transform: scale(0.96);
+}
+
+.tab-pill {
+  position: absolute;
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+
+/* With the pill in place it carries the highlight, so it can slide between tabs. */
+.tabs.has-pill button[aria-selected='true'] {
+  background: none;
+  box-shadow: none;
+}
+
+@keyframes soft-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Sections that fold open and shut do it smoothly; shutting is quicker than opening. */
+  :root {
+    interpolate-size: allow-keywords;
+  }
+
+  details::details-content {
+    block-size: 0;
+    overflow: clip;
+    opacity: 0;
+    transition: block-size 0.14s cubic-bezier(0.7, 0, 0.84, 0), opacity 0.14s ease-in, content-visibility 0.14s allow-discrete;
+  }
+
+  details[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+    transition: block-size 0.26s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.26s ease-out, content-visibility 0.26s allow-discrete;
+  }
+
+  /* The pop-up and the blocked page: one quick entrance when they open, never on a redraw. */
+  #app.enter-soft > * {
+    animation: soft-rise 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation-delay: calc(var(--i, 0) * 40ms);
+  }
+
+  #app.enter-soft > :nth-child(2) { --i: 1; }
+  #app.enter-soft > :nth-child(3) { --i: 2; }
+  #app.enter-soft > :nth-child(4) { --i: 3; }
+  #app.enter-soft > :nth-child(n + 5) { --i: 4; }
+
+  #app.enter-soft li {
+    animation: soft-rise 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation-delay: calc(80ms + var(--i, 0) * 30ms);
+  }
+
+  #app.enter-soft li:nth-child(2) { --i: 1; }
+  #app.enter-soft li:nth-child(3) { --i: 2; }
+  #app.enter-soft li:nth-child(4) { --i: 3; }
+  #app.enter-soft li:nth-child(5) { --i: 4; }
+  #app.enter-soft li:nth-child(n + 6) { --i: 5; }
+
+  .palette:active,
+  .check:active input::after {
+    scale: 0.94;
+  }
+}
+
 /* ---- focus control ---- */
 
 .focus {

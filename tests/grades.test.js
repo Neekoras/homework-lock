@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { normalizeGroups } from '../src/lib/canvas.js'
-import { applyDropRules, calculateGrade, gpa, guessLevel, letterFor, normalizeScheme, parseTarget, soloChoices, solveOne, solveTarget } from '../src/lib/grades.js'
+import { applyDropRules, calculateGrade, countsToward, gpa, guessLevel, letterFor, normalizeScheme, parseTarget, soloChoices, solveOne, solveTarget } from '../src/lib/grades.js'
 import { POINTS_COURSE, WEIGHTED_COURSE } from '../dev/sample-grades.js'
 
 const near = (actual, expected, msg) => assert.ok(Math.abs(actual - expected) < 0.01, `${msg ?? ''} expected ${expected}, got ${actual}`)
-const weighted = () => calculateGrade(normalizeGroups(WEIGHTED_COURSE.groups), true)
+const weighted = (picks) => calculateGrade(normalizeGroups(WEIGHTED_COURSE.groups), true, countsToward(picks, Date.now()))
 const points = () => calculateGrade(normalizeGroups(POINTS_COURSE.groups), false)
 
 /** Put the solved scores in as real grades and work the grade out again. */
@@ -103,4 +103,17 @@ test('one assignment: assumes the rest go like the average so far, and a missing
   assert.equal(solveOne(grade, 85, 101), null) // already graded
   const one = solveOne(points(), 87, 403)
   near(gradeWith(POINTS_COURSE.groups, false, { 403: one.score, 502: 20 * 0.84 }), 87)
+})
+
+test('old ungraded work is left out of the prediction until it is ticked, and anything can be unticked', () => {
+  const ids = (grade) => solveTarget(grade, 85).map((n) => n.id).sort()
+  // The summer reading check was due three months ago and never graded.
+  assert.deepEqual(ids(weighted()), [103, 203, 304])
+  assert.equal(weighted().skipped, 1)
+  assert.deepEqual(ids(weighted({ 305: true })), [103, 203, 304, 305])
+  assert.deepEqual(ids(weighted({ 203: false })), [103, 304])
+  // Leaving work out never changes the grade so far, only what is asked of the rest.
+  assert.equal(weighted({ 203: false }).percent, weighted().percent)
+  assert.ok(!soloChoices(weighted({ 203: false })).some((c) => c.id === 203))
+  assert.equal(solveOne(weighted({ 203: false }), 85, 203), null)
 })
