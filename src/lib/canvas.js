@@ -4,6 +4,8 @@
 // (cookies), so there is no token to create or paste. Canvas prefixes JSON with
 // "while(1);" on cookie-authenticated requests; that prefix is stripped here.
 
+import { normalizeScheme } from './grades.js'
+
 export class CanvasError extends Error {
   /** @param {string} message @param {'login'|'address'|'network'|'server'} kind */
   constructor(message, kind) {
@@ -82,6 +84,37 @@ export function normalizeItem(item, baseUrl) {
   }
 }
 
+/** Canvas assignment groups -> the slim categories the grade maths uses (see grades.js). */
+export function normalizeGroups(raw) {
+  return (Array.isArray(raw) ? raw : []).map((group) => ({
+    id: group.id,
+    name: group.name ?? 'Assignments',
+    weight: Number(group.group_weight) || 0,
+    rules: {
+      dropLowest: Number(group.rules?.drop_lowest) || 0,
+      dropHighest: Number(group.rules?.drop_highest) || 0,
+      neverDrop: group.rules?.never_drop ?? [],
+    },
+    assignments: (group.assignments ?? [])
+      // Work that doesn't count toward the grade, or isn't visible yet, is left out.
+      .filter((a) => a && a.published !== false && !a.omit_from_final_grade)
+      .map((a) => {
+        const sub = a.submission ?? {}
+        return {
+          id: a.id,
+          name: a.name ?? 'Untitled',
+          points: Number(a.points_possible) || 0,
+          dueAt: a.due_at ?? null,
+          score: typeof sub.score === 'number' ? sub.score : null,
+          graded: sub.workflow_state === 'graded' && typeof sub.score === 'number',
+          excused: Boolean(sub.excused),
+          missing: Boolean(sub.missing || sub.late_policy_status === 'missing'),
+          mean: typeof a.score_statistics?.mean === 'number' ? a.score_statistics.mean : null,
+        }
+      }),
+  }))
+}
+
 /**
  * @param {string} baseUrl
  * @param {{ fetch?: typeof fetch, token?: string }} [options] A token is only for schools where the browser session can't be used.
@@ -143,6 +176,21 @@ export function canvasClient(baseUrl, { fetch: fetchFn = fetch, token } = {}) {
       } catch {
         return []
       }
+    },
+
+    /** Everything needed to work out one course's grade: its categories, their work and scores, and its letter cutoffs. */
+    async grades(courseId) {
+      if (!/^\d+$/.test(String(courseId))) throw new CanvasError('That course can’t be read from Canvas.', 'server')
+      let page = `/api/v1/courses/${courseId}/assignment_groups?include[]=assignments&include[]=submission&include[]=score_statistics&per_page=100`
+      const raw = []
+      for (let i = 0; page && i < 5; i++) {
+        const { data, next } = await get(page)
+        if (Array.isArray(data)) raw.push(...data)
+        page = next && next.startsWith(baseUrl + '/') ? next : null
+      }
+      // The course's settings are a nicety: without them, assume points and the usual letters.
+      const course = await get(`/api/v1/courses/${courseId}?include[]=grading_scheme`).then((r) => r.data, () => null)
+      return { groups: normalizeGroups(raw), weighted: Boolean(course?.apply_assignment_group_weights), scheme: normalizeScheme(course?.grading_scheme) }
     },
 
     /** Work due from two weeks ago (to catch missing work) to four weeks ahead. */

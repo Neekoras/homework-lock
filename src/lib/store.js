@@ -18,6 +18,9 @@
 //   fresh         { [itemId]: { kind: 'new'|'moved', at, from? } }  shown as "New" / "Date changed" for two days
 //   sent          { [reminderKey]: sentAtMs }
 //   notifUrls     { [reminderKey]: url }  where clicking a notification goes
+//   gradeData     { [courseId]: { at, groups, weighted, scheme } }  a course's scores, kept for ten minutes
+//   gradePrefs    { [courseName]: { level, credits, skip, whatIf, target } }  the student's Grades tab choices
+//   inbox         [{ id, kind, itemId, title, message, url, at }]  the notification center's list, newest first
 
 import {
   activeItems,
@@ -35,6 +38,7 @@ import {
   withDefaults,
   recentFirst,
 } from './lock.js'
+import { inboxView } from './notify.js'
 
 export async function readAll() {
   const raw = await chrome.storage.local.get(null)
@@ -92,6 +96,8 @@ export function viewOf(state, now = new Date()) {
     weekly: weeklySchedule(allItems, state.manualDone, state.estimates, settings, now),
     focusLog: state.focusLog?.day === today ? state.focusLog : { day: today, sessions: 0, minutes: 0 },
     focusWeek: weekFocusSeries(focusHistory, now),
+    gradePrefs: state.gradePrefs ?? {},
+    inbox: inboxView(state.inbox, allItems, state.manualDone, now),
   }
 }
 

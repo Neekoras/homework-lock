@@ -6,6 +6,16 @@ export const SITE_PRESETS = {
   Gaming: ['discord.com', 'store.steampowered.com', 'roblox.com', 'chess.com'],
 }
 
+/** Colour themes. `swatch` is [page, accent] for the picker; the real colours are in ui.css. */
+export const PALETTES = {
+  paper: { name: 'Paper', swatch: ['#f6f5f2', '#2454e8'] },
+  ocean: { name: 'Ocean', swatch: ['#eef4f8', '#0b7c9c'] },
+  forest: { name: 'Forest', swatch: ['#f0f5ef', '#2c7a43'] },
+  sunset: { name: 'Sunset', swatch: ['#faf2ea', '#c2500f'] },
+  rose: { name: 'Rose', swatch: ['#faf0f1', '#c7305e'] },
+  grape: { name: 'Grape', swatch: ['#f4f1fa', '#7b44d6'] },
+}
+
 export const DEFAULT_SETTINGS = {
   lockEnabled: true,
   // Work due within this window keeps sites blocked: 'today' (until midnight), '24h' or '48h'.
@@ -33,6 +43,7 @@ export const DEFAULT_SETTINGS = {
   // A blocked site opened in these hours gets the pause: a growing wait, then a few minutes in.
   schedule: { enabled: false, start: '16:00', end: '22:00', days: [1, 2, 3, 4, 5] },
   theme: 'system', // 'system' | 'light' | 'dark'
+  palette: 'paper', // one of PALETTES: the colours the pages are drawn in, in light and dark
   syncEnabled: true,
   notify: {
     enabled: true,

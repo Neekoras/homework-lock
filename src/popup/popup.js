@@ -37,7 +37,7 @@ function ago(ms) {
 
 async function render(view) {
   view ??= await send('get-state')
-  applyTheme(view.settings?.theme ?? 'system')
+  applyTheme(view.settings)
   latestSound = view.settings?.focusSound !== false
   if (currentSite === null) currentSite = (await activeTabSite()) ?? ''
 

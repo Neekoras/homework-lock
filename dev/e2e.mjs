@@ -302,6 +302,87 @@ try {
     assert.equal(s.notifUrls['quiz-2:2'], `${CANVAS}/courses/11/assignments/2`, `notification link was ${JSON.stringify(s.notifUrls)}`)
   })
 
+  await step('the notification center lists what was sent; one can be dismissed, or all cleared', async () => {
+    await dash.reload()
+    const bell = dash.getByRole('button', { name: /^Notifications, \d+ waiting$/ })
+    await bell.click()
+    const center = dash.getByRole('dialog', { name: 'Notification Center' })
+    await center.waitFor()
+    const cards = center.locator('.notice-card')
+    const before = await cards.count()
+    assert.ok(before >= 2, `expected the quiz and the DBQ, saw ${before}`)
+    const dbq = cards.filter({ has: dash.locator('strong', { hasText: 'DBQ: Causes of the Civil War' }) })
+    assert.match(await dbq.locator('.notice-text span').textContent(), /^Due .* · /)
+    assert.equal(await dbq.getByRole('link', { name: 'Open in Canvas' }).getAttribute('href'), `${CANVAS}/courses/11/assignments/3`)
+    await dash.waitForTimeout(500) // let the opening animation finish for the picture
+    await dash.screenshot({ path: path.join(shots, '5a-notifications.png') })
+    await dbq.getByRole('button', { name: /^Dismiss/ }).click()
+    await dbq.waitFor({ state: 'detached' })
+    assert.equal(await cards.count(), before - 1)
+    assert.ok(!(await state()).inbox.some((n) => n.itemId === 'assignment-3'))
+    await center.getByRole('button', { name: 'Clear All' }).click()
+    await center.getByText('You’re all caught up').waitFor()
+    assert.deepEqual((await state()).inbox, [])
+    await dash.keyboard.press('Escape')
+    await center.waitFor({ state: 'detached' })
+    await dash.getByRole('button', { name: 'Notifications', exact: true }).waitFor()
+  })
+
+  await step('a colour theme can be picked, and it holds in light and dark', async () => {
+    await dash.getByRole('tab', { name: 'Settings' }).click()
+    await dash.getByRole('radio', { name: 'Ocean' }).click()
+    await dash.locator('html[data-palette="ocean"]').waitFor()
+    assert.equal((await state()).settings.palette, 'ocean')
+    await dash.getByRole('tab', { name: 'To do' }).click()
+    await dash.waitForTimeout(700)
+    await dash.screenshot({ path: path.join(shots, '5b-ocean.png') })
+    await dash.emulateMedia({ colorScheme: 'dark' })
+    await dash.getByRole('button', { name: /^Notifications/ }).click()
+    await dash.waitForTimeout(600) // colours fade between light and dark
+    await dash.screenshot({ path: path.join(shots, '5c-ocean-dark.png') })
+    await dash.keyboard.press('Escape')
+    await dash.emulateMedia({ colorScheme: 'light' })
+    for (const name of ['Sunset', 'Grape']) {
+      await dash.getByRole('tab', { name: 'Settings' }).click()
+      await dash.getByRole('radio', { name }).click()
+      await dash.locator(`html[data-palette="${name.toLowerCase()}"]`).waitFor()
+      await dash.screenshot({ path: path.join(shots, `5d-${name.toLowerCase()}.png`) })
+    }
+    await dash.getByRole('radio', { name: 'Paper' }).click()
+    await dash.locator('html:not([data-palette])').waitFor()
+    await dash.getByRole('tab', { name: 'To do' }).click()
+  })
+
+  await step('the Grades tab shows GPA, the grade worked out from Canvas, and what a target needs', async () => {
+    await dash.getByRole('tab', { name: 'Grades' }).click()
+    const gpa = dash.getByRole('region', { name: 'GPA' })
+    // A- (AP), A, B+ (AP), B: 3.7 + 4 + 3.3 + 3 over 4, and a point more for each AP class.
+    await gpa.getByText('3.50', { exact: true }).waitFor()
+    await gpa.getByText('4.00', { exact: true }).waitFor()
+    const card = dash.getByRole('region', { name: 'Class grade' })
+    await card.getByLabel('Class').selectOption({ label: 'AP Biology' })
+    await card.getByText('78.3%', { exact: true }).waitFor() // tests 90.5 x 50, labs 46.7 x 30, homework 95 x 20
+    await card.getByText(/^Canvas shows 92\.4%/).waitFor()
+    await card.getByRole('button', { name: 'B', exact: true }).click()
+    await card.getByRole('status').filter({ hasText: 'B (80%)' }).first().waitFor()
+    await card.getByRole('list', { name: 'What each piece of work needs' }).getByText('Final exam').waitFor()
+    await card.getByLabel('One piece of work').selectOption({ label: 'Final exam' })
+    await card.getByText(/^You need [\d.]+% \([\d.]+\/200\) on Final exam\./).waitFor()
+    assert.equal((await state()).gradePrefs['AP Biology'].target, 'B')
+    await card.getByText('Tests', { exact: true }).click()
+    await dash.waitForTimeout(700)
+    await dash.screenshot({ path: path.join(shots, '5e-grades.png'), fullPage: true })
+    // A what-if grade moves the GPA, and can be put back.
+    await gpa.getByLabel('What if Precalculus were').selectOption('A')
+    await gpa.getByText('3.75', { exact: true }).waitFor()
+    await gpa.getByRole('button', { name: 'Back to real grades' }).click()
+    await gpa.getByText('3.50', { exact: true }).waitFor()
+    // A course graded on points.
+    await card.getByLabel('Class').selectOption({ label: 'Intro to Machine Learning' })
+    await card.getByText('84%', { exact: true }).waitFor()
+    await dash.getByRole('tab', { name: 'To do' }).click()
+  })
+
   await step('the popup lists this week and the lock state', async () => {
     const popup = await context.newPage()
     await popup.setViewportSize({ width: 380, height: 600 })

@@ -34,7 +34,7 @@ function topMeta(label) {
 
 async function render(view) {
   view ??= await send('get-state')
-  applyTheme(view.settings?.theme ?? 'system')
+  applyTheme(view.settings)
   latestSound = view.settings?.focusSound !== false
   app.replaceChildren()
   const toggle = async (item, done) => render(await send('mark-done', { id: item.id, done }))

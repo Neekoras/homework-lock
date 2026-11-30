@@ -1,5 +1,5 @@
 import { hasOrigins, onChange, requestOrigins, send } from '../lib/bridge.js'
-import { ESTIMATE_CHOICES, REPEATS, SITE_PRESETS, cleanSite, groupOf, isDone } from '../lib/lock.js'
+import { ESTIMATE_CHOICES, PALETTES, REPEATS, SITE_PRESETS, cleanSite, groupOf, isDone } from '../lib/lock.js'
 import {
   applyTheme,
   courseColor,
@@ -16,18 +16,20 @@ import {
 } from '../lib/render.js'
 import { normalizeBaseUrl } from '../lib/canvas.js'
 import { confetti } from '../lib/confetti.js'
+import { gradesView } from './grades.js'
 import { canvasOrigin, siteOrigins } from '../lib/store.js'
 
 const app = document.getElementById('app')
 let savedFlash = null
 let showAddTask = false
+let showInbox = false
+let inboxOpening = false // the panel grows out of the bell once, not on every redraw
 let animateNext = true // play the entrance once per page load or tab change, not on every redraw
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 let showDoneToday = false
 let courseFilter = 'all'
 let upcomingMode = 'days' // 'days' | 'course'
-let latestTheme = 'system'
 let latestSound = true
 
 function lockSvg() {
@@ -61,9 +63,8 @@ function lockSvg() {
 
 async function render(view) {
   if (!view || view.forceRenderOnly) view = { ...(await send('get-state')), forceRender: Boolean(view?.forceRenderOnly) }
-  latestTheme = view.settings?.theme ?? 'system'
   latestSound = view.settings?.focusSound !== false
-  applyTheme(latestTheme)
+  applyTheme(view.settings)
   // Don't redraw under someone typing in a settings or add-task field.
   const active = document.activeElement
   if (active && app.contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && active.type !== 'checkbox' && !view.forceRender) return
@@ -140,7 +141,7 @@ function connect(view, message = null) {
 
 // ---- the dashboard ------------------------------------------------------------
 
-const validTabs = new Set(['overview', 'upcoming', 'courses', 'settings'])
+const validTabs = new Set(['overview', 'upcoming', 'courses', 'grades', 'settings'])
 const initialHash = location.hash.slice(1)
 let tab = validTabs.has(initialHash) ? initialHash : 'overview'
 
@@ -181,6 +182,7 @@ async function dashboard(view) {
           el('button', { role: 'tab', 'aria-selected': String(tab === 'overview'), onclick: pick('overview'), text: 'To do' }),
           el('button', { role: 'tab', 'aria-selected': String(tab === 'upcoming'), onclick: pick('upcoming'), text: 'Upcoming' }),
           el('button', { role: 'tab', 'aria-selected': String(tab === 'courses'), onclick: pick('courses'), text: 'Courses' }),
+          el('button', { role: 'tab', 'aria-selected': String(tab === 'grades'), onclick: pick('grades'), text: 'Grades' }),
           el('button', { role: 'tab', 'aria-selected': String(tab === 'settings'), onclick: pick('settings'), text: 'Settings' }),
         ),
         el('button', {
@@ -192,12 +194,190 @@ async function dashboard(view) {
           },
         }),
         refresh,
+        inboxButton(view),
       ),
     ),
     view.lastError ? el('p', { class: 'notice', role: 'alert', text: view.lastError.message }) : null,
     addTaskPanel(view, (next) => render({ ...next, forceRender: true })),
-    tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : overview(view),
+    tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : tab === 'grades' ? gradesView(view, (next) => render({ ...next, forceRender: true })) : overview(view),
   )
+}
+
+// ---- notification center ------------------------------------------------------
+
+const icon = (...shapes) =>
+  svg('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, shapes)
+const ICONS = {
+  bell: () => icon(svg('path', { d: 'M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9' }), svg('path', { d: 'M10 19.5a2 2 0 0 0 4 0' })),
+  gear: () =>
+    icon(
+      svg('circle', { cx: 12, cy: 12, r: 3 }),
+      svg('path', { d: 'M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1' }),
+    ),
+  close: () => icon(svg('path', { d: 'M6 6l12 12M18 6L6 18' })),
+  work: () => icon(svg('path', { d: 'M12 3l9 5-9 5-9-5 9-5z' }), svg('path', { d: 'M3 12.5l9 5 9-5' }), svg('path', { d: 'M3 17l9 5 9-5' })),
+  test: () => icon(svg('rect', { x: 5, y: 3, width: 14, height: 18, rx: 2 }), svg('path', { d: 'M9 8h6M9 12h6M9 16h3' })),
+  summary: () => icon(svg('path', { d: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01' })),
+}
+
+async function closeInbox() {
+  if (!showInbox) return
+  showInbox = false
+  const panel = app.querySelector('.inbox')
+  if (panel && !calm.matches) await panel.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-4px) scale(0.98)' }], { duration: 120, easing: 'cubic-bezier(0.7, 0, 0.84, 0)', fill: 'forwards' }).finished
+  render({ forceRenderOnly: true })
+}
+document.addEventListener('pointerdown', (e) => {
+  if (showInbox && !e.target.closest?.('.inbox-wrap')) closeInbox()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !showInbox || document.querySelector('dialog[open]')) return
+  closeInbox().then(() => app.querySelector('.inbox-bell')?.focus())
+})
+
+/** The bell in the top bar, and the Notification Center that drops out of it. */
+function inboxButton(view) {
+  const notices = view.inbox ?? []
+  const rerender = (next) => render({ ...next, forceRender: true })
+  const bell = el(
+    'button',
+    {
+      class: 'btn inbox-bell',
+      type: 'button',
+      'aria-label': notices.length ? `Notifications, ${notices.length} waiting` : 'Notifications',
+      'aria-expanded': String(showInbox),
+      'aria-haspopup': 'dialog',
+      onclick: () => {
+        if (showInbox) return void closeInbox()
+        showInbox = true
+        inboxOpening = true
+        rerender(view)
+      },
+    },
+    ICONS.bell(),
+    notices.length ? el('span', { class: 'inbox-dot', text: String(notices.length) }) : null,
+  )
+  if (!showInbox) return el('div', { class: 'inbox-wrap' }, bell)
+
+  // A card slides out to the right as the ones below close the gap.
+  const leave = (card, delay = 0) => {
+    if (calm.matches) return Promise.resolve()
+    const box = getComputedStyle(card)
+    card.style.overflow = 'hidden'
+    card.style.boxSizing = 'border-box'
+    return card.animate(
+      [
+        { opacity: 1, transform: 'none', height: `${card.offsetHeight}px`, marginTop: box.marginTop, paddingTop: box.paddingTop, paddingBottom: box.paddingBottom },
+        { opacity: 0, transform: 'translateX(28px)', height: '0px', marginTop: '0px', paddingTop: '0px', paddingBottom: '0px' },
+      ],
+      { duration: 200, delay, easing: 'cubic-bezier(0.7, 0, 0.84, 0)', fill: 'forwards' },
+    ).finished
+  }
+
+  const card = (notice) => {
+    const node = el(
+      'li',
+      { class: `notice-card${notice.late ? ' is-late' : ''}` },
+      el('span', { class: 'notice-icon' }, (notice.kind === 'summary' ? ICONS.summary : notice.isTest ? ICONS.test : ICONS.work)()),
+      el('div', { class: 'notice-text' }, el('strong', { text: notice.title, title: notice.title }), el('span', { text: notice.detail, title: notice.detail })),
+      notice.url
+        ? el('a', { class: 'notice-action', href: notice.url, target: '_blank', rel: 'noreferrer', text: 'Open in Canvas' })
+        : notice.canTick
+          ? el('button', {
+              class: 'notice-action',
+              type: 'button',
+              text: 'Mark done',
+              onclick: async () => {
+                await leave(node)
+                rerender(await send('mark-done', { id: notice.itemId, done: true }))
+              },
+            })
+          : el('button', {
+              class: 'notice-action',
+              type: 'button',
+              text: 'See list',
+              onclick: () => {
+                showInbox = false
+                animateNext = tab !== 'overview'
+                tab = 'overview'
+                history.replaceState(null, '', '#')
+                rerender(view)
+              },
+            }),
+      el(
+        'button',
+        {
+          class: 'notice-dismiss',
+          type: 'button',
+          'aria-label': `Dismiss: ${notice.title}`,
+          onclick: async () => {
+            await leave(node)
+            rerender(await send('dismiss-notice', { id: notice.id }))
+          },
+        },
+        ICONS.close(),
+      ),
+    )
+    return node
+  }
+
+  const list = el(
+    'ul',
+    { class: 'notice-list' },
+    notices.map((notice, i) => {
+      const node = card(notice)
+      node.style.setProperty('--i', Math.min(i, 6))
+      return node
+    }),
+  )
+  const panel = el(
+    'section',
+    { class: `inbox${inboxOpening ? ' opening' : ''}`, role: 'dialog', 'aria-label': 'Notification Center' },
+    el(
+      'div',
+      { class: 'inbox-head' },
+      el('h2', { text: 'Notification Center' }),
+      el('span', { class: 'inbox-count', text: String(notices.length), 'aria-hidden': 'true' }),
+      el(
+        'button',
+        {
+          class: 'inbox-tool',
+          type: 'button',
+          'aria-label': 'Notification settings',
+          title: 'Notification settings',
+          onclick: () => {
+            showInbox = false
+            animateNext = tab !== 'settings'
+            tab = 'settings'
+            history.replaceState(null, '', '#settings')
+            rerender(view)
+          },
+        },
+        ICONS.gear(),
+      ),
+      el('button', { class: 'inbox-tool', type: 'button', 'aria-label': 'Close notifications', title: 'Close', onclick: closeInbox }, ICONS.close()),
+    ),
+    notices.length
+      ? list
+      : el('p', { class: 'inbox-empty' }, el('strong', { text: 'You’re all caught up' }), 'Reminders about your work will show up here.'),
+    notices.length
+      ? el(
+          'div',
+          { class: 'inbox-foot' },
+          el('button', {
+            class: 'inbox-clear',
+            type: 'button',
+            text: 'Clear All',
+            onclick: async () => {
+              await Promise.all([...list.children].map((node, i) => leave(node, Math.min(i, 6) * 40)))
+              rerender(await send('clear-notices'))
+            },
+          }),
+        )
+      : null,
+  )
+  inboxOpening = false
+  return el('div', { class: 'inbox-wrap' }, bell, panel)
 }
 
 /** The New task pop-up: a dialog in the middle of the screen, reachable from every tab. */
@@ -773,6 +953,29 @@ function appearanceAndFocusPanel(view) {
     'section',
     { class: 'card panel', 'aria-label': 'Appearance and focus' },
     el('div', { class: 'panel-head' }, el('h2', { text: 'Appearance & Focus' })),
+    el(
+      'div',
+      { class: 'field' },
+      el('span', { id: 'palette-label', text: 'Colours' }),
+      el(
+        'div',
+        { class: 'palettes', role: 'radiogroup', 'aria-labelledby': 'palette-label' },
+        Object.entries(PALETTES).map(([id, { name, swatch }]) =>
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'palette',
+              role: 'radio',
+              'aria-checked': String((s.palette ?? 'paper') === id),
+              onclick: () => save(view, { palette: id }),
+            },
+            el('span', { class: 'palette-swatch', style: `background:${swatch[0]}` }, el('span', { style: `background:${swatch[1]}` })),
+            name,
+          ),
+        ),
+      ),
+    ),
     el(
       'div',
       { class: 'row' },

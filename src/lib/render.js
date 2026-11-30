@@ -16,11 +16,15 @@ export function el(tag, attrs = {}, ...children) {
   return node
 }
 
-/** Apply light / dark / system theme to documentElement. */
-export function applyTheme(theme) {
+/** Apply light / dark / system and the colour theme to documentElement. */
+export function applyTheme(settings) {
   const root = document.documentElement
+  const theme = settings?.theme
   if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme)
   else root.removeAttribute('data-theme')
+  const palette = settings?.palette
+  if (palette && palette !== 'paper') root.setAttribute('data-palette', palette)
+  else root.removeAttribute('data-palette')
 }
 
 /** Subtle deterministic course dot color. */

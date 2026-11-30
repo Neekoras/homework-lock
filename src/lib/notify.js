@@ -8,7 +8,11 @@ function when(due, now) {
   if (hours < 20) return `in ${Math.round(hours)} hour${Math.round(hours) === 1 ? '' : 's'}`
   const date = new Date(due)
   const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  return date.getDate() === now.getDate() ? `today at ${time}` : `tomorrow at ${time}`
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((midnight(date) - midnight(now)) / 86_400_000)
+  if (days <= 0) return `today at ${time}`
+  if (days === 1) return `tomorrow at ${time}`
+  return `${date.toLocaleDateString([], days < 7 ? { weekday: 'long' } : { month: 'short', day: 'numeric' })} at ${time}`
 }
 
 /**
@@ -37,6 +41,8 @@ export function dueReminders({ items, settings, manualDone, sent, now }) {
       title: item.isTest ? `${item.title} is ${when(due, now)}` : `Due ${when(due, now)}: ${item.title}`,
       message: [item.course, item.isTest ? 'Time to review.' : 'Not submitted yet.'].filter(Boolean).join(' · '),
       url: item.url,
+      itemId: item.id,
+      kind: 'due',
     })
   }
 
@@ -54,6 +60,7 @@ export function dueReminders({ items, settings, manualDone, sent, now }) {
           title: `${today.length} thing${today.length === 1 ? '' : 's'} to finish today`,
           message: today.length > 3 ? `${names}, and ${today.length - 3} more` : names,
           url: null,
+          kind: 'summary',
         })
       }
     }
@@ -101,5 +108,57 @@ export function freshNotices(events, items, settings) {
       title: event.kind === 'new' ? `New ${item.isTest ? 'test' : 'assignment'}: ${item.title}` : `Due date changed: ${item.title}`,
       message: [item.course, event.kind === 'new' ? `Due ${fmt(item.dueAt)}` : `Now due ${fmt(item.dueAt)}`].filter(Boolean).join(' · '),
       url: item.url,
+      itemId: item.id,
+      kind: event.kind,
     }))
+}
+
+// ---- the notification center ----------------------------------------------------
+
+const INBOX_MAX = 30
+
+/**
+ * Add notifications that were just shown to the notification center's list, newest first.
+ * A newer notification about the same piece of work replaces the older one, and there is
+ * only ever one summary.
+ */
+export function addToInbox(inbox, notices, now) {
+  const added = notices.map((n) => ({ id: n.key, kind: n.kind ?? 'due', itemId: n.itemId ?? null, title: n.title, message: n.message, url: n.url ?? null, at: now.getTime() }))
+  const cutoff = now.getTime() - 14 * 86_400_000
+  const replaced = (old) => added.some((n) => n.id === old.id || (n.itemId && n.itemId === old.itemId) || (n.kind === 'summary' && old.kind === 'summary'))
+  return [...added, ...(inbox ?? []).filter((old) => old.at > cutoff && !replaced(old))].slice(0, INBOX_MAX)
+}
+
+/**
+ * What the notification center shows. A notification about a piece of work follows that work:
+ * its wording is written fresh from the due date, and it goes away once the work is done or gone.
+ * @returns {{ id: string, kind: string, itemId: string|null, title: string, detail: string, url: string|null, late: boolean, isTest: boolean, canTick: boolean }[]}
+ */
+export function inboxView(inbox, items, manualDone, now) {
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const out = []
+  for (const entry of inbox ?? []) {
+    if (!entry.itemId) {
+      out.push({ id: entry.id, kind: entry.kind, itemId: null, title: entry.title, detail: entry.message, url: entry.url, late: false, isTest: false, canTick: false })
+      continue
+    }
+    const item = byId.get(entry.itemId)
+    if (!item || isDone(item, manualDone, now)) continue
+    const due = item.dueAt ? new Date(item.dueAt).getTime() : null
+    const late = due !== null && due < now.getTime()
+    const timing = due === null ? 'No due date' : late ? 'Late' : `${item.isTest ? 'Is' : 'Due'} ${when(due, now)}`
+    const lead = entry.kind === 'new' ? 'New' : entry.kind === 'moved' ? 'Date changed' : null
+    out.push({
+      id: entry.id,
+      kind: entry.kind,
+      itemId: item.id,
+      title: item.title,
+      detail: [lead, timing, item.course].filter(Boolean).join(' · '),
+      url: item.url ?? null,
+      late,
+      isTest: Boolean(item.isTest),
+      canTick: !item.url,
+    })
+  }
+  return out
 }

@@ -961,3 +961,130 @@ select {
   border-radius: 999px;
   background: linear-gradient(to right, var(--u0), var(--u1), var(--u2), var(--u3), var(--u4));
 }
+
+/* ---- colour themes ----
+   Paper is the default above. Every other theme is two hues, one tinting the page and one
+   for the accent, run through the same lightness steps so light and dark both stay readable. */
+
+:root[data-palette] {
+  --bg: oklch(0.972 0.012 var(--ph));
+  --surface: oklch(0.995 0.004 var(--ph));
+  --sunken: oklch(0.945 0.016 var(--ph));
+  --hover: oklch(0.96 0.014 var(--ph));
+  --line: oklch(0.905 0.018 var(--ph));
+  --line-strong: oklch(0.835 0.024 var(--ph));
+  --accent: oklch(0.52 var(--ac) var(--ah));
+  --accent-hover: oklch(0.45 var(--ac) var(--ah));
+  --accent-soft: oklch(0.95 0.035 var(--ah));
+  --accent-ink: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette]:not([data-theme='light']) {
+    --bg: oklch(0.17 0.018 var(--ph));
+    --surface: oklch(0.21 0.02 var(--ph));
+    --sunken: oklch(0.255 0.024 var(--ph));
+    --hover: oklch(0.24 0.022 var(--ph));
+    --line: oklch(0.285 0.024 var(--ph));
+    --line-strong: oklch(0.38 0.03 var(--ph));
+    --accent: oklch(0.76 calc(var(--ac) * 0.85) var(--ah));
+    --accent-hover: oklch(0.82 calc(var(--ac) * 0.8) var(--ah));
+    --accent-soft: oklch(0.3 0.06 var(--ah));
+    --accent-ink: oklch(0.17 0.03 var(--ah));
+  }
+}
+
+:root[data-palette][data-theme='dark'] {
+  --bg: oklch(0.17 0.018 var(--ph));
+  --surface: oklch(0.21 0.02 var(--ph));
+  --sunken: oklch(0.255 0.024 var(--ph));
+  --hover: oklch(0.24 0.022 var(--ph));
+  --line: oklch(0.285 0.024 var(--ph));
+  --line-strong: oklch(0.38 0.03 var(--ph));
+  --accent: oklch(0.76 calc(var(--ac) * 0.85) var(--ah));
+  --accent-hover: oklch(0.82 calc(var(--ac) * 0.8) var(--ah));
+  --accent-soft: oklch(0.3 0.06 var(--ah));
+  --accent-ink: oklch(0.17 0.03 var(--ah));
+}
+
+:root[data-palette='ocean'] {
+  --ph: 225;
+  --ah: 220;
+  --ac: 0.11;
+}
+
+:root[data-palette='forest'] {
+  --ph: 145;
+  --ah: 150;
+  --ac: 0.13;
+}
+
+:root[data-palette='sunset'] {
+  --ph: 65;
+  --ah: 45;
+  --ac: 0.16;
+}
+
+:root[data-palette='rose'] {
+  --ph: 10;
+  --ah: 5;
+  --ac: 0.19;
+}
+
+:root[data-palette='grape'] {
+  --ph: 295;
+  --ah: 295;
+  --ac: 0.2;
+}
+
+.palettes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.palette {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease-out, background-color 0.15s ease-out;
+}
+
+.palette:hover {
+  background: var(--hover);
+}
+
+.palette[aria-checked='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.palette:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.palette-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgb(0 0 0 / 0.12);
+  display: grid;
+  place-items: center;
+}
+
+.palette-swatch span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
