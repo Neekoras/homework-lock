@@ -6,38 +6,48 @@ body {
 }
 
 main {
-  width: min(540px, 100%);
+  width: min(640px, 100%);
   display: grid;
-  gap: 14px;
+  gap: 16px;
 }
 
+/* The top row is quiet: a plain label on the left, the way to the dashboard on the right. */
 .blocked-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 10px;
+  min-height: 28px;
 }
 
 .site-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  font-family: var(--mono);
-  font-size: 12px;
+  margin-right: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
   font-weight: 600;
-  color: var(--ink-2);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
 }
 
+/* When the headline already names the site, the label above it would only say it twice.
+   The focus page keeps its label: there it names the session and the task. */
+main:has(.site em):not(:has(.focus-clock)) .site-badge {
+  display: none;
+}
+
+/* The headline is the page. */
 .site {
-  font-size: clamp(26px, 4.5vw, 34px);
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
+  margin-top: 4px;
+  font-size: clamp(40px, 5vw, 56px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .site em {
@@ -45,10 +55,28 @@ main {
   color: var(--accent);
 }
 
+/* "You're clear", a break, a pass: the same scale, in the colour for good news. */
+.site:not(:has(em)) {
+  color: var(--ok);
+}
+
 .lede {
-  font-size: 14.5px;
+  max-width: 54ch;
+  font-size: 16px;
   color: var(--ink-2);
   line-height: 1.45;
+  text-wrap: pretty;
+}
+
+/* The list belongs to the sentence above it, the note to the list, and the buttons stand apart. */
+.lede + .card,
+.canvas-notice + .card {
+  margin-top: 8px;
+}
+
+.card + .list-note {
+  margin-top: -6px;
+  padding-left: 2px;
 }
 
 .actions {
@@ -56,11 +84,41 @@ main {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  margin-top: 8px;
 }
 
-.break-note {
+.actions + .break-note {
+  margin-top: -6px;
+}
+
+/* One treatment for small group labels, the same in the pop-up. */
+.group-label,
+.focus-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.break-note,
+.list-note {
   font-size: 12.5px;
   color: var(--ink-3);
+}
+
+/* Canvas couldn't be read: the list may be stale. */
+.canvas-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  font-size: 13px;
+  color: var(--ink-2);
 }
 
 .quote {

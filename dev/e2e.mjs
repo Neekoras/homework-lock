@@ -70,7 +70,7 @@ try {
   await step('before logging in to Canvas, connecting explains what to do', async () => {
     await dash.getByLabel('Your school’s Canvas address').fill('localhost:9009/courses/5')
     await dash.getByRole('button', { name: 'Connect Canvas' }).click()
-    await dash.getByText('not logged in to Canvas').waitFor()
+    await dash.getByText("couldn't read Canvas at").waitFor()
     await dash.screenshot({ path: path.join(shots, '1-connect-not-logged-in.png') })
   })
 
@@ -93,7 +93,7 @@ try {
   })
 
   await step('the dashboard shows one list, most urgent first and coloured by urgency, and shows the lock', async () => {
-    await dash.getByRole('status').filter({ hasText: 'Locked' }).first().waitFor()
+    await dash.getByRole('status').filter({ hasText: 'Sites blocked' }).first().waitFor()
     const rows = dash.locator('section.todo-card ol.todo > li')
     await rows.first().waitFor()
     const order = await rows.evaluateAll((list) => list.map((li) => ({ text: li.textContent, urgency: li.dataset.urgency })))
@@ -119,7 +119,7 @@ try {
     // Picking a ring shows just that course, in the middle of the circle and in the list.
     await dash.getByRole('button', { name: /^AP Biology: 1 of 2 done/ }).press('Enter') // a ring is hollow, so use the keyboard here
     await dash.locator('.progress-center').getByText('50%').waitFor()
-    await dash.locator('.progress-center').getByText('1/2').waitFor()
+    await dash.locator('.progress-center').getByText('1 of 2 done').waitFor()
     assert.equal(await rows.count(), 1)
     await dash.screenshot({ path: path.join(shots, '2c-ring-picked.png'), fullPage: true })
     // And with the mouse, on the ring's line itself (the top of the outer ring).
@@ -128,6 +128,7 @@ try {
     await dash.waitForFunction(() => document.querySelectorAll('section.todo-card ol.todo > li').length > 1)
     await dash.screenshot({ path: path.join(shots, '2-dashboard.png'), fullPage: true })
     await dash.emulateMedia({ colorScheme: 'dark' })
+    await dash.waitForTimeout(600) // colours fade between light and dark
     await dash.screenshot({ path: path.join(shots, '2-dashboard-dark.png'), fullPage: true })
     await dash.emulateMedia({ colorScheme: 'light' })
   })
@@ -164,10 +165,10 @@ try {
   })
 
   await step('the break button counts down first and can be cancelled', async () => {
-    await tab.getByRole('button', { name: 'Take a 10-minute break' }).click()
-    await tab.getByText('Take a 10-minute break in').waitFor()
+    await tab.getByRole('button', { name: 'Take a 10-minute pass' }).click()
+    await tab.getByText('Take a 10-minute pass in').waitFor()
     await tab.getByRole('button', { name: 'Never mind' }).click()
-    assert.equal(await tab.getByText('Take a 10-minute break in').count(), 0)
+    assert.equal(await tab.getByText('Take a 10-minute pass in').count(), 0)
     assert.equal((await state()).breakState, undefined) // nothing was used
   })
 
@@ -254,7 +255,7 @@ try {
     await tab.screenshot({ path: path.join(shots, '10-pause.png') })
     await tab.getByText('The wait doubles each time.').waitFor()
     assert.ok(await tab.locator('.quote blockquote').textContent())
-    await tab.getByLabel('How long to be let in, in minutes').fill('10')
+    await tab.getByLabel('Pass length in minutes').fill('10')
     await tab.getByText('for 10 min').waitFor()
     const before = Date.now()
     await tab.getByRole('button', { name: 'Continue to distraction.test', exact: true }).click({ timeout: 15_000 })
@@ -277,7 +278,7 @@ try {
     await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
     await visit(tab)
     assert.match(tab.url(), /blocked\.html/)
-    await tab.getByText('You’ve gone through to a blocked site 1 time today.').waitFor()
+    await tab.getByText('You’ve taken 1 pass today.').waitFor()
     await tab.getByRole('button', { name: /Continue to distraction\.test in (10|[6-9])s/ }).waitFor() // the wait doubled from 5s to 10s
     await dash.evaluate(async () => {
       const { settings } = await chrome.storage.local.get('settings')
@@ -443,11 +444,11 @@ try {
     const end = hhmm(new Date(Date.now() + 3_600_000))
     await dash.reload()
     await dash.getByRole('tab', { name: 'Settings' }).click()
-    await dash.getByLabel('Block these sites at set times, whatever is due').check()
-    await dash.getByLabel('Focus hours start').fill(start)
-    await dash.getByLabel('Focus hours start').blur()
-    await dash.getByLabel('Focus hours end').fill(end)
-    await dash.getByLabel('Focus hours end').blur()
+    await dash.getByLabel('Blocked hours: block at set times, even when nothing is due').check()
+    await dash.getByLabel('Blocked hours start').fill(start)
+    await dash.getByLabel('Blocked hours start').blur()
+    await dash.getByLabel('Blocked hours end').fill(end)
+    await dash.getByLabel('Blocked hours end').blur()
     for (const day of ['Sunday', 'Saturday']) {
       const chip = dash.getByRole('button', { name: day, exact: true })
       if ((await chip.getAttribute('aria-pressed')) !== 'true') await chip.click()
@@ -467,16 +468,16 @@ try {
     assert.equal((await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'get-state' }))).lock.reason, 'schedule')
     await visit(tab)
     assert.match(tab.url(), /blocked\.html/)
-    await tab.getByText(/Focus hours until/).waitFor()
+    await tab.getByText(/Blocked hours until/).waitFor()
     assert.equal(await tab.getByText('null', { exact: true }).count(), 0)
-    await tab.getByLabel('How long to be let in, in minutes').fill('15')
+    await tab.getByLabel('Pass length in minutes').fill('15')
     await tab.getByText('for 15 min').waitFor()
     assert.equal(await tab.getByRole('button', { name: /Continue to distraction\.test/ }).isDisabled(), true)
     await tab.screenshot({ path: path.join(shots, '14-focus-hours-pause.png') })
     await dash.getByRole('tab', { name: 'To do' }).click()
-    await dash.getByRole('status').filter({ hasText: 'Focus hours' }).first().waitFor()
+    await dash.getByRole('status').filter({ hasText: 'Blocked hours' }).first().waitFor()
     await dash.getByRole('tab', { name: 'Settings' }).click()
-    await dash.getByLabel('Block these sites at set times, whatever is due').uncheck()
+    await dash.getByLabel('Blocked hours: block at set times, even when nothing is due').uncheck()
     await dash.waitForFunction(async () => (await chrome.storage.local.get('settings')).settings.schedule.enabled === false)
   })
 
@@ -556,10 +557,10 @@ try {
   await step('turning blocking off unblocks; disconnecting clears the data', async () => {
     await dash.reload()
     await dash.getByRole('tab', { name: 'Settings' }).click()
-    await dash.getByLabel('Block these sites until my work is done').uncheck()
+    await dash.getByLabel('Block while work is due').uncheck()
     await dash.getByText('Saved').waitFor()
     await dash.getByRole('tab', { name: 'To do' }).click()
-    await dash.getByRole('status').filter({ hasText: 'Blocking is off' }).first().waitFor()
+    await dash.getByRole('status').filter({ hasText: 'turned off in Settings' }).first().waitFor()
     await visit(tab)
     await tab.locator('#distraction').waitFor()
     await dash.getByRole('tab', { name: 'Settings' }).click()

@@ -1,6 +1,7 @@
-import { activeTabSite, onChange, openDashboard, requestOrigins, send } from '../lib/bridge.js'
+import { activeTabSite, hasOrigins, onChange, openDashboard, requestOrigins, send } from '../lib/bridge.js'
 import { applyTheme, doneList, el, firstName, focusControl, minutesLabel, rankedList, startTicker, strip, workList } from '../lib/render.js'
 import { siteOrigins } from '../lib/store.js'
+import { holdFocus } from '../lib/focus.js'
 
 const app = document.getElementById('app')
 let firstDraw = true // the entrance plays once, when the page opens
@@ -42,11 +43,16 @@ async function render(view) {
   latestSound = view.settings?.focusSound !== false
   if (currentSite === null) currentSite = (await activeTabSite()) ?? ''
 
+  // Asked before the page is cleared: nothing below may wait, or two redraws would both add their content.
+  const st = view.settings ?? {}
+  const needsSetup = Boolean(view.connected && st.sites?.length && (st.lockEnabled || st.schedule?.enabled) && !(await hasOrigins(siteOrigins(st.sites))))
+
   const active = document.activeElement
   if (active && app.contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && active.type !== 'checkbox' && showQuickAdd) return
 
   app.classList.toggle('enter-soft', firstDraw)
   firstDraw = false
+  queueMicrotask(holdFocus(app)) // once the page is rebuilt below, put focus and scrolling back
   app.replaceChildren()
 
   if (!view.connected) {
@@ -68,6 +74,14 @@ async function render(view) {
   const tests = workList(view.items.filter((i) => i.isTest && i.status !== 'done'), { view, onToggle: toggle, onDelete: del, limit: 3, groups: ['Today', 'Tomorrow', 'This week', 'Later'] })
   const more = (list) =>
     list.total > list.shown ? el('div', { class: 'more' }, el('button', { class: 'linklike', onclick: () => openDashboard(), text: `See all ${list.total}` })) : null
+
+  // Until Chrome has been told it may block the sites, nothing is blocked. The popup closes when
+  // Chrome asks for permission, so the asking happens on the dashboard.
+  const neverLoaded = Boolean(view.lastError) && !view.fetchedAt
+  const refresh = async (e) => {
+    e.target.textContent = 'Refreshing…'
+    render(await send('refresh'))
+  }
 
   const canvasHost = view.canvas?.baseUrl ? new URL(view.canvas.baseUrl).hostname : null
   const canBlockCurrent = Boolean(
@@ -112,6 +126,14 @@ async function render(view) {
             })
           : null,
       ),
+      needsSetup
+        ? el(
+            'div',
+            { class: 'status-row', role: 'status' },
+            el('span', { class: 'error', text: 'Sites aren’t being blocked yet.' }),
+            el('button', { class: 'btn small primary', type: 'button', text: 'Finish setup', onclick: () => openDashboard() }),
+          )
+        : null,
       focusControl(view, { send, rerender: render, compact: true }),
       showQuickAdd ? quickAddForm(view) : null,
       el(
@@ -126,7 +148,12 @@ async function render(view) {
             )
           : null,
         el('h2', { class: 'section-title', text: 'Homework, most important first' }),
-        homework.shown ? homework.node : el('p', { class: 'empty', text: 'Nothing left to do. Nice.' }),
+        el('p', { class: 'muted', style: 'font-size:11.5px;margin:0;padding:0 14px 6px', text: 'Tick work you finished outside Canvas. Work submitted in Canvas ticks itself.' }),
+        homework.shown
+          ? homework.node
+          : neverLoaded
+            ? el('p', { class: 'empty' }, 'We couldn’t load your assignments yet. ', el('button', { class: 'linklike', type: 'button', text: 'Try again', onclick: refresh }))
+            : el('p', { class: 'empty', text: 'Nothing due right now. New assignments show up here automatically.' }),
         more(homework),
         el('h2', { class: 'section-title', text: 'Tests and quizzes' }),
         tests.shown ? tests.node : el('p', { class: 'empty', text: 'None coming up.' }),
@@ -157,14 +184,11 @@ async function render(view) {
         {},
         view.lastError
           ? el('span', { class: 'error', text: view.lastError.message })
-          : el('span', { class: 'muted', text: view.fetchedAt ? `Updated ${ago(view.fetchedAt)}` : 'Not updated yet' }),
+          : el('span', { class: 'muted', text: view.fetchedAt ? `Updated ${ago(view.fetchedAt)}` : 'Checking Canvas…' }),
         el('button', {
           class: 'linklike',
           text: 'Refresh',
-          onclick: async (e) => {
-            e.target.textContent = 'Refreshing…'
-            render(await send('refresh'))
-          },
+          onclick: refresh,
         }),
       ),
     ].filter(Boolean),

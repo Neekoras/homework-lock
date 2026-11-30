@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   blockRules, blockedPageUrl, returnUrl, blockingItems, breaksLeft, cleanSite, courseSummaries, current, diffItems, estimate, groupOf, importance, isDone, lockState, logFocus, scheduleUntil, isShellCourse, repeatLabel, markDone, recentFirst, DEFAULT_SETTINGS, passesToday, pauseWait, pruneFresh, ranked,
-  recordFocusHistory, startFocus, takeBreak, takePass, tonightPlan, weekFocusSeries, weeklySchedule, whyImportant, withDefaults, withinHours,
+  recordFocusHistory, startFocus, takeBreak, takePass, beginWait, hasWaited, WAIT_GRACE_MS, passLength, OVERDUE_BLOCK_DAYS, PASS_MIN_MINUTES, PASS_MAX_MINUTES, tonightPlan, weekFocusSeries, weeklySchedule, whyImportant, withDefaults, withinHours,
   byUrgency,
   nextOccurrence,
   rollTask,
@@ -25,6 +25,87 @@ test('overdue homework blocks, a test that already happened does not', () => {
   const items = [item('late', at(-2, 9), { status: 'missing' }), item('old-quiz', at(-1, 9), { isTest: true })]
   assert.deepEqual(blockingItems(items, settings, {}, NOW).map((i) => i.id), ['late'])
   assert.deepEqual(blockingItems(items, { ...settings, includeOverdue: false }, {}, NOW), [])
+})
+
+test('homework more than a week late stops blocking', () => {
+  assert.equal(OVERDUE_BLOCK_DAYS, 7)
+  const items = [item('six-days', at(-6, 9), { status: 'missing' }), item('just-under', at(-7, 16)), item('just-over', at(-7, 14)), item('a-month', at(-30, 9), { status: 'missing' })]
+  assert.deepEqual(blockingItems(items, settings, {}, NOW).map((i) => i.id), ['six-days', 'just-under'])
+  // It is still on the lists, as overdue: it just doesn't lock anything.
+  assert.equal(groupOf(items[3], NOW), 'Overdue')
+  assert.equal(lockState({ items: [items[3]], settings, manualDone: {}, breakState: null, focus: null, pass: null, now: NOW }).reason, 'clear')
+})
+
+test('the pause has to be waited out before a pass is given', () => {
+  const pausing = { ...settings, blockStyle: 'pause', pauseSeconds: 10 }
+  const later = (seconds) => new Date(NOW.getTime() + seconds * 1000)
+  assert.equal(hasWaited(null, pausing, NOW), false) // no wait was ever started
+  assert.equal(hasWaited({ day: '2026-11-18', count: 0, until: 0 }, pausing, NOW), false)
+
+  const waiting = beginWait(null, pausing, NOW)
+  assert.deepEqual(waiting, { day: '2026-11-18', count: 0, until: 0, waitFrom: NOW.getTime() })
+  assert.equal(hasWaited(waiting, pausing, later(5)), false)
+  assert.equal(hasWaited(waiting, pausing, later(8.9)), false)
+  assert.equal(hasWaited(waiting, pausing, later(9)), true) // a second of slack
+  assert.equal(hasWaited(waiting, pausing, later(10)), true)
+  assert.equal(beginWait(waiting, pausing, later(5)), waiting) // a second tab or a redraw doesn't restart it
+
+  // Taking the pass uses the wait up, and the next one is twice as long.
+  const pass = takePass(waiting, pausing, later(10))
+  assert.equal(pass.waitFrom, undefined)
+  assert.equal(hasWaited(pass, pausing, later(700)), false)
+  const again = beginWait(pass, pausing, later(700))
+  assert.equal(again.count, 1)
+  assert.equal(again.until, pass.until)
+  assert.equal(hasWaited(again, pausing, later(712)), false)
+  assert.equal(hasWaited(again, pausing, later(720)), true)
+
+  // Yesterday's wait and count don't carry over.
+  const tomorrow = new Date(2026, 10, 19, 9, 0)
+  assert.equal(hasWaited(again, pausing, tomorrow), false)
+  assert.deepEqual(beginWait(again, pausing, tomorrow), { day: '2026-11-19', count: 0, until: pass.until, waitFrom: tomorrow.getTime() })
+})
+
+test('a wait left behind expires: it can\'t be used hours later, and opening the pause again starts a fresh one', () => {
+  const pausing = { ...settings, blockStyle: 'pause', pauseSeconds: 10 }
+  const at = (h, m = 0, sec = 0) => new Date(2026, 10, 18, h, m, sec)
+  const morning = beginWait(null, pausing, at(9)) // the pause page was opened at 9:00 and closed
+  assert.equal(hasWaited(morning, pausing, at(15)), false) // a pass asked for at 15:00 gets no credit for it
+  const fresh = beginWait(morning, pausing, at(15))
+  assert.deepEqual(fresh, { day: '2026-11-18', count: 0, until: 0, waitFrom: at(15).getTime() })
+  assert.equal(hasWaited(fresh, pausing, at(15, 0, 5)), false)
+  assert.equal(hasWaited(fresh, pausing, at(15, 0, 10)), true)
+
+  // The edge: usable for the grace window after the wait is over, and not a moment longer.
+  const edge = new Date(at(9).getTime() + 10_000 + WAIT_GRACE_MS)
+  assert.equal(hasWaited(morning, pausing, edge), true)
+  assert.equal(hasWaited(morning, pausing, new Date(edge.getTime() + 1)), false)
+  // An expired wait keeps today's count, so the next wait is still the doubled one.
+  const counted = { day: '2026-11-18', count: 2, until: 0, waitFrom: at(9).getTime() }
+  assert.equal(beginWait(counted, pausing, at(15)).count, 2)
+})
+
+test('a second tab or a redraw can\'t push a live wait back, while it runs or once it is over', () => {
+  const pausing = { ...settings, blockStyle: 'pause', pauseSeconds: 10 }
+  const later = (seconds) => new Date(NOW.getTime() + seconds * 1000)
+  const waiting = beginWait(null, pausing, NOW)
+  for (const seconds of [0, 3, 9.5, 10, 60, 10 + WAIT_GRACE_MS / 1000]) assert.equal(beginWait(waiting, pausing, later(seconds)), waiting)
+  assert.equal(hasWaited(beginWait(waiting, pausing, later(9.5)), pausing, later(10)), true)
+  assert.notEqual(beginWait(waiting, pausing, later(11 + WAIT_GRACE_MS / 1000)), waiting) // only once it has expired
+})
+
+test('a wait begun before midnight still counts after it, and the pass is the new day\'s first', () => {
+  const pausing = { ...settings, blockStyle: 'pause', pauseSeconds: 5 }
+  const before = new Date(2026, 10, 18, 23, 59, 50)
+  const after = (sec) => new Date(2026, 10, 19, 0, 0, sec)
+  // Two passes taken already, so this wait is 20 seconds.
+  const waiting = beginWait({ day: '2026-11-18', count: 2, until: 0 }, pausing, before)
+  assert.equal(hasWaited(waiting, pausing, after(5)), false) // 15s in: still judged as a 20s wait, not the new day's 5s
+  assert.equal(hasWaited(waiting, pausing, after(15)), true) // 25s in
+  assert.equal(beginWait(waiting, pausing, after(5)), waiting) // midnight doesn't restart it either
+  const pass = takePass(waiting, pausing, after(15))
+  assert.deepEqual(pass, { day: '2026-11-19', count: 1, until: after(15).getTime() + pausing.passMinutes * 60_000 })
+  assert.equal(passesToday(pass, after(15)), 1)
 })
 
 test('done in Canvas or marked done by hand stops an item blocking', () => {
@@ -237,7 +318,10 @@ test('pause style: waiting out the pause opens the sites for a few minutes, and 
 
   assert.equal(takePass(pass, pausing, NOW).count, 2)
   assert.equal(takePass(null, pausing, NOW, 15).until, NOW.getTime() + 15 * 60_000) // a length picked on the pause screen
-  assert.equal(takePass(null, pausing, NOW, 999).until, NOW.getTime() + 30 * 60_000) // capped
+  assert.equal(takePass(null, pausing, NOW, 999).until, NOW.getTime() + PASS_MAX_MINUTES * 60_000) // capped at what the pause screen offers
+  assert.equal(takePass(null, pausing, NOW, 1).until, NOW.getTime() + PASS_MIN_MINUTES * 60_000)
+  assert.equal(passLength(undefined, { passMinutes: 30 }), 15) // a setting outside the range is pulled in too
+  assert.equal(passLength('nonsense', pausing), 5)
 
   // The wait doubles each time it's been waited out today, up to five minutes, and starts over the next day.
   const waits = [0, 1, 2, 3, 5, 9].map((count) => pauseWait(pausing, { day: '2026-11-18', count, until: 0 }, NOW))

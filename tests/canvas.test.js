@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CanvasError, canvasClient, isTest, nextPage, normalizeBaseUrl, normalizeItem, parseCanvasJson } from '../src/lib/canvas.js'
+import { CanvasError, canvasClient, isTest, nextPage, normalizeBaseUrl, normalizeItem, parseCanvasJson, pickEnrollment, schemeRows } from '../src/lib/canvas.js'
+import { letterFor, normalizeScheme } from '../src/lib/grades.js'
 
 const BASE = 'https://school.instructure.com'
 
@@ -75,7 +76,7 @@ test('reads the profile using the browser session, with no token', async () => {
 
 test('explains what went wrong', async () => {
   const loggedOut = canvasClient(BASE, { fetch: fakeFetch({ '/api/v1/users/self': { status: 401, body: {} } }) })
-  await assert.rejects(loggedOut.profile(), (e) => e.kind === 'login' && /not logged in/.test(e.message))
+  await assert.rejects(loggedOut.profile(), (e) => e.kind === 'login' && /couldn't read Canvas at .+\. Check the address is right, and that you're logged in/.test(e.message))
   const notCanvas = canvasClient(BASE, { fetch: fakeFetch({ '/api/v1/users/self': { body: '<html>hi</html>' } }) })
   await assert.rejects(notCanvas.profile(), (e) => e.kind === 'address')
   const offline = canvasClient(BASE, { fetch: async () => { throw new TypeError('failed') } })
@@ -110,9 +111,144 @@ test('reads active courses with grades and falls back to [] on error', async () 
   })
   const courses = await canvasClient(BASE, { fetch }).courses()
   assert.deepEqual(courses, [
-    { id: 1, name: 'AP Biology', courseCode: 'BIO-401', score: 92.4, grade: 'A-' },
-    { id: 2, name: 'Homeroom', courseCode: 'HR', score: null, grade: null },
+    { id: 1, name: 'AP Biology', courseCode: 'BIO-401', score: 92.4, grade: 'A-', gradingPeriodId: null, hideTotals: false },
+    { id: 2, name: 'Homeroom', courseCode: 'HR', score: null, grade: null, gradingPeriodId: null, hideTotals: false },
   ])
   const broken = canvasClient(BASE, { fetch: fakeFetch({}) })
   assert.deepEqual(await broken.courses(), [])
+})
+
+test('real Canvas quirks: auto-zeroed missing work, a student’s own due date, and letter cutoffs sent as pairs', () => {
+  const raw = { plannable_type: 'assignment', plannable_id: 9, plannable: { title: 'Lab', due_at: '2026-03-01T10:00:00Z' }, html_url: '/courses/1/assignments/9' }
+  // Canvas marks a late-policy zero as graded; it is still missing, not done.
+  assert.equal(normalizeItem({ ...raw, submissions: { graded: true, missing: true } }, BASE).status, 'missing')
+  assert.equal(normalizeItem({ ...raw, submissions: { graded: true } }, BASE).status, 'done')
+  // A section or personal extension shows up as plannable_date.
+  assert.equal(normalizeItem({ ...raw, plannable_date: '2026-03-03T10:00:00Z' }, BASE).dueAt, '2026-03-03T10:00:00Z')
+  assert.equal(normalizeItem(raw, BASE).dueAt, '2026-03-01T10:00:00Z')
+  // A class where 80 is an A.
+  const scheme = normalizeScheme(schemeRows([['A', 0.8], ['B', 0.7], ['C', 0.6], ['F', 0]]))
+  assert.equal(letterFor(81, scheme), 'A')
+  assert.equal(schemeRows(null), null)
+  assert.deepEqual(schemeRows([{ name: 'A', value: 0.9 }]), [{ name: 'A', value: 0.9 }])
+})
+
+test('shows the current grading period’s grade, like Canvas does, and asks for only that period’s work', async () => {
+  const fetch = fakeFetch({
+    '/api/v1/courses?': {
+      body: [
+        {
+          id: 1,
+          name: 'AP Biology',
+          enrollments: [
+            {
+              type: 'student',
+              enrollment_state: 'active',
+              computed_current_score: 71,
+              computed_current_grade: 'C-',
+              current_grading_period_id: 44,
+              current_period_computed_current_score: 93.5,
+              current_period_computed_current_grade: 'A',
+            },
+          ],
+        },
+        // Between grading periods: Canvas names no current period, so the whole-course grade stands.
+        { id: 2, name: 'Art', enrollments: [{ type: 'student', computed_current_score: 88, computed_current_grade: 'B+', current_grading_period_id: null, current_period_computed_current_score: null }] },
+      ],
+    },
+    '/api/v1/courses/1/assignment_groups': { body: [] },
+    '/api/v1/courses/1': { body: { id: 1 } },
+  })
+  const client = canvasClient(BASE, { fetch })
+  const courses = await client.courses()
+  assert.match(fetch.calls[0].url, /include\[\]=total_scores&include\[\]=current_grading_period_scores/)
+  assert.deepEqual(courses.map((c) => [c.score, c.grade, c.gradingPeriodId]), [[93.5, 'A', 44], [88, 'B+', null]])
+
+  await client.grades(1, { gradingPeriodId: courses[0].gradingPeriodId })
+  assert.match(fetch.calls[1].url, /assignment_groups\?.*&grading_period_id=44&scope_assignments_to_student=true/)
+  await client.grades(1)
+  assert.doesNotMatch(fetch.calls[3].url, /grading_period_id/)
+  await client.grades(1, { gradingPeriodId: '44&x=1' }) // only a plain id is ever put in the address
+  assert.doesNotMatch(fetch.calls[5].url, /grading_period_id/)
+})
+
+test('flags classes where the school hides totals from students', async () => {
+  const fetch = fakeFetch({
+    '/api/v1/courses?': { body: [{ id: 1, name: 'Band', hide_final_grades: true, enrollments: [{ type: 'student' }] }, { id: 2, name: 'Art', hide_final_grades: false }] },
+    '/api/v1/courses/1/assignment_groups': { body: [] },
+    '/api/v1/courses/1': { body: { id: 1, hide_final_grades: true } },
+    '/api/v1/courses/2/assignment_groups': { body: [] },
+    '/api/v1/courses/2': { body: { id: 2, hide_final_grades: false } },
+  })
+  const client = canvasClient(BASE, { fetch })
+  assert.deepEqual((await client.courses()).map((c) => c.hideTotals), [true, false])
+  assert.equal((await client.grades(1)).hideTotals, true)
+  assert.equal((await client.grades(2)).hideTotals, false)
+})
+
+test('a logged-out session is reported from the course list; other problems still mean no courses', async () => {
+  const loggedOut = canvasClient(BASE, { fetch: fakeFetch({ '/api/v1/courses': { status: 401, body: {} } }) })
+  await assert.rejects(loggedOut.courses(), (e) => e instanceof CanvasError && e.kind === 'login')
+  const failing = canvasClient(BASE, { fetch: fakeFetch({ '/api/v1/courses': { status: 500, body: {} } }) })
+  assert.deepEqual(await failing.courses(), [])
+  const offline = canvasClient(BASE, { fetch: async () => { throw new TypeError('failed') } })
+  assert.deepEqual(await offline.courses(), [])
+})
+
+test('says Canvas is busy when it throttles, and that a class won’t share grades when it refuses', async () => {
+  const busy = (e) => e.kind === 'busy' && e.message === 'Canvas is busy right now. Homework Lock will try again in a few minutes.'
+  for (const status of [403, 429]) {
+    const throttled = fakeFetch({ '/api/v1/': { status, body: `${status} Forbidden (Rate Limit Exceeded)\n` } })
+    await assert.rejects(canvasClient(BASE, { fetch: throttled }).items(), busy)
+    await assert.rejects(canvasClient(BASE, { fetch: throttled }).grades(5), busy)
+    await assert.rejects(canvasClient(BASE, { fetch: throttled }).profile(), busy)
+  }
+  const refused = (e) => e.kind === 'unavailable' && e.message === "Canvas won't share this class's grades."
+  const forbidden = fakeFetch({ '/api/v1/courses/5/assignment_groups': { status: 403, body: { status: 'unauthorized' } } })
+  await assert.rejects(canvasClient(BASE, { fetch: forbidden }).grades(5), refused)
+  await assert.rejects(canvasClient(BASE, { fetch: fakeFetch({}) }).grades(5), refused) // 404
+  // Elsewhere a plain 403 or 404 keeps its old meaning.
+  await assert.rejects(canvasClient(BASE, { fetch: fakeFetch({ '/api/v1/users/self': { status: 403, body: {} } }) }).profile(), (e) => e.kind === 'server')
+  await assert.rejects(canvasClient(BASE, { fetch: fakeFetch({}) }).profile(), (e) => e.kind === 'address')
+})
+
+test('keeps discussion checkpoints, labelled by which step they are', () => {
+  const checkpoint = (id, tag) => ({
+    plannable_type: 'sub_assignment',
+    plannable_id: id,
+    context_name: 'AP US History',
+    plannable_date: '2026-03-05T04:59:00Z',
+    html_url: '/courses/7/assignments/90',
+    submissions: { submitted: false, missing: false },
+    plannable: { id, title: 'Reconstruction debate', due_at: '2026-03-04T04:59:00Z', points_possible: 5, sub_assignment_tag: tag },
+  })
+  const post = normalizeItem(checkpoint(91, 'reply_to_topic'), BASE)
+  assert.deepEqual(post, {
+    id: 'sub_assignment-91',
+    title: 'Reconstruction debate',
+    type: 'sub_assignment',
+    typeLabel: 'Discussion post',
+    isTest: false,
+    course: 'AP US History',
+    dueAt: '2026-03-05T04:59:00Z',
+    points: 5,
+    url: `${BASE}/courses/7/assignments/90`,
+    status: 'todo',
+  })
+  assert.equal(normalizeItem(checkpoint(92, 'reply_to_entry'), BASE).typeLabel, 'Discussion replies')
+  assert.equal(normalizeItem(checkpoint(93, undefined), BASE).typeLabel, 'Discussion')
+})
+
+test('with several enrollments in one class, uses the active student one that has a score', async () => {
+  const student = (state, score) => ({ type: 'student', enrollment_state: state, ...(score == null ? {} : { computed_current_score: score, computed_current_grade: 'B' }) })
+  assert.equal(pickEnrollment([student('active'), student('active', 85)]).computed_current_score, 85)
+  assert.equal(pickEnrollment([student('completed', 60), student('active', 85)]).computed_current_score, 85)
+  assert.equal(pickEnrollment([{ type: 'teacher', enrollment_state: 'active' }, student('active')]).type, 'student')
+  assert.equal(pickEnrollment([student('completed', 60), student('active')]).computed_current_score, 60)
+  assert.equal(pickEnrollment([{ type: 'observer' }]).type, 'observer')
+  assert.equal(pickEnrollment(undefined), null)
+
+  const fetch = fakeFetch({ '/api/v1/courses': { body: [{ id: 1, name: 'Chemistry', enrollments: [student('active'), student('active', 85)] }] } })
+  const [course] = await canvasClient(BASE, { fetch }).courses()
+  assert.deepEqual([course.score, course.grade], [85, 'B'])
 })
