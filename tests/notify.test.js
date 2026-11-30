@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { withDefaults } from '../src/lib/lock.js'
-import { dueReminders, freshNotices, pruneSent, openSummary } from '../src/lib/notify.js'
+import { addToInbox, dueReminders, freshNotices, inboxView, pruneSent, openSummary } from '../src/lib/notify.js'
 
 const NOW = new Date(2026, 10, 18, 15, 0)
 const inHours = (h) => new Date(NOW.getTime() + h * 3_600_000).toISOString()
@@ -84,4 +84,41 @@ test('opening Chrome summarises what is late or due in the next two days, unless
   assert.equal(openSummary({ items: [items[3]], settings: on, manualDone: {}, now }), null)
   assert.equal(openSummary({ items, settings: withDefaults({ notify: { onOpen: false } }), manualDone: {}, now }), null)
   assert.equal(openSummary({ items, settings: withDefaults({ notify: { enabled: false } }), manualDone: {}, now }), null)
+})
+
+test('the notification center keeps the newest notice per piece of work, and one summary', () => {
+  const first = addToInbox([], [{ key: 'a:24', kind: 'due', itemId: 'a', title: 't', message: 'm', url: 'u' }, { key: 'daily:1', kind: 'summary', title: 's', message: 'm', url: null }], NOW)
+  assert.deepEqual(first.map((e) => e.id), ['a:24', 'daily:1'])
+  const later = new Date(NOW.getTime() + 3_600_000)
+  const second = addToInbox(first, [{ key: 'a:2', kind: 'due', itemId: 'a', title: 't', message: 'm', url: 'u' }, { key: 'open', kind: 'summary', title: 's2', message: 'm' }], later)
+  assert.deepEqual(second.map((e) => e.id), ['a:2', 'open'])
+  // Two weeks on, the old ones have gone.
+  const muchLater = new Date(NOW.getTime() + 15 * 86_400_000)
+  assert.deepEqual(addToInbox(second, [{ key: 'b:24', itemId: 'b', title: 't', message: 'm' }], muchLater).map((e) => e.id), ['b:24'])
+})
+
+test('the notification center follows the work: fresh wording, gone once done or removed', () => {
+  const inbox = addToInbox([], [
+    { key: 'a:24', kind: 'due', itemId: 'a', title: 'old', message: 'old' },
+    { key: 'new:b', kind: 'new', itemId: 'b', title: 'old', message: 'old' },
+    { key: 'c:24', kind: 'due', itemId: 'c', title: 'old', message: 'old' },
+    { key: 'gone:24', kind: 'due', itemId: 'gone', title: 'old', message: 'old' },
+    { key: 'open', kind: 'summary', title: '3 things due soon', message: 'A, B, C' },
+  ], NOW)
+  const items = [item('a', inHours(3)), item('b', inHours(-2), { url: null }), item('c', inHours(5)), item('d', inHours(100))]
+  const shown = inboxView(inbox, items, { c: '2026-11-18' }, NOW)
+  assert.deepEqual(shown.map((n) => n.id), ['a:24', 'new:b', 'open'])
+  assert.equal(shown[0].title, 'Item a')
+  assert.equal(shown[0].detail, 'Due in 3 hours · Bio')
+  assert.equal(shown[0].canTick, false)
+  assert.equal(shown[1].detail, 'New · Late · Bio')
+  assert.equal(shown[1].late, true)
+  assert.equal(shown[1].canTick, true) // nothing to open, so it can be ticked from here
+  assert.equal(shown[2].detail, 'A, B, C')
+})
+
+test('a reminder three days out names the day, not "tomorrow"', () => {
+  const s = withDefaults({ notify: { dailyAt: null, hoursBefore: [72] } })
+  const [reminder] = run([item('a', inHours(60))], {}, s)
+  assert.match(reminder.title, /^Due Saturday at /)
 })

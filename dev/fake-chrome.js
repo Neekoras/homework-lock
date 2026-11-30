@@ -4,6 +4,9 @@
 
 import { dayKey, recordFocusHistory, startFocus, takeBreak, withDefaults } from '../src/lib/lock.js'
 import { viewOf } from '../src/lib/store.js'
+import { normalizeGroups } from '../src/lib/canvas.js'
+import { normalizeScheme } from '../src/lib/grades.js'
+import { sampleFor } from './sample-grades.js'
 
 const now = Date.now()
 const due = (hours) => new Date(now + hours * 3_600_000).toISOString()
@@ -44,6 +47,15 @@ const state = {
           [dayKey(new Date())]: { sessions: 2, minutes: 50 },
         },
   fresh: mode === 'empty' ? {} : { a4: { kind: 'new', at: now }, t1: { kind: 'moved', at: now } },
+  inbox:
+    mode === 'empty'
+      ? []
+      : [
+          { id: 'q1:24', kind: 'due', itemId: 'q1', title: '', message: '', url: null, at: now },
+          { id: 'a3:24', kind: 'due', itemId: 'a3', title: '', message: '', url: null, at: now },
+          { id: 'new:a4', kind: 'new', itemId: 'a4', title: '', message: '', url: null, at: now },
+          { id: 'open', kind: 'summary', itemId: null, title: '4 things due soon, 1 late', message: 'Cell respiration lab report, Quiz 3, DBQ, and 1 more', url: null, at: now },
+        ],
   courses:
     mode === 'empty'
       ? []
@@ -104,6 +116,10 @@ export async function send(type, payload = {}) {
       state.manualDone[payload.id] = dayKey(new Date())
       state.doneAt = { ...state.doneAt, [payload.id]: Date.now() }
     } else delete state.manualDone[payload.id]
+  } else if (type === 'dismiss-notice') {
+    state.inbox = state.inbox.filter((entry) => entry.id !== payload.id)
+  } else if (type === 'clear-notices') {
+    state.inbox = []
   } else if (type === 'save-settings') {
     state.settings = withDefaults(payload.settings)
   } else if (type === 'toggle-mute-course') {
@@ -161,6 +177,11 @@ export async function send(type, payload = {}) {
   } else if (type === 'refresh') {
     state.fetchedAt = Date.now()
   }
+  if (type === 'course-grades') {
+    const sample = sampleFor(payload.id)
+    return { grades: { groups: normalizeGroups(sample.groups), weighted: Boolean(sample.course.apply_assignment_group_weights), scheme: normalizeScheme(sample.course.grading_scheme), at: Date.now() } }
+  }
+  if (type === 'save-grade-prefs') state.gradePrefs = { ...state.gradePrefs, [payload.course]: { ...state.gradePrefs?.[payload.course], ...payload.patch } }
   if (type === 'test-notification') return { ...viewOf(state), notifyTest: { ok: true, level: 'granted' } }
   if (type !== 'get-state') queueMicrotask(changed)
   return viewOf(state)

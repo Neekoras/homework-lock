@@ -4,6 +4,7 @@
 //
 //   npm run mock-canvas        then connect the extension to http://localhost:9009
 import { createServer } from 'node:http'
+import { sampleFor } from './sample-grades.js'
 
 const PORT = Number(process.env.PORT ?? 9009)
 const hours = (h) => new Date(Date.now() + h * 3_600_000).toISOString()
@@ -55,6 +56,8 @@ export async function startMockCanvas(port = PORT) {
         ])
       }
       if (url.pathname === '/api/v1/planner/items') return json(200, ITEMS)
+      const course = url.pathname.match(/^\/api\/v1\/courses\/(\d+)(\/assignment_groups)?$/)
+      if (course) return json(200, course[2] ? sampleFor(course[1]).groups : { id: Number(course[1]), ...sampleFor(course[1]).course })
       return json(404, {})
     }
     // Any other page stands in for "a distracting site" in tests.

@@ -19,7 +19,7 @@ import {
   rollTask,
   takePass,
   withDefaults, blockedPageUrl } from './lib/lock.js'
-import { dueReminders, freshNotices, pruneSent, openSummary } from './lib/notify.js'
+import { addToInbox, dueReminders, freshNotices, pruneSent, openSummary } from './lib/notify.js'
 import { readAll, siteOrigins, viewOf, write } from './lib/store.js'
 
 const REFRESH_MINUTES = 15
@@ -40,7 +40,9 @@ chrome.runtime.onStartup.addListener(async () => {
   const state = await readAll()
   if (!state.canvas) return
   const summary = openSummary({ items: activeItems(current([...state.items, ...state.customTasks], new Date()), state.settings), settings: state.settings, manualDone: state.manualDone, now: new Date() })
-  if (summary) notify(`open:${Date.now()}`, summary.title, summary.message)
+  if (!summary) return
+  notify(`open:${Date.now()}`, summary.title, summary.message)
+  await write({ inbox: addToInbox(state.inbox, [{ key: 'open', kind: 'summary', ...summary }], new Date()) })
 })
 
 async function pullSyncedSettingsIfUnset() {
@@ -118,11 +120,12 @@ async function refresh() {
     const fresh = pruneFresh(state.fresh, items, now)
     for (const event of events) fresh[event.id] = { kind: event.kind, at: now.getTime(), ...(event.from !== undefined ? { from: event.from } : {}) }
     const notifUrls = { ...(state.notifUrls ?? {}) }
-    for (const notice of freshNotices(events, items, state.settings)) {
+    const notices = freshNotices(events, items, state.settings)
+    for (const notice of notices) {
       notifUrls[notice.key] = notice.url
       notify(notice.key, notice.title, notice.message)
     }
-    await write({ items, courses, known, fresh, notifUrls, fetchedAt: Date.now(), lastError: null })
+    await write({ items, courses, known, fresh, notifUrls, inbox: addToInbox(state.inbox, notices, now), fetchedAt: Date.now(), lastError: null })
   } catch (error) {
     const known = error instanceof CanvasError
     await write({ lastError: { message: known ? error.message : 'Something went wrong reading Canvas.', kind: known ? error.kind : 'server' } })
@@ -197,7 +200,7 @@ async function sendReminders(state, allItems, now) {
     notifUrls[reminder.key] = reminder.url
     notify(reminder.key, reminder.title, reminder.message)
   }
-  await write({ sent, notifUrls })
+  await write({ sent, notifUrls, inbox: addToInbox(state.inbox, reminders, now) })
 }
 
 /** Show a notification. Where a click on it goes is recorded by the caller, in `notifUrls`. */
@@ -242,7 +245,7 @@ const handlers = {
   },
 
   async disconnect() {
-    await chrome.storage.local.remove(['canvas', 'items', 'courses', 'fetchedAt', 'lastError', 'sent', 'notifUrls', 'known', 'fresh', 'estimates'])
+    await chrome.storage.local.remove(['canvas', 'items', 'courses', 'fetchedAt', 'lastError', 'sent', 'notifUrls', 'known', 'fresh', 'estimates', 'inbox', 'gradeData'])
     await apply()
     return viewOf(await readAll())
   },
@@ -401,6 +404,36 @@ const handlers = {
   /** The student has seen what was posted: clear the "New" marks. */
   async 'clear-fresh'() {
     await write({ fresh: {} })
+    return viewOf(await readAll())
+  },
+
+  /** One course's categories and scores, for the Grades tab. Kept for ten minutes so flicking between courses is instant. */
+  async 'course-grades'({ id, force }) {
+    const { canvas, gradeData = {} } = await chrome.storage.local.get(['canvas', 'gradeData'])
+    if (!canvas) return { error: 'Connect Canvas first.' }
+    const kept = gradeData[id]
+    if (kept && !force && Date.now() - kept.at < 10 * 60_000) return { grades: kept }
+    const data = { ...(await canvasClient(canvas.baseUrl, { token: canvas.token }).grades(id)), at: Date.now() }
+    await chrome.storage.local.set({ gradeData: { ...gradeData, [id]: data } })
+    return { grades: data }
+  },
+
+  /** Levels, credits, what-ifs and targets the student set on the Grades tab. */
+  async 'save-grade-prefs'({ course, patch }) {
+    const { gradePrefs = {} } = await chrome.storage.local.get('gradePrefs')
+    await write({ gradePrefs: { ...gradePrefs, [course]: { ...gradePrefs[course], ...patch } } })
+    return viewOf(await readAll())
+  },
+
+  /** Take one notification out of the notification center, or all of them. */
+  async 'dismiss-notice'({ id }) {
+    const { inbox = [] } = await chrome.storage.local.get('inbox')
+    await write({ inbox: inbox.filter((entry) => entry.id !== id) })
+    return viewOf(await readAll())
+  },
+
+  async 'clear-notices'() {
+    await write({ inbox: [] })
     return viewOf(await readAll())
   },
 
