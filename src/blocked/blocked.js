@@ -4,6 +4,7 @@ import { pickQuote } from './quotes.js'
 import { applyTheme, el, minutesLabel, rankedList, slowButton, startTicker, timeLeft, workList } from '../lib/render.js'
 
 const app = document.getElementById('app')
+let firstDraw = true // the entrance plays once, when the page opens
 // Only ever a bare domain: this value came from the page address, so it is validated before use.
 const site = cleanSite(new URLSearchParams(location.search).get('site')) ?? 'this site'
 // The exact page that was being opened (a video, a post), carried after the "#" and checked before use.
@@ -36,6 +37,8 @@ async function render(view) {
   view ??= await send('get-state')
   applyTheme(view.settings)
   latestSound = view.settings?.focusSound !== false
+  app.classList.toggle('enter-soft', firstDraw)
+  firstDraw = false
   app.replaceChildren()
   const toggle = async (item, done) => render(await send('mark-done', { id: item.id, done }))
   const setEstimate = async (item, minutes) => render(await send('set-estimate', { id: item.id, minutes }))

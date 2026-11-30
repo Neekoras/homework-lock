@@ -53,6 +53,8 @@ export async function startMockCanvas(port = PORT) {
           { id: 16, name: 'Sophomores', course_code: 'SOPH', enrollments: [{ type: 'student' }] },
           { id: 15, name: 'Beginning Band', course_code: 'MUS-101', enrollments: [{ type: 'student' }] },
           { id: 14, name: 'Precalculus', course_code: 'MATH-305', enrollments: [{ type: 'student', computed_current_score: 84.1, computed_current_grade: 'B' }] },
+          // A class whose teacher counts an 80 as an A, with no cutoffs shared.
+          { id: 18, name: 'Physics', course_code: 'PHYS-201', enrollments: [{ type: 'student', computed_current_score: 81, computed_current_grade: 'A' }] },
         ])
       }
       if (url.pathname === '/api/v1/planner/items') return json(200, ITEMS)

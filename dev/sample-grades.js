@@ -16,7 +16,7 @@ export const WEIGHTED_COURSE = {
   groups: [
     { id: 1, name: 'Tests', group_weight: 50, rules: {}, assignments: [a(101, 'Unit 1 test', 100, 88, { mean: 79 }), a(102, 'Unit 2 test', 100, 93, { mean: 81 }), a(103, 'Final exam', 200, null, { due: soon(12) })] },
     { id: 2, name: 'Labs', group_weight: 30, rules: {}, assignments: [a(201, 'Enzyme lab', 30, 28), a(202, 'Cell respiration lab report', 30, 0, { sub: { missing: true } }), a(203, 'Photosynthesis lab', 30, null, { due: soon(5) })] },
-    { id: 3, name: 'Homework', group_weight: 20, rules: { drop_lowest: 1 }, assignments: [a(301, 'Reading notes: Chapter 7', 10, 10), a(302, 'Reading notes: Chapter 8', 10, 4), a(303, 'Reading notes: Chapter 9', 10, 9), a(304, 'Reading notes: Chapter 10', 10, null, { due: soon(3) })] },
+    { id: 3, name: 'Homework', group_weight: 20, rules: { drop_lowest: 1 }, assignments: [a(301, 'Reading notes: Chapter 7', 10, 10), a(302, 'Reading notes: Chapter 8', 10, 4), a(303, 'Reading notes: Chapter 9', 10, 9), a(304, 'Reading notes: Chapter 10', 10, null, { due: soon(3) }), a(305, 'Summer reading check', 10, null, { due: soon(-90) })] },
   ],
 }
 

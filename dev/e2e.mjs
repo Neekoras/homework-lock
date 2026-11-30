@@ -356,16 +356,27 @@ try {
   await step('the Grades tab shows GPA, the grade worked out from Canvas, and what a target needs', async () => {
     await dash.getByRole('tab', { name: 'Grades' }).click()
     const gpa = dash.getByRole('region', { name: 'GPA' })
-    // A- (AP), A, B+ (AP), B: 3.7 + 4 + 3.3 + 3 over 4, and a point more for each AP class.
-    await gpa.getByText('3.50', { exact: true }).waitFor()
+    // A- (AP), A, B+ (AP), B, and Physics, where Canvas says an 81 is an A: 3.7 + 4 + 3.3 + 3 + 4 over 5,
+    // and a point more for each AP class.
+    await gpa.getByText('3.60', { exact: true }).waitFor()
     await gpa.getByText('4.00', { exact: true }).waitFor()
     const card = dash.getByRole('region', { name: 'Class grade' })
     await card.getByLabel('Class').selectOption({ label: 'AP Biology' })
-    await card.getByText('78.3%', { exact: true }).waitFor() // tests 90.5 x 50, labs 46.7 x 30, homework 95 x 20
-    await card.getByText(/^Canvas shows 92\.4%/).waitFor()
+    // Canvas's own grade leads; the visible scores add up to less (tests 90.5 x 50, labs 46.7 x 30, homework 95 x 20).
+    await card.getByText('92.4%', { exact: true }).waitFor()
+    await card.getByText('A-', { exact: true }).waitFor()
+    await card.getByText(/^The scores you can see add up to 78\.3%/).waitFor()
     await card.getByRole('button', { name: 'B', exact: true }).click()
     await card.getByRole('status').filter({ hasText: 'B (80%)' }).first().waitFor()
     await card.getByRole('list', { name: 'What each piece of work needs' }).getByText('Final exam').waitFor()
+    // Old work that was never graded starts left out; anything can be unticked or ticked back.
+    const needList = card.getByRole('list', { name: 'What each piece of work needs' })
+    assert.equal(await needList.getByLabel('Count Summer reading check').isChecked(), false)
+    await needList.getByLabel('Count Photosynthesis lab').uncheck()
+    await needList.locator('li.is-out').filter({ hasText: 'Photosynthesis lab' }).getByText('Left out').waitFor()
+    assert.equal((await state()).gradePrefs['AP Biology'].left[203], false)
+    await needList.getByLabel('Count Photosynthesis lab').check()
+    await needList.locator('li:not(.is-out)').filter({ hasText: 'Photosynthesis lab' }).waitFor()
     await card.getByLabel('One piece of work').selectOption({ label: 'Final exam' })
     await card.getByText(/^You need [\d.]+% \([\d.]+\/200\) on Final exam\./).waitFor()
     assert.equal((await state()).gradePrefs['AP Biology'].target, 'B')
@@ -374,12 +385,20 @@ try {
     await dash.screenshot({ path: path.join(shots, '5e-grades.png'), fullPage: true })
     // A what-if grade moves the GPA, and can be put back.
     await gpa.getByLabel('What if Precalculus were').selectOption('A')
-    await gpa.getByText('3.75', { exact: true }).waitFor()
+    await gpa.getByText('3.80', { exact: true }).waitFor()
     await gpa.getByRole('button', { name: 'Back to real grades' }).click()
-    await gpa.getByText('3.50', { exact: true }).waitFor()
+    await gpa.getByText('3.60', { exact: true }).waitFor()
     // A course graded on points.
     await card.getByLabel('Class').selectOption({ label: 'Intro to Machine Learning' })
-    await card.getByText('84%', { exact: true }).waitFor()
+    await card.getByText('96.2%', { exact: true }).waitFor()
+    await card.getByText(/^The scores you can see add up to 84%/).waitFor()
+    // A class with its own letters: Canvas's A stands, and no letter cutoffs are guessed.
+    await card.getByLabel('Class').selectOption({ label: 'Physics' })
+    await card.getByText('81%', { exact: true }).waitFor()
+    await card.locator('.gr-letter').getByText('A', { exact: true }).waitFor()
+    await card.getByText(/has its own letter scale/).waitFor()
+    assert.equal(await card.locator('.gr-chip').count(), 0)
+    await dash.screenshot({ path: path.join(shots, '5f-own-scale.png'), fullPage: true })
     await dash.getByRole('tab', { name: 'To do' }).click()
   })
 

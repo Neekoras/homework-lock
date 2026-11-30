@@ -3,6 +3,7 @@ import { applyTheme, doneList, el, firstName, focusControl, minutesLabel, ranked
 import { siteOrigins } from '../lib/store.js'
 
 const app = document.getElementById('app')
+let firstDraw = true // the entrance plays once, when the page opens
 let showQuickAdd = false
 let showDone = false
 let latestSound = true
@@ -44,6 +45,8 @@ async function render(view) {
   const active = document.activeElement
   if (active && app.contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && active.type !== 'checkbox' && showQuickAdd) return
 
+  app.classList.toggle('enter-soft', firstDraw)
+  firstDraw = false
   app.replaceChildren()
 
   if (!view.connected) {

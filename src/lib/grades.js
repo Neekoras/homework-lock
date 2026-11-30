@@ -105,6 +105,14 @@ export function gpa(courses, prefs = {}) {
 const isGraded = (a) => !a.excused && a.graded && a.score != null
 /** Not scored yet, and worth something. */
 export const isRemaining = (a) => !a.excused && !isGraded(a) && (a.points ?? 0) > 0
+/** Ungraded work due this long ago is probably never getting a grade. */
+export const STALE_DAYS = 30
+export const isStale = (a, now) => isRemaining(a) && Boolean(a.dueAt) && Date.parse(a.dueAt) < now - STALE_DAYS * 86_400_000
+/**
+ * Which ungraded work the prediction counts: the student's own ticks ({ [assignmentId]: boolean }),
+ * and otherwise everything except old work that was never graded.
+ */
+export const countsToward = (picks, now) => (a) => picks?.[a.id] ?? !isStale(a, now)
 /** Scored as a zero only because it's missing: a teacher can still change that. */
 const isMissingZero = (a) => isGraded(a) && a.missing && a.score === 0 && (a.points ?? 0) > 0
 
@@ -154,10 +162,14 @@ function groupScore(group) {
  * The grade so far, and each category with its score and what's left in it.
  * In a weighted course, Canvas divides by the weights of the categories that have grades,
  * not by 100, which is why a grade can look odd early in a term.
- * @returns {{ percent: number|null, weighted: boolean, groups: object[], remaining: number }}
+ * `counts` says which ungraded work is still to come; the rest is `skipped` and left out of every answer.
+ * @returns {{ percent: number|null, weighted: boolean, groups: object[], remaining: number, skipped: number }}
  */
-export function calculateGrade(groups, weighted) {
-  const results = (groups ?? []).map((group) => ({ ...group, ...groupScore(group), remaining: (group.assignments ?? []).filter(isRemaining) }))
+export function calculateGrade(groups, weighted, counts = () => true) {
+  const results = (groups ?? []).map((group) => {
+    const ungraded = (group.assignments ?? []).filter(isRemaining)
+    return { ...group, ...groupScore(group), remaining: ungraded.filter((a) => counts(a)), skipped: ungraded.filter((a) => !counts(a)) }
+  })
   let percent = null
   if (weighted) {
     const withData = results.filter((g) => g.percent !== null)
@@ -168,7 +180,7 @@ export function calculateGrade(groups, weighted) {
     const possible = results.reduce((s, g) => s + g.possible, 0)
     if (possible > 0) percent = (earned / possible) * 100
   }
-  return { percent, weighted: Boolean(weighted), groups: results, remaining: results.reduce((s, g) => s + g.remaining.length, 0) }
+  return { percent, weighted: Boolean(weighted), groups: results, remaining: results.reduce((s, g) => s + g.remaining.length, 0), skipped: results.reduce((s, g) => s + g.skipped.length, 0) }
 }
 
 // ---- working backwards from a target ----------------------------------------------
@@ -224,7 +236,7 @@ export function solveTarget(grade, target) {
 
 /** Work the single-assignment question can be asked about: what's left, plus missing work scored as zero. */
 export function soloChoices(grade) {
-  return grade.groups.flatMap((group) => (group.assignments ?? []).filter((a) => isRemaining(a) || isMissingZero(a)).map((a) => ({ id: a.id, name: a.name, group: group.name, points: a.points })))
+  return grade.groups.flatMap((group) => (group.assignments ?? []).filter((a) => group.remaining.includes(a) || isMissingZero(a)).map((a) => ({ id: a.id, name: a.name, group: group.name, points: a.points })))
 }
 
 /**
@@ -235,7 +247,7 @@ export function soloChoices(grade) {
 export function solveOne(grade, target, assignmentId) {
   const goal = target / 100
   const id = String(assignmentId)
-  const group = grade.groups.find((g) => (g.assignments ?? []).some((a) => String(a.id) === id && (isRemaining(a) || isMissingZero(a))))
+  const group = grade.groups.find((g) => (g.assignments ?? []).some((a) => String(a.id) === id && (g.remaining.includes(a) || isMissingZero(a))))
   if (!group) return null
   const assignment = group.assignments.find((a) => String(a.id) === id)
   // A missing zero is already in the totals: take its points back out so it counts as unscored.
