@@ -23,9 +23,10 @@
   --hover: #f3f1ec;
   --ink: #18181b;
   --ink-2: #5a5a62;
-  --ink-3: #85858e;
+  --ink-3: #696972;
   --line: #e4e2dc;
   --line-strong: #cfccc4;
+  --control-border: #8d8a83; /* the edge of tick boxes and switches: 3:1 on the surface */
   --accent: #2454e8;
   --accent-hover: #1d44c2;
   --accent-soft: #eaf0fe;
@@ -54,9 +55,10 @@
     --hover: #202025;
     --ink: #f2f2f4;
     --ink-2: #a0a0ab;
-    --ink-3: #71717a;
+    --ink-3: #8a8a93;
     --line: #27272d;
     --line-strong: #3a3a44;
+    --control-border: #6b6b76;
     --accent: #5b8af7;
     --accent-hover: #749df9;
     --accent-soft: #1a2747;
@@ -79,9 +81,10 @@
   --hover: #202025;
   --ink: #f2f2f4;
   --ink-2: #a0a0ab;
-  --ink-3: #71717a;
+  --ink-3: #8a8a93;
   --line: #27272d;
   --line-strong: #3a3a44;
+  --control-border: #6b6b76;
   --accent: #5b8af7;
   --accent-hover: #749df9;
   --accent-soft: #1a2747;
@@ -382,10 +385,10 @@ select {
   appearance: none;
   display: grid;
   place-content: center;
-  width: 16px;
-  height: 16px;
-  margin: 2px 0 0;
-  border: 1.5px solid var(--line-strong);
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  border: 1.5px solid var(--control-border);
   border-radius: 5px;
   background: var(--surface);
   cursor: pointer;
@@ -398,8 +401,8 @@ select {
 
 .work input[type='checkbox']::after {
   content: '';
-  width: 8px;
-  height: 4.5px;
+  width: 9px;
+  height: 5px;
   border-left: 1.8px solid var(--accent-ink);
   border-bottom: 1.8px solid var(--accent-ink);
   transform: translateY(-1px) rotate(-45deg) scale(0);
@@ -692,8 +695,10 @@ select {
   margin: 0;
   border-radius: 999px;
   background: var(--line-strong);
+  /* The off track is too faint to see by itself, so it gets a real edge. */
+  box-shadow: inset 0 0 0 1.5px var(--control-border);
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .check input::after {
@@ -711,6 +716,7 @@ select {
 
 .check input:checked {
   background: var(--accent);
+  box-shadow: none;
 }
 
 .check input:checked::after {
@@ -884,6 +890,16 @@ select {
   border-radius: var(--radius);
   background: var(--sunken);
   border: 1px solid var(--line);
+  /* On a narrow page the bar scrolls sideways inside itself instead of pushing the page wide.
+     The pill is placed from each tab's offset, so it scrolls along with the tabs. */
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .tabs button {
@@ -895,6 +911,13 @@ select {
   font-weight: 500;
   color: var(--ink-2);
   cursor: pointer;
+  flex: none;
+  white-space: nowrap;
+}
+
+/* The bar clips what sticks out of it, so the focus ring is drawn inside the tab. */
+.tabs button:focus-visible {
+  outline-offset: -2px;
 }
 
 .tabs button:hover:not([aria-selected='true']) {
@@ -932,13 +955,13 @@ select {
 /* ---- urgency: green (plenty of time) to red (due now) ---- */
 
 :root {
-  --u0: #15803d;
+  --u0: #127e3c;
   --u0-soft: #e7f6ec;
   --u1: #4d7c0f;
   --u1-soft: #eff7dc;
-  --u2: #a16207;
+  --u2: #9e5f01;
   --u2-soft: #fcf3d3;
-  --u3: #c2410c;
+  --u3: #bf3e06;
   --u3-soft: #ffeadd;
   --u4: #c81e1e;
   --u4-soft: #fde8e8;
@@ -1057,6 +1080,7 @@ select {
   --hover: oklch(0.96 0.014 var(--ph));
   --line: oklch(0.905 0.018 var(--ph));
   --line-strong: oklch(0.835 0.024 var(--ph));
+  --control-border: oklch(0.63 0.024 var(--ph));
   --accent: oklch(0.52 var(--ac) var(--ah));
   --accent-hover: oklch(0.45 var(--ac) var(--ah));
   --accent-soft: oklch(0.95 0.035 var(--ah));
@@ -1071,6 +1095,7 @@ select {
     --hover: oklch(0.24 0.022 var(--ph));
     --line: oklch(0.285 0.024 var(--ph));
     --line-strong: oklch(0.38 0.03 var(--ph));
+    --control-border: oklch(0.53 0.03 var(--ph));
     --accent: oklch(0.76 calc(var(--ac) * 0.85) var(--ah));
     --accent-hover: oklch(0.82 calc(var(--ac) * 0.8) var(--ah));
     --accent-soft: oklch(0.3 0.06 var(--ah));
@@ -1085,6 +1110,7 @@ select {
   --hover: oklch(0.24 0.022 var(--ph));
   --line: oklch(0.285 0.024 var(--ph));
   --line-strong: oklch(0.38 0.03 var(--ph));
+  --control-border: oklch(0.53 0.03 var(--ph));
   --accent: oklch(0.76 calc(var(--ac) * 0.85) var(--ah));
   --accent-hover: oklch(0.82 calc(var(--ac) * 0.8) var(--ah));
   --accent-soft: oklch(0.3 0.06 var(--ah));

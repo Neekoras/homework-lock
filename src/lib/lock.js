@@ -135,6 +135,9 @@ export function recentFirst(items, doneAt) {
   return [...items].sort((a, b) => (doneAt?.[b.id] ?? 0) - (doneAt?.[a.id] ?? 0))
 }
 
+// Homework more than this many days late stops blocking. It stays on the lists; it just no longer locks the sites.
+export const OVERDUE_BLOCK_DAYS = 7
+
 export function blockingItems(items, settings, manualDone, now) {
   const limit =
     settings.window === '48h'
@@ -147,7 +150,10 @@ export function blockingItems(items, settings, manualDone, now) {
     if (!item.dueAt || isDone(item, manualDone, now)) return false
     if (item.isTest && !settings.includeTests) return false
     const due = new Date(item.dueAt).getTime()
-    if (due < now.getTime()) return settings.includeOverdue && !item.isTest // a test that has passed can't be done late
+    if (due < now.getTime()) {
+      if (item.isTest) return false // a test that has passed can't be done late
+      return settings.includeOverdue && now.getTime() - due <= OVERDUE_BLOCK_DAYS * 86_400_000
+    }
     return due <= limit
   })
 }
@@ -224,15 +230,60 @@ export function lockState({ items, settings, manualDone, breakState, focus, pass
   }
 }
 
-/** The student waited out the pause: open the sites for a few minutes, and count it. */
+// After the pause, the site opens for between this many minutes and this many.
+export const PASS_MIN_MINUTES = 5
+export const PASS_MAX_MINUTES = 15
+
+/** A pass length the student may have: what they picked (or the setting), kept within the allowed range. */
+export function passLength(minutes, settings) {
+  return Math.max(PASS_MIN_MINUTES, Math.min(PASS_MAX_MINUTES, Math.round(minutes) || settings.passMinutes))
+}
+
+/**
+ * The student waited out the pause: open the sites for a few minutes, and count it. The finished wait is forgotten.
+ * The pass belongs to the day it is taken on, so one taken just after midnight is the new day's first.
+ */
 export function takePass(pass, settings, now, minutes = settings.passMinutes) {
   const today = dayKey(now)
   const count = pass?.day === today ? pass.count : 0
-  const length = Math.max(1, Math.min(30, Math.round(minutes) || settings.passMinutes))
-  return { day: today, count: count + 1, until: now.getTime() + length * 60_000 }
+  return { day: today, count: count + 1, until: now.getTime() + passLength(minutes, settings) * 60_000 }
 }
 
 export const MAX_PAUSE_SECONDS = 300
+// A click can land a moment before the full wait by the background's clock; allow that much.
+export const WAIT_SLACK_MS = 1000
+// A finished wait can be used for this long. After that it has gone stale and has to be waited out again.
+export const WAIT_GRACE_MS = 2 * 60_000
+
+/** How long the wait that is running has to last, in ms: judged by the day and the count when it began. */
+const waitNeeded = (pass, settings) => pauseWait(settings, pass, new Date(pass.waitFrom)) * 1000
+
+/** Is there a wait that can still be used: begun, and not left so long ago that it has expired? */
+export function waitIsLive(pass, settings, now) {
+  if (!pass?.waitFrom) return false
+  const age = now.getTime() - pass.waitFrom
+  return age >= 0 && age <= waitNeeded(pass, settings) + WAIT_GRACE_MS
+}
+
+/**
+ * The pause screen has opened: note when, in `pass.waitFrom`, so the wait can be checked later.
+ * A wait that is still live is kept, so a second tab or a redraw can't push it back.
+ * One left behind (a page opened and closed hours ago) has expired, and a fresh one starts.
+ */
+export function beginWait(pass, settings, now) {
+  if (waitIsLive(pass, settings, now)) return pass
+  const today = dayKey(now)
+  return { day: today, count: pass?.day === today ? pass.count : 0, until: pass?.until ?? 0, waitFrom: now.getTime() }
+}
+
+/**
+ * Has the pause (the doubling wait) really been waited out since it began, and recently enough to count?
+ * A wait begun just before midnight still counts just after it: it is judged by the day it began on.
+ */
+export function hasWaited(pass, settings, now) {
+  if (!waitIsLive(pass, settings, now)) return false
+  return now.getTime() - pass.waitFrom >= waitNeeded(pass, settings) - WAIT_SLACK_MS
+}
 
 /** How long the next pause lasts: it doubles every time one has been waited out today, up to five minutes. */
 export function pauseWait(settings, pass, now) {

@@ -28,7 +28,7 @@ test('says nothing about finished or past-due work', () => {
 
 test('tests get a review reminder', () => {
   const [r] = run([item('q', inHours(1), { isTest: true })])
-  assert.match(r.title, /^Item q is in /)
+  assert.match(r.title, /^Item q starts in /)
   assert.match(r.message, /Time to review/)
 })
 

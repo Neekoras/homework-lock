@@ -1,6 +1,7 @@
 import { settle } from '../lib/motion.js'
+import { holdFocus } from '../lib/focus.js'
 import { hasOrigins, onChange, requestOrigins, send } from '../lib/bridge.js'
-import { ESTIMATE_CHOICES, PALETTES, REPEATS, SITE_PRESETS, cleanSite, groupOf, isDone } from '../lib/lock.js'
+import { ESTIMATE_CHOICES, PALETTES, REPEATS, SITE_PRESETS, byUrgency, cleanSite, groupOf, isDone } from '../lib/lock.js'
 import {
   applyTheme,
   courseColor,
@@ -73,6 +74,7 @@ async function render(view) {
   const entering = animateNext
   app.classList.toggle('enter', entering)
   animateNext = false
+  const refocus = holdFocus(app) // put keyboard focus and scrolling back once the new page is in
   app.replaceChildren(page)
   settle(app, { enter: entering })
   const dialog = app.querySelector('dialog.task-dialog')
@@ -80,12 +82,13 @@ async function render(view) {
     dialog.showModal()
     dialog.querySelector('input')?.focus()
   }
+  refocus()
 }
 
 // ---- connecting -------------------------------------------------------------
 
 function connect(view, message = null) {
-  const address = el('input', { type: 'text', placeholder: 'school.instructure.com', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your school’s Canvas address' })
+  const address = el('input', { type: 'text', placeholder: 'e.g. canvas.myschool.edu', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your school’s Canvas address' })
   const token = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Access token (optional)' })
   const error = el('p', { class: 'error', role: 'alert', text: message ?? '' })
   const button = el('button', { class: 'btn primary', type: 'submit', text: 'Connect Canvas' })
@@ -104,29 +107,44 @@ function connect(view, message = null) {
           error.textContent = err.message
           return
         }
-        // Chrome only lets an extension read a site the student has approved, and only asks from a click.
-        const allowed = await requestOrigins([canvasOrigin(baseUrl)])
-        if (!allowed) {
-          error.textContent = 'Homework Lock needs permission to read your Canvas site. Choose Allow when Chrome asks.'
-          return
-        }
-        button.disabled = true
-        button.textContent = 'Connecting…'
-        const result = await send('connect', { url: baseUrl, token: token.value.trim() })
-        if (result.error) {
+        const ready = () => {
           button.disabled = false
           button.textContent = 'Connect Canvas'
-          error.textContent = result.error
-          if (result.kind === 'login') error.append(' ', el('a', { href: baseUrl, target: '_blank', rel: 'noreferrer', text: 'Open Canvas to log in' }), '.')
-          return
         }
-        render({ ...result, forceRender: true })
+        // Whatever goes wrong, the button comes back so the student can try again.
+        try {
+          // Chrome only lets an extension read a site the student has approved, and only asks from a click.
+          const allowed = await requestOrigins([canvasOrigin(baseUrl)])
+          if (!allowed) {
+            error.textContent = 'Chrome didn’t give permission. Press Connect Canvas again and choose Allow.'
+            return
+          }
+          button.disabled = true
+          button.textContent = 'Connecting…'
+          const result = await send('connect', { url: baseUrl, token: token.value.trim() })
+          if (!result || result.error) {
+            ready()
+            error.textContent = result?.error ?? 'That didn’t work. Try again.'
+            if (result?.kind === 'login') error.append(' ', el('a', { href: baseUrl, target: '_blank', rel: 'noreferrer', text: 'Open Canvas to log in' }), '.')
+            return
+          }
+          await render({ ...result, forceRender: true })
+        } catch {
+          ready()
+          error.textContent = 'That didn’t work. Try again.'
+        }
       },
     },
     el('div', { class: 'brand' }, el('div', { class: 'brand-mark' }, lockSvg()), el('h1', { text: 'Connect your Canvas' })),
     el('p', { class: 'muted', text: 'Homework Lock uses the Canvas login you already have in this browser. There’s no password or key to enter.' }),
+    el(
+      'ol',
+      {},
+      el('li', { text: 'Open Canvas the way you normally do and log in.' }),
+      el('li', { text: 'Copy the address from the top of that tab and paste it here. Any Canvas page works.' }),
+      el('li', { text: 'Chrome will ask to “read and change” that site. That’s Chrome’s standard wording; Homework Lock only reads.' }),
+    ),
     el('label', { class: 'field' }, el('span', { text: 'Your school’s Canvas address' }), address),
-    el('ol', {}, el('li', { text: 'Log in to Canvas in this browser, if you aren’t already.' }), el('li', { text: 'Paste the address from the address bar here. A course or login link works too.' }), el('li', { text: 'Choose Allow when Chrome asks to let Homework Lock read that site.' })),
     error,
     button,
     el(
@@ -201,8 +219,51 @@ async function dashboard(view) {
       ),
     ),
     view.lastError ? el('p', { class: 'notice', role: 'alert', text: view.lastError.message }) : null,
+    await setupCard(view, pick('settings')),
     addTaskPanel(view, (next) => render({ ...next, forceRender: true })),
     tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : tab === 'grades' ? gradesView(view, (next) => render({ ...next, forceRender: true })) : overview(view),
+  )
+}
+
+/**
+ * The last step of setting up: Chrome has to be asked, from a click, before any site can be blocked.
+ * Shown on every tab until the student says yes, because until then "Locked" blocks nothing.
+ */
+async function setupCard(view, openSettings) {
+  const s = view.settings
+  if (!s.sites?.length || !(s.lockEnabled || s.schedule?.enabled)) return null
+  if (await hasOrigins(siteOrigins(s.sites))) return null
+  // Only ask for the sites Chrome hasn't already been told about.
+  const allowed = await Promise.all(s.sites.map((site) => hasOrigins(siteOrigins([site]))))
+  const missing = s.sites.filter((_, i) => !allowed[i])
+  const error = el('p', { class: 'error', role: 'alert' })
+  return el(
+    'section',
+    { class: 'card setup-card', 'aria-label': 'Allow blocking' },
+    el('h2', { text: 'One more step: allow blocking' }),
+    el('p', { class: 'muted', text: 'Chrome needs your OK before Homework Lock can block these sites while work is due:' }),
+    el('ul', { class: 'sites' }, s.sites.map((site) => el('li', { text: site }))),
+    error,
+    el(
+      'div',
+      { class: 'setup-actions' },
+      el('button', {
+        class: 'btn primary',
+        type: 'button',
+        text: 'Allow blocking',
+        onclick: async () => {
+          try {
+            const ok = await requestOrigins(siteOrigins(missing.length ? missing : s.sites))
+            if (!ok) return void (error.textContent = 'Chrome didn’t give permission. Press Allow blocking again and choose Allow.')
+            // Saving the settings again makes the background worker put the blocking rules in place.
+            render({ ...(await send('save-settings', { settings: s })), forceRender: true })
+          } catch {
+            error.textContent = 'That didn’t work. Try again.'
+          }
+        },
+      }),
+      el('button', { class: 'linklike', type: 'button', text: 'Change the sites', onclick: openSettings }),
+    ),
   )
 }
 
@@ -227,15 +288,18 @@ async function closeInbox() {
   if (!showInbox) return
   showInbox = false
   const panel = app.querySelector('.inbox')
+  const wasInside = Boolean(panel?.parentElement?.contains(document.activeElement))
   if (panel && !calm.matches) await panel.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-4px) scale(0.98)' }], { duration: 120, easing: 'cubic-bezier(0.7, 0, 0.84, 0)', fill: 'forwards' }).finished
-  render({ forceRenderOnly: true })
+  await render({ forceRenderOnly: true })
+  // The panel is gone; if focus went with it, hand it to the new bell rather than the top of the page.
+  if (wasInside && document.activeElement === document.body) app.querySelector('.inbox-bell')?.focus()
 }
 document.addEventListener('pointerdown', (e) => {
   if (showInbox && !e.target.closest?.('.inbox-wrap')) closeInbox()
 })
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !showInbox || document.querySelector('dialog[open]')) return
-  closeInbox().then(() => app.querySelector('.inbox-bell')?.focus())
+  closeInbox()
 })
 
 /** The bell in the top bar, and the Notification Center that drops out of it. */
@@ -254,7 +318,7 @@ function inboxButton(view) {
         if (showInbox) return void closeInbox()
         showInbox = true
         inboxOpening = true
-        rerender(view)
+        rerender(view).then(() => app.querySelector('.inbox')?.focus())
       },
     },
     ICONS.bell(),
@@ -280,7 +344,7 @@ function inboxButton(view) {
   const card = (notice) => {
     const node = el(
       'li',
-      { class: `notice-card${notice.late ? ' is-late' : ''}` },
+      { class: `notice-card${notice.late ? ' is-late' : ''}`, 'data-key': notice.id },
       el('span', { class: 'notice-icon' }, (notice.kind === 'summary' ? ICONS.summary : notice.isTest ? ICONS.test : ICONS.work)()),
       el('div', { class: 'notice-text' }, el('strong', { text: notice.title, title: notice.title }), el('span', { text: notice.detail, title: notice.detail })),
       notice.url
@@ -335,7 +399,7 @@ function inboxButton(view) {
   )
   const panel = el(
     'section',
-    { class: `inbox${inboxOpening ? ' opening' : ''}`, role: 'dialog', 'aria-label': 'Notification Center' },
+    { class: `inbox${inboxOpening ? ' opening' : ''}`, role: 'dialog', 'aria-label': 'Notification Center', tabindex: '-1' },
     el(
       'div',
       { class: 'inbox-head' },
@@ -452,16 +516,16 @@ function addTaskPanel(view, rerender) {
       'div',
       { class: 'row' },
       el('label', { class: 'field' }, el('span', { text: 'Class (optional)' }), course),
-      el('label', { class: 'field' }, el('span', { text: 'Estimate' }), est),
+      el('label', { class: 'field' }, el('span', { text: 'How long it takes' }), est),
     ),
     el(
       'div',
       { class: 'row' },
-      el('label', { class: 'field' }, el('span', { text: 'When (optional)' }), due),
+      el('label', { class: 'field' }, el('span', { text: 'Due (optional)' }), due),
       el('label', { class: 'field' }, el('span', { text: 'Repeats' }), repeat),
     ),
     dayPicker,
-    el('label', { class: 'check' }, isTest, 'Treat as test / study session'),
+    el('label', { class: 'check' }, isTest, 'This is a test to study for'),
     err,
     el('div', { class: 'task-form-foot' }, el('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: close }), el('button', { class: 'btn primary', type: 'submit', text: 'Save task' })),
   )
@@ -504,6 +568,24 @@ function overview(view) {
   const shownItems = courseFilter === 'all' ? view.items : view.items.filter((i) => (i.course || 'Personal') === courseFilter)
   const todo = todoList(shownItems, { view, onToggle: toggle, onDelete: del })
   const anyNew = view.items.some((i) => view.fresh[i.id])
+  // Nothing has ever arrived from Canvas: say so, rather than pretending the list is finished.
+  const neverLoaded = Boolean(view.lastError) && !view.fetchedAt
+  const emptyNote = neverLoaded
+    ? el(
+        'p',
+        { class: 'empty' },
+        'We couldn’t load your assignments yet. ',
+        el('button', {
+          class: 'linklike',
+          type: 'button',
+          text: 'Try again',
+          onclick: async (e) => {
+            e.target.textContent = 'Refreshing…'
+            rerender(await send('refresh'))
+          },
+        }),
+      )
+    : el('p', { class: 'empty', text: courseFilter === 'all' ? 'Nothing due right now. New assignments show up here automatically.' : `Nothing due for ${courseFilter}.` })
 
   return el(
     'div',
@@ -517,12 +599,13 @@ function overview(view) {
         el(
           'div',
           { class: 'todo-head' },
-          el('h2', { text: todo.total ? `${todo.total} thing${todo.total === 1 ? '' : 's'} to do` : 'To do' }),
+          el('h2', { text: 'To do' }),
           anyNew
             ? el('button', { class: 'linklike', text: 'Got it', title: 'Clear the New and Date changed tags', onclick: async () => rerender(await send('clear-fresh')) })
             : el('span', { class: 'urgency-key', 'aria-hidden': 'true' }, 'Later', el('span', { class: 'urgency-scale' }), 'Now'),
         ),
-        todo.shown ? todo.node : el('p', { class: 'empty', text: courseFilter === 'all' ? 'Nothing left to do. Nice.' : `Nothing due for ${courseFilter}.` }),
+        todo.shown ? el('p', { class: 'muted todo-hint', text: 'Tick work you finished outside Canvas. Work submitted in Canvas ticks itself.' }) : null,
+        todo.shown ? todo.node : emptyNote,
         view.doneToday?.length
           ? el(
               'div',
@@ -555,7 +638,7 @@ function overview(view) {
             'div',
             { class: 'todo-focus-status' },
             strip(view),
-            view.lock.reason === 'break' ? el('button', { class: 'linklike', text: 'End break', onclick: async () => rerender(await send('end-break')) }) : null,
+            view.lock.reason === 'break' ? el('button', { class: 'linklike', text: 'End pass', onclick: async () => rerender(await send('end-break')) }) : null,
           ),
           focusControl(view, { send, rerender, compact: true }),
         ),
@@ -585,7 +668,7 @@ function tonightCard(view) {
     el(
       'dl',
       { class: 'facts' },
-      fact('Work due by tomorrow', count ? `About ${minutesLabel(view.plan.minutes)}` : 'None', count ? `${count} thing${count === 1 ? '' : 's'}` : null),
+      fact('Work due by tomorrow', count ? `About ${minutesLabel(view.plan.minutes)}` : 'None', null),
       fact('Next test', nextTest ? nextTest.title : 'None coming up', testWhen),
       fact('Focused today', log.minutes ? minutesLabel(log.minutes) : 'Not yet', log.sessions ? `${log.sessions} session${log.sessions === 1 ? '' : 's'}` : null),
     ),
@@ -666,7 +749,7 @@ function progressCard(view, courses) {
   const row = (name, label, note, color) =>
     el(
       'li',
-      {},
+      { 'data-key': name },
       el(
         'button',
         { class: 'course-row', 'aria-pressed': String(courseFilter === name), onclick: name === 'all' ? () => { courseFilter = 'all'; render({ ...view, forceRender: true }) } : choose(name) },
@@ -691,7 +774,7 @@ function progressCard(view, courses) {
       el(
         'div',
         { class: 'progress-center', role: 'status' },
-        shownTotal ? [el('strong', { 'data-tick': 'done', text: `${percent}%` }), el('span', { text: `${shownDone}/${shownTotal}` })] : el('span', { text: 'Nothing due' }),
+        shownTotal ? [el('strong', { 'data-tick': 'done', text: `${percent}%` }), el('span', { text: `${shownDone} of ${shownTotal} done` })] : el('span', { text: 'Nothing due' }),
       ),
     ),
     picked ? el('p', { class: 'progress-picked' }, el('span', { class: 'course-dot', style: `background:${courseColor(picked.name)}` }), el('strong', { text: picked.name }), el('span', { text: noteFor(picked) })) : null,
@@ -763,7 +846,8 @@ function upcomingView(view) {
 
   if (upcomingMode === 'course') {
     const byCourse = new Map()
-    for (const item of view.items.filter((i) => i.status !== 'done' && !view.manualDone[i.id])) {
+    const now = new Date()
+    for (const item of view.items.filter((i) => !isDone(i, view.manualDone, now))) {
       const key = item.course || 'Personal'
       if (!byCourse.has(key)) byCourse.set(key, [])
       byCourse.get(key).push(item)
@@ -803,7 +887,8 @@ function upcomingView(view) {
     view.weekly?.length
       ? el(
           'div',
-          { class: 'upcoming-grid' },
+          // Each card is already headed with its day, so the list's own group label is hidden.
+          { class: 'upcoming-grid by-day' },
           view.weekly.map((bucket) => {
             const bucketItems = bucket.items.map((r) => r.item)
             const rendered = workList(bucketItems, { view, onToggle: toggle, onDelete: del, onEstimate: setEstimate, groups: ['Overdue', 'Today', 'Tomorrow', 'This week', 'Later', 'No due date'] })
@@ -835,7 +920,7 @@ function coursesView(view) {
     el(
       'div',
       { class: 'subview-head' },
-      el('div', {}, el('h2', { text: 'Courses & Grades' }), el('p', { class: 'muted', text: 'Mute non-homework shells (like Homeroom) so they never block distracting sites.' })),
+      el('div', {}, el('h2', { text: 'Courses' }), el('p', { class: 'muted', text: 'Hide courses that aren’t real classes (like Homeroom). Hidden courses aren’t listed and never block sites.' })),
     ),
     view.courses?.length
       ? el(
@@ -845,7 +930,7 @@ function coursesView(view) {
             const gradeText = c.score != null ? `${Number(c.score).toFixed(1)}%${c.grade ? ` · ${c.grade}` : ''}` : c.grade || 'No grade'
             return el(
               'section',
-              { class: `card course-card${c.muted ? ' muted-course' : ''}` },
+              { class: `card course-card${c.muted ? ' muted-course' : ''}`, 'data-key': c.id ?? c.name },
               el(
                 'div',
                 { class: 'course-head' },
@@ -867,7 +952,7 @@ function coursesView(view) {
               el(
                 'div',
                 { class: 'course-foot' },
-                el('span', { class: 'muted', style: 'font-size:12px', text: c.muted ? 'Excluded from lock & lists' : 'Included in lock' }),
+                el('span', { class: 'muted', style: 'font-size:12px', text: c.muted ? 'Hidden: not listed, never blocks sites' : 'Listed, can block sites' }),
                 el(
                   'label',
                   { class: 'check' },
@@ -876,7 +961,7 @@ function coursesView(view) {
                     checked: c.muted,
                     onchange: async () => rerender(await send('toggle-mute-course', { course: c.name })),
                   }),
-                  'Mute',
+                  'Hide',
                 ),
               ),
             )
@@ -892,55 +977,26 @@ async function settingsView(view) {
   return el(
     'div',
     { class: 'settings-wrap' },
-    appearanceAndFocusPanel(view),
-    await blockingPanel(view),
+    lookPanel(view),
+    focusSessionsPanel(view),
+    await sitesPanel(view),
+    whenPanel(view),
+    openingPanel(view),
     remindersPanel(view),
     canvasPanel(view),
   )
 }
 
+/** One count for the top of the page: everything open, and how much of it keeps the sites blocked. */
 function summary(view) {
-  const open = view.items.filter((i) => i.status !== 'done' && !view.manualDone[i.id])
-  const overdue = open.filter((i) => i.dueAt && new Date(i.dueAt) < new Date() && !i.isTest).length
-  const tests = open.filter((i) => i.isTest && i.dueAt && new Date(i.dueAt) > new Date()).length
-  const parts = [`${view.lock.blocking.length} due ${view.settings.window === 'today' ? 'today' : 'soon'}`]
-  if (overdue) parts.push(`${overdue} overdue`)
-  if (tests) parts.push(`${tests} test${tests === 1 ? '' : 's'} coming up`)
-  return parts.join(' · ')
+  const open = byUrgency(view.items, view.manualDone, new Date()).length
+  const blocking = view.lock.blocking.length
+  if (!open) return 'Nothing to do'
+  if (!view.settings.lockEnabled || !blocking) return `${open} to do`
+  return `${open} to do · ${blocking} must be done to unblock sites`
 }
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-
-/** Focus hours: block the sites at set times on set days, whatever is due. */
-function focusHours(view) {
-  const sch = view.settings.schedule
-  const set = (patch) => save(view, { schedule: { ...sch, ...patch } })
-  const flip = (day) => set({ days: sch.days.includes(day) ? sch.days.filter((d) => d !== day) : [...sch.days, day].sort() })
-  return [
-    el('h2', { style: 'margin-top:4px', text: 'Focus hours' }),
-    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: sch.enabled, onchange: (e) => set({ enabled: e.target.checked }) }), 'Block these sites at set times, whatever is due'),
-    sch.enabled
-      ? el(
-          'div',
-          { class: 'sub-settings' },
-          el(
-            'div',
-            { class: 'row' },
-            el('label', { class: 'field' }, el('span', { text: 'From' }), el('input', { type: 'time', value: sch.start, 'aria-label': 'Focus hours start', onchange: (e) => e.target.value && set({ start: e.target.value }) })),
-            el('label', { class: 'field' }, el('span', { text: 'Until' }), el('input', { type: 'time', value: sch.end, 'aria-label': 'Focus hours end', onchange: (e) => e.target.value && set({ end: e.target.value }) })),
-          ),
-          el(
-            'div',
-            { class: 'days', role: 'group', 'aria-label': 'Days' },
-            DAY_NAMES.map((name, day) => el('button', { type: 'button', class: 'day', 'aria-pressed': String(sch.days.includes(day)), 'aria-label': name, title: name, text: name.slice(0, 2), onclick: () => flip(day) })),
-          ),
-          sch.days.length ? null : el('p', { class: 'muted', text: 'Pick at least one day, or nothing is blocked.' }),
-          el('p', { class: 'muted', text: `Opening a blocked site in these hours makes you wait ${view.settings.pauseSeconds} seconds, doubling each time that day. Then you choose 5 to 15 minutes before it’s blocked again.` }),
-          el('label', { class: 'field' }, el('span', { text: 'First wait (seconds)' }), number(view.settings.pauseSeconds, 5, 120, (v) => save(view, { pauseSeconds: v }))),
-        )
-      : null,
-  ]
-}
 
 async function save(view, patch) {
   const settings = { ...view.settings, ...patch, notify: { ...view.settings.notify, ...(patch.notify ?? {}) } }
@@ -950,12 +1006,12 @@ async function save(view, patch) {
 
 const savedNote = () => (savedFlash && Date.now() - savedFlash < 2500 ? el('span', { class: 'saved', role: 'status', text: 'Saved' }) : null)
 
-function appearanceAndFocusPanel(view) {
+function lookPanel(view) {
   const s = view.settings
   return el(
     'section',
-    { class: 'card panel', 'aria-label': 'Appearance and focus' },
-    el('div', { class: 'panel-head' }, el('h2', { text: 'Appearance & Focus' })),
+    { class: 'card panel', 'aria-label': 'Look' },
+    el('div', { class: 'panel-head' }, el('h2', { text: 'Look' })),
     el(
       'div',
       { class: 'field' },
@@ -979,32 +1035,28 @@ function appearanceAndFocusPanel(view) {
         ),
       ),
     ),
-    el(
-      'div',
-      { class: 'row' },
-      el(
-        'label',
-        { class: 'field' },
-        el('span', { text: 'Theme' }),
-        select(s.theme ?? 'system', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], (v) => save(view, { theme: v })),
-      ),
-      el(
-        'div',
-        { class: 'field' },
-        el('span', { text: 'Sound' }),
-        el('label', { class: 'check', style: 'height:32px' }, el('input', { type: 'checkbox', checked: s.focusSound !== false, onchange: (e) => save(view, { focusSound: e.target.checked }) }), 'Chime when focus ends'),
-      ),
-    ),
-    el(
-      'div',
-      { class: 'row' },
-      el('label', { class: 'field' }, el('span', { text: 'Default focus length (minutes)' }), number(s.focusMinutes, 5, 180, (v) => save(view, { focusMinutes: v }))),
-      el('label', { class: 'field' }, el('span', { text: 'Break after focus (minutes)' }), number(s.focusBreakMinutes, 1, 60, (v) => save(view, { focusBreakMinutes: v }))),
-    ),
+    el('label', { class: 'field' }, el('span', { text: 'Theme' }), select(s.theme ?? 'system', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], (v) => save(view, { theme: v }))),
   )
 }
 
-async function blockingPanel(view) {
+function focusSessionsPanel(view) {
+  const s = view.settings
+  return el(
+    'section',
+    { class: 'card panel', 'aria-label': 'Focus sessions' },
+    el('div', { class: 'panel-head' }, el('h2', { text: 'Focus sessions' })),
+    el(
+      'div',
+      { class: 'row' },
+      el('label', { class: 'field' }, el('span', { text: 'Session length (minutes)' }), number(s.focusMinutes, 5, 180, (v) => save(view, { focusMinutes: v }))),
+      el('label', { class: 'field' }, el('span', { text: 'Break after a session (minutes)' }), number(s.focusBreakMinutes, 1, 60, (v) => save(view, { focusBreakMinutes: v }))),
+    ),
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: s.focusSound !== false, onchange: (e) => save(view, { focusSound: e.target.checked }) }), 'Chime when a session ends'),
+  )
+}
+
+/** The list of sites, and Chrome's OK to block them. */
+async function sitesPanel(view) {
   const s = view.settings
   const granted = await hasOrigins(siteOrigins(s.sites))
   const input = el('input', { type: 'text', placeholder: 'Add a site, like twitch.tv', 'aria-label': 'Site to block' })
@@ -1027,10 +1079,10 @@ async function blockingPanel(view) {
 
   return el(
     'section',
-    { class: 'card panel', 'aria-label': 'Blocked websites' },
-    el('div', { class: 'panel-head' }, el('h2', { text: 'Blocked websites' }), savedNote()),
-    el('p', { class: 'muted', text: 'Blocked during focus sessions, and while work is due when enabled below.' }),
-    el('ul', { class: 'sites' }, s.sites.map((site) => el('li', {}, site, el('button', { 'aria-label': `Stop blocking ${site}`, text: '×', onclick: () => save(view, { sites: s.sites.filter((x) => x !== site) }) })))),
+    { class: 'card panel', 'aria-label': 'Blocked sites' },
+    el('div', { class: 'panel-head' }, el('h2', { text: 'Blocked sites' }), savedNote()),
+    el('p', { class: 'muted', text: 'Blocked during focus sessions, during blocked hours, and while work is due.' }),
+    el('ul', { class: 'sites' }, s.sites.map((site) => el('li', { 'data-key': site }, site, el('button', { 'aria-label': `Stop blocking ${site}`, text: '×', onclick: () => save(view, { sites: s.sites.filter((x) => x !== site) }) })))),
     el('form', { class: 'add-site', onsubmit: add }, input, el('button', { class: 'btn', type: 'submit', text: 'Add' })),
     el(
       'div',
@@ -1047,9 +1099,20 @@ async function blockingPanel(view) {
           el('button', { class: 'btn small primary', text: 'Allow blocking', onclick: async () => { await requestOrigins(siteOrigins(s.sites)); save(view, {}) } }),
         )
       : null,
-    focusHours(view),
-    el('h2', { style: 'margin-top:4px', text: 'Block while work is due' }),
-    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: s.lockEnabled, onchange: (e) => save(view, { lockEnabled: e.target.checked }) }), 'Block these sites until my work is done'),
+  )
+}
+
+/** The two reasons sites get blocked: work that's due, and set hours whatever is due. */
+function whenPanel(view) {
+  const s = view.settings
+  const sch = s.schedule
+  const setHours = (patch) => save(view, { schedule: { ...sch, ...patch } })
+  const flip = (day) => setHours({ days: sch.days.includes(day) ? sch.days.filter((d) => d !== day) : [...sch.days, day].sort() })
+  return el(
+    'section',
+    { class: 'card panel', 'aria-label': 'When to block' },
+    el('div', { class: 'panel-head' }, el('h2', { text: 'When to block' })),
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: s.lockEnabled, onchange: (e) => save(view, { lockEnabled: e.target.checked }) }), 'Block while work is due'),
     s.lockEnabled
       ? el(
           'div',
@@ -1057,42 +1120,77 @@ async function blockingPanel(view) {
           el(
             'label',
             { class: 'field' },
-            el('span', { text: 'Block while something is due' }),
+            el('span', { text: 'Work counts when it’s due' }),
             select(s.window, [['today', 'Today'], ['24h', 'In the next 24 hours'], ['48h', 'In the next 48 hours']], (v) => save(view, { window: v })),
           ),
-          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: s.includeOverdue, onchange: (e) => save(view, { includeOverdue: e.target.checked }) }), 'Count overdue assignments'),
-          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: s.includeTests, onchange: (e) => save(view, { includeTests: e.target.checked }) }), 'Count tests (until I tick “studied” that day)'),
-          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: Boolean(s.hours), onchange: (e) => save(view, { hours: e.target.checked ? { start: '15:00', end: '22:00' } : null }) }), 'Only during certain hours'),
+          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: s.includeOverdue, onchange: (e) => save(view, { includeOverdue: e.target.checked }) }), 'Overdue homework counts'),
+          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: s.includeTests, onchange: (e) => save(view, { includeTests: e.target.checked }) }), 'Tests count until I tick “Studied today”'),
+          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: Boolean(s.hours), onchange: (e) => save(view, { hours: e.target.checked ? { start: '15:00', end: '22:00' } : null }) }), 'Only between these times'),
           s.hours
-            ? el(
-                'div',
-                { class: 'row' },
-                el('label', { class: 'field' }, el('span', { text: 'From' }), el('input', { type: 'time', value: s.hours.start, onchange: (e) => save(view, { hours: { ...s.hours, start: e.target.value } }) })),
-                el('label', { class: 'field' }, el('span', { text: 'Until' }), el('input', { type: 'time', value: s.hours.end, onchange: (e) => save(view, { hours: { ...s.hours, end: e.target.value } }) })),
-              )
+            ? [
+                el(
+                  'div',
+                  { class: 'row' },
+                  el('label', { class: 'field' }, el('span', { text: 'From' }), el('input', { type: 'time', value: s.hours.start, onchange: (e) => save(view, { hours: { ...s.hours, start: e.target.value } }) })),
+                  el('label', { class: 'field' }, el('span', { text: 'Until' }), el('input', { type: 'time', value: s.hours.end, onchange: (e) => save(view, { hours: { ...s.hours, end: e.target.value } }) })),
+                ),
+                el('p', { class: 'muted', text: 'Outside them, due work doesn’t block.' }),
+              ]
             : null,
-          el(
-            'label',
-            { class: 'field' },
-            el('span', { text: 'When I open a blocked site' }),
-            select(s.blockStyle, [['pause', 'Make me wait, then let me in for a few minutes'], ['block', 'Block it until my work is done']], (v) => save(view, { blockStyle: v })),
-          ),
-          s.blockStyle === 'pause'
-            ? el(
-                'div',
-                { class: 'row' },
-                el('label', { class: 'field' }, el('span', { text: 'First wait (seconds), doubles each time' }), number(s.pauseSeconds, 5, 120, (v) => save(view, { pauseSeconds: v }))),
-                el('label', { class: 'field' }, el('span', { text: 'Then let me in for (minutes)' }), number(s.passMinutes, 1, 30, (v) => save(view, { passMinutes: v }))),
-              )
-            : el(
-                'div',
-                { class: 'row' },
-                el('label', { class: 'field' }, el('span', { text: 'Break length (minutes)' }), number(s.breakMinutes, 1, 60, (v) => save(view, { breakMinutes: v }))),
-                el('label', { class: 'field' }, el('span', { text: 'Breaks per day' }), number(s.breaksPerDay, 0, 20, (v) => save(view, { breaksPerDay: v }))),
-              ),
         )
       : null,
-    view.lock.reason === 'break' ? el('button', { class: 'btn', text: 'End my break now', onclick: async () => render({ ...(await send('end-break')), forceRender: true }) }) : null,
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: sch.enabled, onchange: (e) => setHours({ enabled: e.target.checked }) }), 'Blocked hours: block at set times, even when nothing is due'),
+    sch.enabled
+      ? el(
+          'div',
+          { class: 'sub-settings' },
+          el(
+            'div',
+            { class: 'row' },
+            el('label', { class: 'field' }, el('span', { text: 'From' }), el('input', { type: 'time', value: sch.start, 'aria-label': 'Blocked hours start', onchange: (e) => e.target.value && setHours({ start: e.target.value }) })),
+            el('label', { class: 'field' }, el('span', { text: 'Until' }), el('input', { type: 'time', value: sch.end, 'aria-label': 'Blocked hours end', onchange: (e) => e.target.value && setHours({ end: e.target.value }) })),
+          ),
+          el(
+            'div',
+            { class: 'days', role: 'group', 'aria-label': 'Days' },
+            DAY_NAMES.map((name, day) => el('button', { type: 'button', class: 'day', 'aria-pressed': String(sch.days.includes(day)), 'aria-label': name, title: name, text: name.slice(0, 2), onclick: () => flip(day) })),
+          ),
+          sch.days.length ? null : el('p', { class: 'muted', text: 'Pick at least one day, or nothing is blocked.' }),
+        )
+      : null,
+  )
+}
+
+/** What happens on the blocked page: a wait and then a pass, or blocked until the work is done. */
+function openingPanel(view) {
+  const s = view.settings
+  const waits = s.blockStyle === 'pause' || s.schedule.enabled
+  return el(
+    'section',
+    { class: 'card panel', 'aria-label': 'When I open a blocked site' },
+    el('div', { class: 'panel-head' }, el('h2', { text: 'When I open a blocked site' })),
+    el(
+      'label',
+      { class: 'field' },
+      el('span', { text: 'While work is due' }),
+      select(s.blockStyle, [['pause', 'Make me wait, then give me a pass'], ['block', 'Keep it blocked until my work is done']], (v) => save(view, { blockStyle: v })),
+    ),
+    el('p', { class: 'muted', text: 'Blocked hours always use the wait.' }),
+    waits
+      ? [
+          el('label', { class: 'field' }, el('span', { text: 'First wait (seconds)' }), number(s.pauseSeconds, 5, 120, (v) => save(view, { pauseSeconds: v }))),
+          el('p', { class: 'muted', text: 'Doubles each time you take a pass that day, up to 5 minutes. You pick 5 to 15 minutes on the blocked page.' }),
+        ]
+      : null,
+    s.blockStyle === 'pause'
+      ? null
+      : el(
+          'div',
+          { class: 'row' },
+          el('label', { class: 'field' }, el('span', { text: 'Pass length (minutes)' }), number(s.breakMinutes, 1, 60, (v) => save(view, { breakMinutes: v }))),
+          el('label', { class: 'field' }, el('span', { text: 'Passes per day' }), number(s.breaksPerDay, 0, 20, (v) => save(view, { breaksPerDay: v }))),
+        ),
+    view.lock.reason === 'break' ? el('button', { class: 'btn', text: 'End my pass now', onclick: async () => render({ ...(await send('end-break')), forceRender: true }) }) : null,
   )
 }
 
@@ -1104,7 +1202,7 @@ function remindersPanel(view) {
   return el(
     'section',
     { class: 'card panel', 'aria-label': 'Reminders' },
-    el('h2', { text: 'Reminders & Sync' }),
+    el('h2', { text: 'Reminders' }),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: n.enabled, onchange: (e) => save(view, { notify: { enabled: e.target.checked } }) }), 'Send me notifications'),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: n.newItems, disabled: !n.enabled, onchange: (e) => save(view, { notify: { newItems: e.target.checked } }) }), 'When something new is posted or a due date changes'),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: n.onOpen, disabled: !n.enabled, onchange: (e) => save(view, { notify: { onOpen: e.target.checked } }) }), 'What’s due soon, each time I open Chrome'),
@@ -1130,17 +1228,17 @@ function remindersPanel(view) {
       },
     }),
     testNote,
-    el('div', { style: 'padding-top:8px;border-top:1px solid var(--line)' }, el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: view.settings.syncEnabled !== false, onchange: (e) => save(view, { syncEnabled: e.target.checked }) }), 'Sync settings & blocklist across Chrome profiles')),
   )
 }
 
 function canvasPanel(view) {
   return el(
     'section',
-    { class: 'card panel', 'aria-label': 'Canvas' },
-    el('h2', { text: 'Canvas' }),
+    { class: 'card panel', 'aria-label': 'Canvas and sync' },
+    el('h2', { text: 'Canvas & sync' }),
     el('p', {}, `Connected as ${view.canvas.name} at `, el('span', { class: 'mono', text: new URL(view.canvas.baseUrl).hostname }), '.'),
     el('button', { class: 'btn', text: 'Disconnect', onclick: async () => render({ ...(await send('disconnect')), forceRender: true }) }),
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: view.settings.syncEnabled !== false, onchange: (e) => save(view, { syncEnabled: e.target.checked }) }), 'Sync settings and blocked sites across my Chrome profiles'),
   )
 }
 

@@ -18,6 +18,8 @@ import {
   REPEATS,
   rollTask,
   takePass,
+  beginWait,
+  hasWaited,
   withDefaults, blockedPageUrl } from './lib/lock.js'
 import { addToInbox, dueReminders, freshNotices, pruneSent, openSummary } from './lib/notify.js'
 import { readAll, siteOrigins, viewOf, write } from './lib/store.js'
@@ -99,11 +101,11 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   } else if (alarm.name === 'rest-end') {
     await apply()
     const state = await readAll()
-    notify('rest-end', 'Break’s over', viewOf(state).lock.locked ? 'Your sites are blocked again until today’s work is done.' : 'Ready for another focus session?')
+    notify('rest-end', 'Break’s over', viewOf(state).lock.locked ? 'Sites are blocked again until your work is done.' : 'Ready for another focus session?')
   } else if (alarm.name === 'break-end') {
     await apply()
     const state = await readAll()
-    if (viewOf(state).lock.locked) notify('break-end', 'Break’s over', 'Your sites are blocked again until today’s work is done.')
+    if (viewOf(state).lock.locked) notify('break-end', 'Pass over', 'Sites are blocked again until your work is done.')
   } else await apply()
 })
 
@@ -344,18 +346,28 @@ const handlers = {
   async 'take-break'() {
     const state = await readAll()
     const next = takeBreak(state.breakState, state.settings, new Date())
-    if (!next) return { ...viewOf(state), error: 'No breaks left today.' }
+    if (!next) return { ...viewOf(state), error: 'No passes left today.' }
     await write({ breakState: next })
     chrome.alarms.create('break-end', { when: next.until })
     await apply()
     return viewOf(await readAll())
   },
 
-  /** Pause style: the wait is over, so open the sites for a few minutes. */
+  /** The pause screen has opened: note when the wait began, so `take-pass` can check it was waited out. */
+  async 'begin-wait'() {
+    const state = await readAll()
+    const next = beginWait(state.pass, state.settings, new Date())
+    if (next !== state.pass) await write({ pass: next })
+    return viewOf(await readAll())
+  },
+
+  /** Pause style: the wait is over, so open the sites for a few minutes. Refused if the wait wasn't waited out. */
   async 'take-pass'({ minutes } = {}) {
     const state = await readAll()
     if (state.settings.blockStyle !== 'pause' && !viewOf(state).lock.scheduleUntil) return viewOf(state)
-    const next = takePass(state.pass, state.settings, new Date(), minutes)
+    const now = new Date()
+    if (!hasWaited(state.pass, state.settings, now)) return { ...viewOf(state), error: 'Wait out the pause first.' }
+    const next = takePass(state.pass, state.settings, now, minutes)
     await write({ pass: next })
     chrome.alarms.create('pass-end', { when: next.until })
     await apply()
@@ -409,11 +421,13 @@ const handlers = {
 
   /** One course's categories and scores, for the Grades tab. Kept for ten minutes so flicking between courses is instant. */
   async 'course-grades'({ id, force }) {
-    const { canvas, gradeData = {} } = await chrome.storage.local.get(['canvas', 'gradeData'])
+    const { canvas, gradeData = {}, courses = [] } = await chrome.storage.local.get(['canvas', 'gradeData', 'courses'])
     if (!canvas) return { error: 'Connect Canvas first.' }
     const kept = gradeData[id]
     if (kept && !force && Date.now() - kept.at < 10 * 60_000) return { grades: kept }
-    const data = { ...(await canvasClient(canvas.baseUrl, { token: canvas.token }).grades(id)), at: Date.now() }
+    // Match the grade on the course list: only the current grading period's work, when the school uses grading periods.
+    const gradingPeriodId = courses.find((course) => String(course.id) === String(id))?.gradingPeriodId ?? undefined
+    const data = { ...(await canvasClient(canvas.baseUrl, { token: canvas.token }).grades(id, { gradingPeriodId })), at: Date.now() }
     await chrome.storage.local.set({ gradeData: { ...gradeData, [id]: data } })
     return { grades: data }
   },

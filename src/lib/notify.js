@@ -38,8 +38,8 @@ export function dueReminders({ items, settings, manualDone, sent, now }) {
     out.push({
       key,
       alsoMark: thresholds.filter((h) => h > hit).map((h) => `${item.id}:${h}`),
-      title: item.isTest ? `${item.title} is ${when(due, now)}` : `Due ${when(due, now)}: ${item.title}`,
-      message: [item.course, item.isTest ? 'Time to review.' : 'Not submitted yet.'].filter(Boolean).join(' · '),
+      title: item.isTest ? `${item.title} ${when(due, now).startsWith('in ') ? 'starts' : 'is'} ${when(due, now)}` : `Due ${when(due, now)}: ${item.title}`,
+      message: [item.course, item.isTest ? 'Time to review.' : 'Still to hand in.'].filter(Boolean).join(' · '),
       url: item.url,
       itemId: item.id,
       kind: 'due',

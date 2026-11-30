@@ -126,9 +126,9 @@ export function workList(items, { view, onToggle, onDelete, onEstimate, limit = 
       list.append(
         el(
           'li',
-          { class: [group === 'Overdue' && !done ? 'overdue' : '', done ? 'done' : '', blocking.has(item.id) ? 'counts' : ''].join(' ').trim() },
+          { class: [group === 'Overdue' && !done ? 'overdue' : '', done ? 'done' : '', blocking.has(item.id) ? 'counts' : ''].join(' ').trim(), 'data-key': item.id },
           checkbox(item, view, done, onToggle),
-          el('span', {}, title, metaNode(item)),
+          el('span', {}, title, metaNode(item, done ? [] : blocksTag(item, view, blocking))),
           el(
             'span',
             { class: 'due-col' },
@@ -160,15 +160,29 @@ function titleOf(item, view) {
   return tag ? el('span', { class: 'title-row' }, name, tag) : name
 }
 
+/**
+ * The tick box. For homework it means "done" (Canvas ticks it itself when work is handed in);
+ * for a test it means "studied today", and says so beside the box rather than in a hover tip.
+ */
 function checkbox(item, view, done, onToggle) {
-  const inCanvas = item.status === 'done'
-  return el('input', {
+  const box = el('input', {
     type: 'checkbox',
     checked: done,
-    'aria-label': `${item.isTest ? 'Studied for' : 'Done'}: ${item.title}`,
-    title: inCanvas ? (done ? 'Submitted in Canvas. Untick to put it back on your list.' : 'Canvas says this is submitted. Tick to mark it done again.') : item.isTest ? 'Tick when you’ve studied for it today' : 'Tick if you finished it another way (on paper, for example)',
+    'aria-label': `${item.isTest ? 'Studied today' : 'Mark done'}: ${item.title}`,
     onchange: (e) => onToggle(item, e.target.checked, e.target),
   })
+  if (!item.isTest || done) return box
+  return el(
+    'label',
+    { class: 'studied-chip', style: 'display:inline-flex;align-items:center;gap:6px;flex:none;font-size:11.5px;color:var(--ink-2);white-space:nowrap;cursor:pointer' },
+    box,
+    el('span', { 'aria-hidden': 'true', text: 'Studied today' }),
+  )
+}
+
+/** The words that mark a row as one that keeps the sites blocked. */
+function blocksTag(item, view, blocking) {
+  return view.settings?.lockEnabled !== false && blocking.has(item.id) ? ['Blocks sites'] : []
 }
 
 /**
@@ -178,6 +192,7 @@ function checkbox(item, view, done, onToggle) {
 export function rankedList(items, { view, onToggle, onDelete, onEstimate, limit = Infinity, planIds = null }) {
   const now = new Date()
   const order = ranked(items, view.manualDone, now)
+  const blocking = new Set(view.lock.blocking.map((i) => i.id))
   const list = el('ol', { class: 'work ranked' })
   for (const item of order.slice(0, limit)) {
     const why = whyImportant(item, now)
@@ -185,9 +200,9 @@ export function rankedList(items, { view, onToggle, onDelete, onEstimate, limit 
     list.append(
       el(
         'li',
-        { class: why === 'Overdue' ? 'overdue' : '' },
+        { class: [why === 'Overdue' ? 'overdue' : '', blocking.has(item.id) ? 'counts' : ''].join(' ').trim(), 'data-key': item.id },
         checkbox(item, view, false, onToggle),
-        el('span', {}, titleOf(item, view), metaNode(item)),
+        el('span', {}, titleOf(item, view), metaNode(item, blocksTag(item, view, blocking))),
         el(
           'span',
           { class: 'due-col' },
@@ -213,6 +228,7 @@ const URGENCY_WORDS = ['Plenty of time', 'This week', 'Coming up', 'Soon', 'Now'
 export function todoList(items, { view, onToggle, onDelete, limit = Infinity }) {
   const now = new Date()
   const order = byUrgency(items, view.manualDone, now)
+  const blocking = new Set(view.lock.blocking.map((i) => i.id))
   const list = el('ol', { class: 'work todo' })
   for (const item of order.slice(0, limit)) {
     const level = urgency(item, now)
@@ -220,9 +236,9 @@ export function todoList(items, { view, onToggle, onDelete, limit = Infinity }) 
     list.append(
       el(
         'li',
-        { 'data-urgency': level, title: URGENCY_WORDS[level] },
+        { 'data-urgency': level, title: URGENCY_WORDS[level], class: blocking.has(item.id) ? 'counts' : null, 'data-key': item.id },
         checkbox(item, view, false, onToggle),
-        el('span', {}, titleOf(item, view), metaNode(item, kind)),
+        el('span', {}, titleOf(item, view), metaNode(item, [...kind, ...blocksTag(item, view, blocking)])),
         el(
           'span',
           { class: 'due-col' },
@@ -244,9 +260,9 @@ export function doneList(items, { view, onToggle, onDelete }) {
     list.append(
       el(
         'li',
-        { class: 'done' },
+        { class: 'done', 'data-key': item.id },
         checkbox(item, view, true, onToggle),
-        el('span', {}, titleOf(item, view), metaNode(item, [item.status === 'done' ? 'Submitted' : 'Checked off'])),
+        el('span', {}, titleOf(item, view), metaNode(item, [item.status === 'done' ? 'Submitted in Canvas' : item.isTest ? 'Studied today' : 'Done outside Canvas'])),
         el(
           'span',
           { class: 'due-col' },
@@ -358,7 +374,7 @@ export function focusControl(view, { send, rerender, compact = false }) {
     'div',
     { class: 'focus idle' },
     compact
-      ? el('div', {}, el('div', { class: 'focus-label', text: 'Focus timer' }), el('div', { class: 'muted', style: 'font-size:12px', text: `${view.settings.focusBreakMinutes}m break after` }))
+      ? el('div', {}, el('div', { class: 'focus-label', text: 'Focus session' }), el('div', { class: 'muted', style: 'font-size:12px', text: `${view.settings.focusBreakMinutes}m break after` }))
       : el('div', {}, el('div', { class: 'focus-label', text: 'Focus session' }), el('p', { class: 'muted', style: 'font-size:12.5px', text: `Blocks distracting sites, then gives a ${view.settings.focusBreakMinutes}-minute break.` })),
     taskPick,
     el(
@@ -388,24 +404,24 @@ export function lockSentence(view) {
       return { cls: 'clear', main: 'On a break', sub: n ? `then ${things} to finish` : 'you earned it' }
     case 'schedule': {
       const until = new Date(view.lock.scheduleUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-      return { cls: 'focusing', main: 'Focus hours', sub: `sites blocked until ${until}` }
+      return { cls: 'focusing', main: 'Blocked hours', sub: `sites blocked until ${until}` }
     }
     case 'locked':
-      return { cls: 'locked', main: 'Locked', sub: `${things} to finish first` }
+      return { cls: 'locked', main: 'Sites blocked', sub: `${things} to finish first` }
     case 'pass': {
       const mins = Math.max(1, Math.ceil((view.lock.passUntil - Date.now()) / 60_000))
-      return { cls: '', main: 'Let in', sub: `${mins} min left, then ${things} to finish` }
+      return { cls: '', main: 'Pass', sub: `${mins} min left, then ${things} to finish` }
     }
     case 'break': {
       const mins = Math.max(1, Math.ceil((view.lock.breakUntil - Date.now()) / 60_000))
-      return { cls: '', main: 'On a break', sub: `${mins} min left, then ${things} to finish` }
+      return { cls: '', main: 'Pass', sub: `${mins} min left, then ${things} to finish` }
     }
     case 'outside-hours':
-      return { cls: '', main: 'Unlocked', sub: `outside lock hours · ${things} still due` }
+      return { cls: '', main: 'Not blocking', sub: `outside your blocking hours · ${things} still due` }
     case 'off':
-      return { cls: '', main: 'Blocking is off', sub: n ? `${things} due` : 'nothing due' }
+      return { cls: '', main: 'Not blocking', sub: `turned off in Settings${n ? ` · ${things} due` : ''}` }
     default:
-      return { cls: 'clear', main: 'All clear', sub: 'nothing due right now' }
+      return { cls: 'clear', main: 'Not blocking', sub: 'nothing due right now' }
   }
 }
 

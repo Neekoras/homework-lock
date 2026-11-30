@@ -1908,3 +1908,69 @@ details .field {
     transition: opacity 0.2s ease-out;
   }
 }
+
+/* ---- setup card: the last step before anything is blocked ---- */
+
+.setup-card {
+  margin-bottom: 16px;
+  padding: 16px 18px;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  border-color: var(--line-strong);
+}
+
+.setup-card p {
+  margin: 0;
+}
+
+.setup-card .error:empty {
+  display: none;
+}
+
+.setup-card .sites li {
+  padding: 3px 10px;
+}
+
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+/* ---- keyboard focus ---- */
+
+/* A ring is a button drawn as a circle, so its focus mark is a band hugging the circle
+   rather than a box around the whole drawing. */
+.ring:focus-visible .ring-hit {
+  stroke: var(--ink);
+}
+
+.ring:focus-visible .ring-track {
+  stroke: var(--surface);
+}
+
+/* The notification panel takes focus when it opens so the keyboard starts inside it. */
+.inbox:focus {
+  outline: none;
+}
+
+/* Lets the tab bar shrink and scroll inside itself on a narrow page. */
+.top-actions {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* ---- clarity: the to-do hint, and day cards that don't repeat their own heading ---- */
+
+.todo-hint {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.upcoming-grid.by-day .group-label {
+  display: none;
+}

@@ -2,9 +2,9 @@
 // is opened outside the extension (see src/lib/bridge.js). Add ?state=empty,
 // ?state=clear, ?state=break, or ?state=focus to a page's address to see other states.
 
-import { dayKey, recordFocusHistory, startFocus, takeBreak, withDefaults } from '../src/lib/lock.js'
+import { beginWait, dayKey, hasWaited, recordFocusHistory, startFocus, takeBreak, takePass, withDefaults } from '../src/lib/lock.js'
 import { viewOf } from '../src/lib/store.js'
-import { normalizeGroups } from '../src/lib/canvas.js'
+import { normalizeGroups, schemeRows } from '../src/lib/canvas.js'
 import { normalizeScheme } from '../src/lib/grades.js'
 import { sampleFor } from './sample-grades.js'
 
@@ -166,8 +166,11 @@ export async function send(type, payload = {}) {
     state.fresh = {}
   } else if (type === 'set-estimate') {
     state.estimates = { ...state.estimates, [payload.id]: payload.minutes }
+  } else if (type === 'begin-wait') {
+    state.pass = beginWait(state.pass, state.settings, new Date())
   } else if (type === 'take-pass') {
-    state.pass = { day: dayKey(new Date()), count: (state.pass?.count ?? 0) + 1, until: Date.now() + (payload.minutes ?? state.settings.passMinutes) * 60_000 }
+    if (!hasWaited(state.pass, state.settings, new Date())) return { ...viewOf(state), error: 'Wait out the pause first.' }
+    state.pass = takePass(state.pass, state.settings, new Date(), payload.minutes)
   } else if (type === 'connect') {
     state.canvas = { baseUrl: 'https://school.instructure.com', name: 'Alex Rivera', shortName: 'Alex' }
   } else if (type === 'disconnect') {
@@ -179,7 +182,7 @@ export async function send(type, payload = {}) {
   }
   if (type === 'course-grades') {
     const sample = sampleFor(payload.id)
-    return { grades: { groups: normalizeGroups(sample.groups), weighted: Boolean(sample.course.apply_assignment_group_weights), scheme: normalizeScheme(sample.course.grading_scheme), at: Date.now() } }
+    return { grades: { groups: normalizeGroups(sample.groups), weighted: Boolean(sample.course.apply_assignment_group_weights), scheme: normalizeScheme(schemeRows(sample.course.grading_scheme)), at: Date.now() } }
   }
   if (type === 'save-grade-prefs') state.gradePrefs = { ...state.gradePrefs, [payload.course]: { ...state.gradePrefs?.[payload.course], ...payload.patch } }
   if (type === 'test-notification') return { ...viewOf(state), notifyTest: { ok: true, level: 'granted' } }

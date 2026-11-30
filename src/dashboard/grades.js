@@ -2,7 +2,7 @@
 // needed on the work that's left to finish on a chosen letter.
 
 import { send } from '../lib/bridge.js'
-import { LEVELS, STANDARD_SCHEME, calculateGrade, countsToward, gpa, letterFor, letterPoints, parseTarget, soloChoices, solveOne, solveTarget } from '../lib/grades.js'
+import { LEVELS, STANDARD_SCHEME, calculateGrade, countsToward, gpa, letterFor, letterPoints, outlook, parseTarget, roundDown1, roundUp1, soloChoices, solveOne, solveTarget, targetChoices } from '../lib/grades.js'
 import { courseColor, el } from '../lib/render.js'
 
 let picked = null // course id shown on the left
@@ -13,6 +13,9 @@ const openGroups = new Set() // categories the student has opened, kept across r
 const round1 = (n) => Math.round(n * 10) / 10
 const pct = (n) => `${round1(n)}%`
 const pts = (n) => String(round1(n))
+// What's needed is rounded up, so scoring the number shown is always enough.
+const pctUp = (n) => `${roundUp1(n)}%`
+const ptsUp = (need) => String(Math.min(roundUp1(need.score), need.points))
 const WHAT_IFS = ['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'D-', 'F']
 
 /** @param {object} view @param {(next: object) => void} rerender */
@@ -139,7 +142,7 @@ function ladder(percent, target, cutoffs) {
 }
 
 function targetPicker(course, pref, cutoffs, target, savePref, ownScale) {
-  const choices = cutoffs.filter((c) => c.min >= 60).slice(0, 7)
+  const choices = targetChoices(cutoffs)
   const typed = el('input', {
     type: 'text',
     inputmode: 'decimal',
@@ -179,7 +182,7 @@ function targetPicker(course, pref, cutoffs, target, savePref, ownScale) {
 }
 
 const tone = (need) => (need.safe ? 'safe' : need.impossible ? 'over' : need.percent >= 80 ? 'high' : 'fine')
-const needText = (need) => (need.safe ? 'Any score' : `${pct(need.percent)} · ${pts(Math.max(0, need.score))}/${pts(need.points)}`)
+const needText = (need) => (need.safe ? 'Any score' : need.impossible ? `Not possible (max ${pts(need.points)})` : `${pctUp(need.percent)} · ${ptsUp(need)}/${pts(need.points)}`)
 const needChip = (need) => el('span', { class: `gr-need is-${tone(need)}`, text: needText(need) })
 
 const dueText = (iso) => (iso ? `due ${new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : null)
@@ -191,15 +194,16 @@ function needs(grade, target, cutoffs, pref, rerender, view, saveLeft) {
   if (!list.length && !skipped.length) {
     return el('div', { class: 'gr-needs' }, el('p', { class: 'gr-answer', text: grade.percent !== null && grade.percent >= target ? `Nothing is left to score, and you’re finishing above ${goal}.` : `Nothing is left to score, so this grade can’t reach ${goal}.` }))
   }
-  const allSafe = list.length > 0 && list.every((n) => n.safe)
-  const anyOver = list.some((n) => n.impossible)
-  const sameRate = !grade.weighted
+  // One rate covers everything that's left, so the answer is one of three.
+  const look = outlook(grade, target)
+  const allSafe = look?.state === 'safe'
+  const anyOver = look?.state === 'over'
   const everything = skipped.length ? 'everything ticked below' : 'everything that’s left'
   const tick = (id, on) => saveLeft({ ...pref.left, [id]: on })
   const row = (item, need) =>
     el(
       'li',
-      { class: need ? null : 'is-out' },
+      { class: need ? null : 'is-out', 'data-key': item.id },
       el(
         'label',
         { class: 'gr-pick' },
@@ -208,17 +212,15 @@ function needs(grade, target, cutoffs, pref, rerender, view, saveLeft) {
       ),
       need ? needChip(need) : el('span', { class: 'gr-need is-out', text: 'Left out' }),
     )
-  const answer = !list.length
-    ? 'Nothing is ticked. Tick the work you want counted.'
+  const answer = !look
+    ? 'Nothing is ticked. Tick the work that will be graded.'
     : allSafe
-    ? `You finish with ${goal} or better whatever you score on what’s left.`
-    : anyOver
-      ? sameRate
-        ? `${goal} is out of reach: it would take ${pct(list[0].percent)} on ${everything}.`
-        : `${goal} needs more than full marks somewhere. Check the red ones below.`
-      : sameRate
-        ? `You need ${pct(list[0].percent)} on ${everything} to finish with ${goal}.`
-        : `To finish with ${goal}, here’s what each piece of work needs. Each category is worked out on its own, with the others held where they are.`
+      ? `You’ve already secured ${goal}: even zeros on what’s left keep you there.`
+      : anyOver
+        ? look.full == null
+          ? `Canvas can’t work out a grade for this class yet (its categories carry no weight), so there’s no target to aim for.`
+          : `${goal} is out of reach. Full marks on ${everything} gets you to ${roundDown1(look.full)}%.`
+        : `You need ${pctUp(look.rate)} on ${everything} to finish with ${goal}.`
 
   const choices = soloChoices(grade)
   if (!choices.some((c) => String(c.id) === String(soloId))) soloId = null
@@ -235,7 +237,7 @@ function needs(grade, target, cutoffs, pref, rerender, view, saveLeft) {
       list.map((need) => row(need, need)),
       skipped.map((item) => row(item, null)),
     ),
-    el('p', { class: 'muted gr-hint', text: 'Untick anything that won’t count. Work due over a month ago with no grade starts unticked.' }),
+    el('p', { class: 'muted gr-hint', text: 'Untick work only if it’s been cancelled or will never be graded. Work you skip is a zero, so leave it ticked. Ungraded work due over a month ago starts unticked.' }),
     choices.length > 1
       ? el(
           'div',
@@ -267,8 +269,8 @@ function needs(grade, target, cutoffs, pref, rerender, view, saveLeft) {
                 solo.safe
                   ? `You’d still finish with ${goal} with a zero on ${solo.name}.`
                   : solo.impossible
-                    ? `Even full marks on ${solo.name} isn’t enough for ${goal}: it would take ${pct(solo.percent)}.`
-                    : `You need ${pct(solo.percent)} (${pts(solo.score)}/${pts(solo.points)}) on ${solo.name}.`,
+                    ? `Even full marks on ${solo.name} (${pts(solo.points)}) isn’t enough for ${goal}.`
+                    : `You need ${pctUp(solo.percent)} (${ptsUp(solo)}/${pts(solo.points)}) on ${solo.name}.`,
                 el('span', { class: 'muted', text: ' That assumes the rest of what’s left goes like your scores so far.' }),
               )
             : null,
@@ -291,7 +293,7 @@ function breakdown(grade, target) {
         const rows = [...group.remaining, ...group.assignments.filter((a) => !group.remaining.includes(a))]
         return el(
           'details',
-          { class: 'gr-group', open: openGroups.has(key), ontoggle: (e) => (e.target.open ? openGroups.add(key) : openGroups.delete(key)) },
+          { class: 'gr-group', 'data-key': `group-${key}`, open: openGroups.has(key), ontoggle: (e) => (e.target.open ? openGroups.add(key) : openGroups.delete(key)) },
           el(
             'summary',
             {},
@@ -314,7 +316,7 @@ function breakdown(grade, target) {
                     : el('span', { class: 'muted', text: a.points ? `${pts(a.points)} pts, not graded` : 'Not graded' })
               return el(
                 'li',
-                { class: dropped.has(a.id) ? 'is-dropped' : null },
+                { class: dropped.has(a.id) ? 'is-dropped' : null, 'data-key': a.id },
                 el('span', { class: 'gr-row-name', text: a.name }),
                 a.missing && a.graded ? el('span', { class: 'gr-tag is-missing', text: 'Missing' }) : null,
                 dropped.has(a.id) ? el('span', { class: 'gr-tag', text: 'Dropped' }) : null,
@@ -360,7 +362,7 @@ function gpaCard(view, courses, { savePref, pick }) {
       out.rows.map((row) =>
         el(
           'li',
-          { class: `gpa-row${row.id === picked ? ' is-picked' : ''}${row.counted ? '' : ' is-out'}` },
+          { class: `gpa-row${row.id === picked ? ' is-picked' : ''}${row.counted ? '' : ' is-out'}`, 'data-key': row.id ?? row.name },
           el(
             'div',
             { class: 'gpa-line' },

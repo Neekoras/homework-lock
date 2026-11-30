@@ -8,7 +8,7 @@ header {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 14px 10px;
+  padding: 8px 14px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -30,7 +30,7 @@ header {
 }
 
 header h1 {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -45,24 +45,45 @@ header h1 {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 14px 0;
+  padding: 8px 14px 0;
 }
 
 .status-row .strip {
   flex: 1;
   min-width: 0;
+  padding: 4px 10px;
 }
 
+/* The status and the timer read as one band: no second fill, one line underneath. */
 .focus {
-  margin-top: 8px;
-  border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
-  padding: 10px 14px;
-  background: var(--bg);
+  padding: 6px 14px 8px;
+  gap: 8px;
 }
 
 .focus .timer {
-  font-size: 22px;
+  font-size: 20px;
+}
+
+/* In the pop-up the timer's controls are the small size, like the buttons in the header. */
+.focus .btn,
+.focus select {
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.focus .btn {
+  padding: 0 10px;
+}
+
+/* One treatment for small group labels, the same on the blocked page. */
+.group-label,
+.focus-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
 }
 
 .quick-add {
@@ -87,7 +108,7 @@ header h1 {
 }
 
 .scroll {
-  max-height: 400px;
+  max-height: 430px;
   overflow-y: auto;
 }
 
@@ -95,11 +116,10 @@ header h1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12.5px;
+  gap: 8px;
+  padding: 8px 14px 0;
+  font-size: 12px;
   color: var(--ink-2);
-  background: var(--surface);
 }
 
 .plan-line strong {
@@ -109,16 +129,23 @@ header h1 {
 
 .section-title {
   font-size: 13px;
-  padding: 10px 14px 4px;
+  padding: 8px 14px 2px;
   color: var(--ink-2);
 }
 
+/* Later sections start with a line, now that the first one has none above it. */
+.scroll > .section-title ~ .section-title {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
 .work li {
-  padding: 8px 14px;
+  padding: 7px 14px;
 }
 
 .group-label {
-  padding: 8px 14px 2px;
+  padding: 6px 14px 2px;
 }
 
 .more {
