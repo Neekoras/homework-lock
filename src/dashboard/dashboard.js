@@ -11,6 +11,7 @@ import {
   firstName,
   focusControl,
   minutesLabel,
+  slowButton,
   startTicker,
   strip,
   todoList,
@@ -92,6 +93,22 @@ function connect(view, message = null) {
   const token = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Access token (optional)' })
   const error = el('p', { class: 'error', role: 'alert', text: message ?? '' })
   const button = el('button', { class: 'btn primary', type: 'submit', text: 'Connect Canvas' })
+  // A look around first: made-up classes and homework, with no permission asked and nothing read from Canvas.
+  const tryDemo = el('button', {
+    class: 'btn',
+    type: 'button',
+    text: 'Try it with sample data',
+    onclick: async () => {
+      tryDemo.disabled = true
+      const result = await send('start-demo')
+      if (!result || result.error) {
+        tryDemo.disabled = false
+        error.textContent = 'That didn’t work. Try again.'
+        return
+      }
+      await render({ ...result, forceRender: true })
+    },
+  })
 
   const form = el(
     'form',
@@ -147,17 +164,44 @@ function connect(view, message = null) {
     el('label', { class: 'field' }, el('span', { text: 'Your school’s Canvas address' }), address),
     error,
     button,
+    el('div', { class: 'demo-try' }, tryDemo, el('span', { class: 'muted', text: 'No Canvas login needed. The classes and grades are made up.' })),
     el(
       'details',
       {},
-      el('summary', { text: 'It says I’m not logged in, but I am' }),
+      el('summary', { text: 'Still not working? Use an access token' }),
       el('p', { class: 'muted', text: 'Some schools sign you in on a different address. You can use an access token instead: in Canvas, open Account, then Settings, then New Access Token.' }),
       el('label', { class: 'field' }, el('span', { text: 'Access token (optional)' }), token),
     ),
-    el('p', { class: 'muted', text: 'It only reads your name, classes and due dates. It never submits or changes anything, and nothing leaves your browser.' }),
+    el('p', { class: 'muted', text: 'It reads your name, classes, due dates and grades. Your Canvas data stays in this browser; only your settings sync through Chrome, if you have sync on. It never changes anything in Canvas.' }),
+    el('p', {}, privacyLink()),
   )
   void view
-  return form
+  // Tasks and settings outlive a disconnect, so deleting them has to be reachable from here too.
+  return el('div', { class: 'connect-page' }, form, el('p', { class: 'connect-erase' }, eraseButton('linklike')))
+}
+
+const privacyLink = () => el('a', { class: 'linklike', href: '../privacy/privacy.html', target: '_blank', rel: 'noopener', text: 'How Homework Lock handles your data' })
+
+// Deleting is slow on purpose: a ten-second countdown that can be cancelled.
+const eraseButton = (cls) => slowButton('Delete all my data', 10, async () => render({ ...(await send('erase-all')), forceRender: true }), cls)
+
+/** Clears the sample data and goes back to the connect screen. */
+const leaveDemo = async () => render({ ...(await send('leave-demo')), forceRender: true })
+
+/** Shown on every tab while the sample data is on, so made-up work is never mistaken for the student's own. */
+function demoBanner() {
+  return el(
+    'div',
+    { class: 'demo-banner', role: 'region', 'aria-label': 'Sample data' },
+    el('p', {}, el('strong', { text: 'You’re looking at sample data.' }), ' The classes, homework and grades are made up, and no sites are really blocked. This is a preview.'),
+    el('button', {
+      class: 'btn primary',
+      type: 'button',
+      text: 'Connect Canvas',
+      title: 'Clear the sample data and connect your own Canvas',
+      onclick: leaveDemo,
+    }),
+  )
 }
 
 // ---- the dashboard ------------------------------------------------------------
@@ -168,7 +212,7 @@ let tab = validTabs.has(initialHash) ? initialHash : 'overview'
 
 async function dashboard(view) {
   const refresh = el('button', {
-    class: 'btn',
+    class: 'btn ghost',
     text: 'Refresh',
     onclick: async () => {
       refresh.textContent = 'Refreshing…'
@@ -207,7 +251,7 @@ async function dashboard(view) {
           el('button', { role: 'tab', 'aria-selected': String(tab === 'settings'), onclick: pick('settings'), text: 'Settings' }),
         ),
         el('button', {
-          class: 'btn',
+          class: 'btn primary',
           text: '+ New task',
           onclick: () => {
             showAddTask = !showAddTask
@@ -219,7 +263,7 @@ async function dashboard(view) {
       ),
     ),
     view.lastError ? el('p', { class: 'notice', role: 'alert', text: view.lastError.message }) : null,
-    await setupCard(view, pick('settings')),
+    view.demo ? demoBanner() : await setupCard(view, pick('settings')),
     addTaskPanel(view, (next) => render({ ...next, forceRender: true })),
     tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : tab === 'grades' ? gradesView(view, (next) => render({ ...next, forceRender: true })) : overview(view),
   )
@@ -452,7 +496,7 @@ function addTaskPanel(view, rerender) {
   if (!showAddTask) return null
   const title = el('input', { type: 'text', placeholder: 'e.g. Do the dishes', 'aria-label': 'Task title', autofocus: true })
   const courseNames = [...new Set(view.courses.filter((c) => !c.muted).map((c) => c.name))]
-  const course = el('input', { type: 'text', list: 'course-options', placeholder: 'Personal', 'aria-label': 'Course or category' })
+  const course = el('input', { type: 'text', list: 'course-options', placeholder: 'e.g. Chores (leave empty for Personal)', 'aria-label': 'Course or category' })
   const datalist = el('datalist', { id: 'course-options' }, courseNames.map((n) => el('option', { value: n })))
   const due = el('input', { type: 'datetime-local', 'aria-label': 'Due date' })
   const est = el(
@@ -590,6 +634,7 @@ function overview(view) {
   return el(
     'div',
     {},
+    tonightCard(view), // the night at a glance, above the list so it's read first
     el(
       'div',
       { class: 'layout' },
@@ -600,9 +645,7 @@ function overview(view) {
           'div',
           { class: 'todo-head' },
           el('h2', { text: 'To do' }),
-          anyNew
-            ? el('button', { class: 'linklike', text: 'Got it', title: 'Clear the New and Date changed tags', onclick: async () => rerender(await send('clear-fresh')) })
-            : el('span', { class: 'urgency-key', 'aria-hidden': 'true' }, 'Later', el('span', { class: 'urgency-scale' }), 'Now'),
+          anyNew ? el('button', { class: 'linklike', text: 'Got it', title: 'Clear the New and Date changed tags', onclick: async () => rerender(await send('clear-fresh')) }) : null,
         ),
         todo.shown ? el('p', { class: 'muted todo-hint', text: 'Tick work you finished outside Canvas. Work submitted in Canvas ticks itself.' }) : null,
         todo.shown ? todo.node : emptyNote,
@@ -642,7 +685,6 @@ function overview(view) {
           ),
           focusControl(view, { send, rerender, compact: true }),
         ),
-        tonightCard(view),
       ),
     ),
   )
@@ -659,7 +701,7 @@ function tonightCard(view) {
   const log = view.focusLog
   const count = view.plan.rows.length
   const fact = (label, value, note) =>
-    el('div', { class: 'fact' }, el('dt', { text: label }), el('dd', {}, el('strong', { text: value }), note ? el('span', { text: note }) : null))
+    el('div', { class: 'fact' }, el('dt', { text: label }), el('dd', {}, el('strong', { text: value, title: value }), note ? el('span', { text: note, title: note }) : null))
 
   return el(
     'section',
@@ -669,7 +711,8 @@ function tonightCard(view) {
       'dl',
       { class: 'facts' },
       fact('Work due by tomorrow', count ? `About ${minutesLabel(view.plan.minutes)}` : 'None', null),
-      fact('Next test', nextTest ? nextTest.title : 'None coming up', testWhen),
+      // The tile leads with when it is; which test it is goes underneath.
+      fact('Next test', nextTest ? testWhen : 'None coming up', nextTest ? nextTest.title : null),
       fact('Focused today', log.minutes ? minutesLabel(log.minutes) : 'Not yet', log.sessions ? `${log.sessions} session${log.sessions === 1 ? '' : 's'}` : null),
     ),
   )
@@ -739,7 +782,7 @@ function progressCard(view, courses) {
     { class: 'progress-ring', viewBox: '0 0 220 220', role: 'group', 'aria-label': 'Progress by course. Pick a ring to see that course.' },
     ring(103, total ? done / total : 0, 'var(--ink)', `All courses: ${done} of ${total} done`, { pressed: !picked, dim: Boolean(picked), onPick: choose('all') }),
     withWork.map((c, i) =>
-      ring(89 - i * 14, c.done / (c.open + c.done), courseColor(c.name), `${c.name}: ${c.done} of ${c.open + c.done} done`, {
+      ring(89 - i * 13, c.done / (c.open + c.done), courseColor(c.name), `${c.name}: ${c.done} of ${c.open + c.done} done`, {
         pressed: picked === c,
         dim: Boolean(picked) && picked !== c,
         onPick: choose(c.name),
@@ -927,7 +970,7 @@ function coursesView(view) {
           'div',
           { class: 'courses-grid' },
           view.courses.map((c) => {
-            const gradeText = c.score != null ? `${Number(c.score).toFixed(1)}%${c.grade ? ` · ${c.grade}` : ''}` : c.grade || 'No grade'
+            const gradeText = c.hideTotals ? 'Hidden by school' : c.score != null ? `${Number(c.score).toFixed(1)}%${c.grade ? ` · ${c.grade}` : ''}` : c.grade || 'No grade'
             return el(
               'section',
               { class: `card course-card${c.muted ? ' muted-course' : ''}`, 'data-key': c.id ?? c.name },
@@ -977,23 +1020,19 @@ async function settingsView(view) {
   return el(
     'div',
     { class: 'settings-wrap' },
-    lookPanel(view),
-    focusSessionsPanel(view),
-    await sitesPanel(view),
-    whenPanel(view),
-    openingPanel(view),
-    remindersPanel(view),
-    canvasPanel(view),
+    // Two columns on a wide page: everything that blocks sites, then everything about the app itself.
+    el('div', { class: 'settings-col' }, await sitesPanel(view), whenPanel(view), openingPanel(view), focusSessionsPanel(view)),
+    el('div', { class: 'settings-col' }, lookPanel(view), remindersPanel(view), canvasPanel(view)),
   )
 }
 
-/** One count for the top of the page: everything open, and how much of it keeps the sites blocked. */
+/** One line for the top of the page: what has to be finished to unblock the sites first, then everything open. */
 function summary(view) {
   const open = byUrgency(view.items, view.manualDone, new Date()).length
   const blocking = view.lock.blocking.length
   if (!open) return 'Nothing to do'
-  if (!view.settings.lockEnabled || !blocking) return `${open} to do`
-  return `${open} to do · ${blocking} must be done to unblock sites`
+  if (view.demo || !view.settings.lockEnabled || !blocking) return `${open} to do`
+  return `Finish ${blocking} to unblock your sites · ${open} to do in all`
 }
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -1125,7 +1164,7 @@ function whenPanel(view) {
           ),
           el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: s.includeOverdue, onchange: (e) => save(view, { includeOverdue: e.target.checked }) }), 'Overdue homework counts'),
           el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: s.includeTests, onchange: (e) => save(view, { includeTests: e.target.checked }) }), 'Tests count until I tick “Studied today”'),
-          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: Boolean(s.hours), onchange: (e) => save(view, { hours: e.target.checked ? { start: '15:00', end: '22:00' } : null }) }), 'Only between these times'),
+          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: Boolean(s.hours), onchange: (e) => save(view, { hours: e.target.checked ? { start: '15:00', end: '22:00' } : null }) }), el('span', {}, 'Only between these times', s.hours ? null : el('span', { class: 'muted', text: ' (off: blocks at any time of day)' }))),
           s.hours
             ? [
                 el(
@@ -1175,7 +1214,7 @@ function openingPanel(view) {
       el('span', { text: 'While work is due' }),
       select(s.blockStyle, [['pause', 'Make me wait, then give me a pass'], ['block', 'Keep it blocked until my work is done']], (v) => save(view, { blockStyle: v })),
     ),
-    el('p', { class: 'muted', text: 'Blocked hours always use the wait.' }),
+    s.schedule.enabled ? el('p', { class: 'muted', text: 'During blocked hours you always get the wait-then-pass screen.' }) : null,
     waits
       ? [
           el('label', { class: 'field' }, el('span', { text: 'First wait (seconds)' }), number(s.pauseSeconds, 5, 120, (v) => save(view, { pauseSeconds: v }))),
@@ -1236,8 +1275,16 @@ function canvasPanel(view) {
     'section',
     { class: 'card panel', 'aria-label': 'Canvas and sync' },
     el('h2', { text: 'Canvas & sync' }),
-    el('p', {}, `Connected as ${view.canvas.name} at `, el('span', { class: 'mono', text: new URL(view.canvas.baseUrl).hostname }), '.'),
-    el('button', { class: 'btn', text: 'Disconnect', onclick: async () => render({ ...(await send('disconnect')), forceRender: true }) }),
+    // The sample account isn't a real one, so there is nothing to be "connected as" or to disconnect from.
+    view.demo
+      ? el('p', { text: 'You’re looking at sample data, not a real Canvas account.' })
+      : el('p', {}, `Connected as ${view.canvas.name} at `, el('span', { class: 'mono', text: new URL(view.canvas.baseUrl).hostname }), '.'),
+    view.demo
+      ? el('button', { class: 'btn', text: 'Leave sample data', onclick: leaveDemo })
+      : el('button', { class: 'btn', text: 'Disconnect', onclick: async () => render({ ...(await send('disconnect')), forceRender: true }) }),
+    el('p', {}, privacyLink()),
+    eraseButton(),
+    el('p', { class: 'muted', text: 'This removes your classes, tasks, ticks, grades, reminders and settings from this browser. It can’t be undone.' }),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: view.settings.syncEnabled !== false, onchange: (e) => save(view, { syncEnabled: e.target.checked }) }), 'Sync settings and blocked sites across my Chrome profiles'),
   )
 }

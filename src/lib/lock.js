@@ -198,6 +198,30 @@ export function scheduleUntil(schedule, now) {
   return null
 }
 
+/** How long a focus session lasts from start to finish, in ms, or null if it didn't record that. */
+export function focusLength(focus) {
+  const span = focus?.until - focus?.startedAt
+  if (span > 0) return span
+  return focus?.minutes > 0 ? focus.minutes * 60_000 : null
+}
+
+/** How far through a countdown of `totalMs` ending at `until` we are, from 0 to 100. */
+export function progressPercent(until, totalMs, nowMs) {
+  if (!(totalMs > 0)) return 0
+  return Math.max(0, Math.min(100, ((totalMs - Math.max(0, until - nowMs)) / totalMs) * 100))
+}
+
+/**
+ * Should this row say "Blocks sites"? It means: this is one of the things keeping the sites blocked,
+ * now or as soon as a pass, a break or the hours outside the blocking hours are over. So it stays
+ * through those, and is never shown with blocking switched off or on sample data, where nothing is blocked.
+ * @param {Set<string>} blockingIds  ids of `lock.blocking`, which is `blockingItems`
+ */
+export function showsBlocksChip(item, view, blockingIds) {
+  if (view?.demo || view?.settings?.lockEnabled === false) return false
+  return blockingIds.has(item.id)
+}
+
 export function lockState({ items, settings, manualDone, breakState, focus, pass, now }) {
   const t = now.getTime()
   const blocking = blockingItems(items ?? [], settings, manualDone, now)
@@ -226,6 +250,8 @@ export function lockState({ items, settings, manualDone, breakState, focus, pass
     restUntil,
     passUntil,
     scheduleUntil: scheduledUntil,
+    // How long the running session is in all, so its progress bar is measured against itself.
+    focusTotalMs: focusUntil ? focusLength(focus) : null,
     focusTask: focusUntil ? focus?.taskTitle ?? null : null,
   }
 }
@@ -574,8 +600,12 @@ export function courseSummaries(items, courses, manualDone, settings, now) {
       id: c.id ?? null,
       name: c.name,
       courseCode: c.courseCode ?? null,
-      score: c.score ?? null,
-      grade: c.grade ?? null,
+      score: c.hideTotals ? null : (c.score ?? null),
+      grade: c.hideTotals ? null : (c.grade ?? null),
+      // Canvas's grade is for this grading period (null: the whole course).
+      gradingPeriodId: c.gradingPeriodId ?? null,
+      // The school doesn't show students a total for this class, so the pages don't either.
+      hideTotals: Boolean(c.hideTotals),
       open: 0,
       overdue: 0,
       done: 0,
@@ -592,6 +622,8 @@ export function courseSummaries(items, courses, manualDone, settings, now) {
         courseCode: null,
         score: null,
         grade: null,
+        gradingPeriodId: null,
+        hideTotals: false,
         open: 0,
         overdue: 0,
         done: 0,

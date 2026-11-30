@@ -215,15 +215,17 @@ export function canvasClient(baseUrl, { fetch: fetchFn = fetch, token } = {}) {
             const student = pickEnrollment(c.enrollments)
             const periodId = student?.current_grading_period_id ?? null
             const inPeriod = periodId != null && student.current_period_computed_current_score != null
+            // The school chose not to show students a total for this class, so none is kept.
+            const hideTotals = Boolean(c.hide_final_grades)
             return {
               id: c.id,
               name: c.name,
               courseCode: c.course_code ?? null,
-              score: (inPeriod ? student.current_period_computed_current_score : student?.computed_current_score) ?? null,
-              grade: (inPeriod ? student.current_period_computed_current_grade : student?.computed_current_grade) ?? null,
-              gradingPeriodId: periodId,
-              // The school chose not to show students a total for this class.
-              hideTotals: Boolean(c.hide_final_grades),
+              score: hideTotals ? null : ((inPeriod ? student.current_period_computed_current_score : student?.computed_current_score) ?? null),
+              grade: hideTotals ? null : ((inPeriod ? student.current_period_computed_current_grade : student?.computed_current_grade) ?? null),
+              // Only named when the grade above really is the period's: a whole-course grade must not be read as a period's.
+              gradingPeriodId: inPeriod ? periodId : null,
+              hideTotals,
             }
           })
       } catch (error) {

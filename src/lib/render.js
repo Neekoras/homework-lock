@@ -1,7 +1,7 @@
 // Shared UI builders for the popup, dashboard, and blocked page.
 // All text from Canvas goes in with textContent, never as HTML.
 
-import { ESTIMATE_CHOICES, GROUPS, repeatLabel, byUrgency, estimate, groupOf, isDone, ranked, urgency, whyImportant } from './lock.js'
+import { ESTIMATE_CHOICES, GROUPS, repeatLabel, byUrgency, estimate, groupOf, isDone, progressPercent, ranked, showsBlocksChip, urgency, whyImportant } from './lock.js'
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag)
@@ -84,7 +84,9 @@ function metaNode(item, extra = []) {
       ),
     )
   }
-  const tail = [item.isCustom ? null : item.typeLabel, item.repeat ? repeatLabel(item) : null, item.points ? `${item.points} pts` : null, ...extra].filter(Boolean).join(' · ')
+  // A test says "Test" once, in place of Canvas's own word for it ("Assignment"); a real quiz stays "Quiz".
+  const kind = item.isTest && item.typeLabel !== 'Quiz' ? 'Test' : item.isCustom ? null : item.typeLabel
+  const tail = [kind, item.repeat ? repeatLabel(item) : null, item.points ? `${item.points} pts` : null, ...extra].filter(Boolean).join(' · ')
   if (tail) parts.push(el('span', { class: 'meta-tail', text: tail }))
   return el('span', { class: 'meta-row' }, parts)
 }
@@ -100,7 +102,7 @@ function estimateSelect(item, view, onEstimate) {
       'aria-label': `Time for ${item.title}`,
       onchange: (e) => onEstimate(item, Number(e.target.value)),
     },
-    choices.map((m) => el('option', { value: m, selected: m === current, text: minutesLabel(m) })),
+    choices.map((m) => el('option', { value: m, selected: m === current, text: `Takes ${minutesLabel(m)}` })),
   )
 }
 
@@ -122,13 +124,13 @@ export function workList(items, { view, onToggle, onDelete, onEstimate, limit = 
       if (shown >= limit) break
       shown++
       const done = isDone(item, view.manualDone, now)
-      const title = titleOf(item, view)
+      const title = titleOf(item, view, done ? null : blocksChip(item, view, blocking))
       list.append(
         el(
           'li',
           { class: [group === 'Overdue' && !done ? 'overdue' : '', done ? 'done' : '', blocking.has(item.id) ? 'counts' : ''].join(' ').trim(), 'data-key': item.id },
           checkbox(item, view, done, onToggle),
-          el('span', {}, title, metaNode(item, done ? [] : blocksTag(item, view, blocking))),
+          el('span', {}, title, metaNode(item)),
           el(
             'span',
             { class: 'due-col' },
@@ -146,8 +148,8 @@ export function workList(items, { view, onToggle, onDelete, onEstimate, limit = 
   return { node: frag, shown, total: items.filter((i) => groups.includes(groupOf(i, now))).length }
 }
 
-/** The title of an item, linked to Canvas, with a tag if it was just posted or its date moved. */
-function titleOf(item, view) {
+/** The title of an item, linked to Canvas, with a tag if it was just posted or its date moved, and the "Blocks sites" chip. */
+function titleOf(item, view, chip = null) {
   const mark = view.fresh?.[item.id]
   const tag = mark
     ? el('span', { class: `tag ${mark.kind}`, text: mark.kind === 'new' ? 'New' : 'Date changed' })
@@ -157,12 +159,12 @@ function titleOf(item, view) {
   const name = item.url
     ? el('a', { class: 'title', href: item.url, target: '_blank', rel: 'noreferrer', text: item.title })
     : el('span', { class: 'title', text: item.title })
-  return tag ? el('span', { class: 'title-row' }, name, tag) : name
+  return tag || chip ? el('span', { class: 'title-row' }, name, tag, chip) : name
 }
 
 /**
  * The tick box. For homework it means "done" (Canvas ticks it itself when work is handed in);
- * for a test it means "studied today", and says so beside the box rather than in a hover tip.
+ * for a test it means "I studied today", and says so under the title (placed there by CSS) rather than in a hover tip.
  */
 function checkbox(item, view, done, onToggle) {
   const box = el('input', {
@@ -174,15 +176,34 @@ function checkbox(item, view, done, onToggle) {
   if (!item.isTest || done) return box
   return el(
     'label',
-    { class: 'studied-chip', style: 'display:inline-flex;align-items:center;gap:6px;flex:none;font-size:11.5px;color:var(--ink-2);white-space:nowrap;cursor:pointer' },
+    { class: 'studied-chip' },
     box,
-    el('span', { 'aria-hidden': 'true', text: 'Studied today' }),
+    el('span', { class: 'studied-text', 'aria-hidden': 'true', text: 'I studied today' }),
   )
 }
 
-/** The words that mark a row as one that keeps the sites blocked. */
-function blocksTag(item, view, blocking) {
-  return view.settings?.lockEnabled !== false && blocking.has(item.id) ? ['Blocks sites'] : []
+/** A small padlock, drawn rather than typed so it looks the same everywhere. Decoration only. */
+function lockGlyph() {
+  const NS = 'http://www.w3.org/2000/svg'
+  const shape = (tag, attrs) => {
+    const node = document.createElementNS(NS, tag)
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value)
+    return node
+  }
+  const svg = shape('svg', { viewBox: '0 0 24 24', width: 11, height: 11, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })
+  svg.append(shape('rect', { x: 4, y: 11, width: 16, height: 10, rx: 2 }), shape('path', { d: 'M8 11V7a4 4 0 0 1 8 0v4' }))
+  return svg
+}
+
+/** The chip that marks a row as one that keeps the sites blocked. Nothing when it doesn't. */
+function blocksChip(item, view, blocking) {
+  if (!showsBlocksChip(item, view, blocking)) return null
+  return el('span', { class: 'blocks-chip' }, lockGlyph(), 'Blocks sites')
+}
+
+/** The words on a row's chip: always when it's due. What it's worth is already in the line under the title. */
+function dueWords(item, now) {
+  return whyImportant({ ...item, points: 0 }, now)
 }
 
 /**
@@ -195,14 +216,14 @@ export function rankedList(items, { view, onToggle, onDelete, onEstimate, limit 
   const blocking = new Set(view.lock.blocking.map((i) => i.id))
   const list = el('ol', { class: 'work ranked' })
   for (const item of order.slice(0, limit)) {
-    const why = whyImportant(item, now)
+    const why = dueWords(item, now)
     const showEstimate = onEstimate && (!planIds || planIds.has(item.id))
     list.append(
       el(
         'li',
         { class: [why === 'Overdue' ? 'overdue' : '', blocking.has(item.id) ? 'counts' : ''].join(' ').trim(), 'data-key': item.id },
         checkbox(item, view, false, onToggle),
-        el('span', {}, titleOf(item, view), metaNode(item, blocksTag(item, view, blocking))),
+        el('span', {}, titleOf(item, view, blocksChip(item, view, blocking)), metaNode(item)),
         el(
           'span',
           { class: 'due-col' },
@@ -232,17 +253,16 @@ export function todoList(items, { view, onToggle, onDelete, limit = Infinity }) 
   const list = el('ol', { class: 'work todo' })
   for (const item of order.slice(0, limit)) {
     const level = urgency(item, now)
-    const kind = item.isTest && item.typeLabel !== 'Quiz' ? ['Test'] : []
     list.append(
       el(
         'li',
         { 'data-urgency': level, title: URGENCY_WORDS[level], class: blocking.has(item.id) ? 'counts' : null, 'data-key': item.id },
         checkbox(item, view, false, onToggle),
-        el('span', {}, titleOf(item, view), metaNode(item, [...kind, ...blocksTag(item, view, blocking)])),
+        el('span', {}, titleOf(item, view, blocksChip(item, view, blocking)), metaNode(item)),
         el(
           'span',
           { class: 'due-col' },
-          el('span', { class: 'due' }, el('span', { class: 'why', text: whyImportant(item, now) }), item.dueAt ? el('span', { class: 'when', text: dueLabel(item, groupOf(item, now), now) }) : null),
+          el('span', { class: 'due' }, el('span', { class: 'why', text: dueWords(item, now) }), item.dueAt ? el('span', { class: 'when', text: dueLabel(item, groupOf(item, now), now) }) : null),
           item.isCustom && onDelete
             ? el('button', { class: 'del-btn', 'aria-label': `Delete ${item.title}`, title: 'Delete task', text: '×', onclick: () => onDelete(item) })
             : null,
@@ -277,6 +297,11 @@ export function doneList(items, { view, onToggle, onDelete }) {
 }
 
 /** mm:ss until a time. */
+/** How far through a countdown we are, as a CSS width. The ticker and the first paint share this so the bar never jumps. */
+function progressWidth(until, totalMs) {
+  return `${progressPercent(until, totalMs, Date.now()).toFixed(1)}%`
+}
+
 export function timeLeft(until) {
   const seconds = Math.max(0, Math.round((until - Date.now()) / 1000))
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
@@ -289,11 +314,7 @@ export function startTicker(onFinish, { playSoundOnFinish = () => false } = {}) 
       const until = Number(node.dataset.until)
       node.textContent = timeLeft(until)
       const progress = node.dataset.progressId ? document.getElementById(node.dataset.progressId) : null
-      if (progress && node.dataset.totalMs) {
-        const total = Number(node.dataset.totalMs)
-        const pct = Math.max(0, Math.min(100, ((total - Math.max(0, until - Date.now())) / total) * 100))
-        progress.style.width = `${pct.toFixed(1)}%`
-      }
+      if (progress && node.dataset.totalMs) progress.style.width = progressWidth(until, Number(node.dataset.totalMs))
       if (until <= Date.now() && !node.dataset.fired) {
         node.dataset.fired = '1'
         if (playSoundOnFinish()) playChime()
@@ -335,7 +356,8 @@ export function focusControl(view, { send, rerender, compact = false }) {
   const lock = view.lock
   const go = async (type, payload) => rerender(await send(type, payload))
   if (lock.reason === 'focus') {
-    const totalMs = (view.settings.focusMinutes || 25) * 60_000
+    // This session's own length, not the default one: a 60 minute session fills over 60 minutes.
+    const totalMs = lock.focusTotalMs || (view.settings.focusMinutes || 25) * 60_000
     return el(
       'div',
       { class: 'focus running' },
@@ -344,7 +366,7 @@ export function focusControl(view, { send, rerender, compact = false }) {
         { style: 'min-width:0;flex:1' },
         el('div', { class: 'focus-label', text: lock.focusTask ? `Focusing · ${lock.focusTask}` : 'Focus session' }),
         el('div', { class: 'timer', 'data-until': lock.focusUntil, 'data-total-ms': totalMs, 'data-progress-id': 'focus-bar', text: timeLeft(lock.focusUntil) }),
-        el('div', { class: 'focus-progress' }, el('span', { id: 'focus-bar', style: 'width:12%' })),
+        el('div', { class: 'focus-progress' }, el('span', { id: 'focus-bar', style: `width:${progressWidth(lock.focusUntil, totalMs)}` })),
       ),
       slowButton('End early', 10, () => go('end-focus'), 'btn small'),
     )
@@ -374,8 +396,8 @@ export function focusControl(view, { send, rerender, compact = false }) {
     'div',
     { class: 'focus idle' },
     compact
-      ? el('div', {}, el('div', { class: 'focus-label', text: 'Focus session' }), el('div', { class: 'muted', style: 'font-size:12px', text: `${view.settings.focusBreakMinutes}m break after` }))
-      : el('div', {}, el('div', { class: 'focus-label', text: 'Focus session' }), el('p', { class: 'muted', style: 'font-size:12.5px', text: `Blocks distracting sites, then gives a ${view.settings.focusBreakMinutes}-minute break.` })),
+      ? el('div', {}, el('div', { class: 'focus-label', text: 'Focus session' }), el('div', { class: 'muted', style: 'font-size:12px', text: `then a ${view.settings.focusBreakMinutes} min break` }))
+      : el('div', {}, el('div', { class: 'focus-label', text: 'Focus session' }), el('p', { class: 'muted', style: 'font-size:12.5px', text: `Blocks distracting sites, then gives a ${view.settings.focusBreakMinutes} min break.` })),
     taskPick,
     el(
       'div',

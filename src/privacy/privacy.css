@@ -1,0 +1,104 @@
+/* The privacy page: one column of plain text, in the same colours and type as the rest (see ../ui.css). */
+
+body {
+  padding: 48px 20px 72px;
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+main {
+  width: min(64ch, 100%);
+  margin: 0 auto;
+}
+
+.eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+h1 {
+  margin-top: 6px;
+  font-size: clamp(28px, 5vw, 36px);
+  text-wrap: balance;
+}
+
+.lede {
+  margin-top: 12px;
+  font-size: 18px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+section {
+  margin-top: 40px;
+}
+
+h2 {
+  font-size: 20px;
+}
+
+section p,
+section ul,
+section dl {
+  margin: 10px 0 0;
+  text-wrap: pretty;
+}
+
+ul {
+  padding-left: 1.2em;
+}
+
+li + li {
+  margin-top: 4px;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+
+/* Each permission: its name as Chrome writes it, then why it's needed. */
+dl {
+  border-top: 1px solid var(--line);
+}
+
+dl > div {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+dt {
+  font-weight: 600;
+}
+
+dd {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+}
+
+.note {
+  margin-top: 16px;
+  padding: 12px 14px;
+  background: var(--sunken);
+  border-radius: var(--radius);
+  font-size: 15px;
+}
+
+/* The owner fills this line in before publishing. */
+.placeholder {
+  padding: 10px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+}
+
+footer {
+  margin-top: 48px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--ink-2);
+}

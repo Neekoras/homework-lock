@@ -252,3 +252,25 @@ test('with several enrollments in one class, uses the active student one that ha
   const [course] = await canvasClient(BASE, { fetch }).courses()
   assert.deepEqual([course.score, course.grade], [85, 'B'])
 })
+
+test('a hidden total is not kept, even when Canvas sends one', async () => {
+  const enrollments = [{ type: 'student', computed_current_score: 91.2, computed_current_grade: 'A-' }]
+  const fetch = fakeFetch({
+    '/api/v1/courses?': { body: [{ id: 1, name: 'Band', hide_final_grades: true, enrollments }, { id: 2, name: 'Art', enrollments }] },
+  })
+  const courses = await canvasClient(BASE, { fetch }).courses()
+  assert.deepEqual(courses.map((c) => [c.hideTotals, c.score, c.grade]), [[true, null, null], [false, 91.2, 'A-']])
+})
+
+test('a grading period with no score of its own is not named: the whole-course grade stands as just that', async () => {
+  const fetch = fakeFetch({
+    '/api/v1/courses?': {
+      body: [
+        // A new quarter with nothing graded yet: Canvas names the period but has no score for it.
+        { id: 1, name: 'AP Biology', enrollments: [{ type: 'student', computed_current_score: 71, computed_current_grade: 'C-', current_grading_period_id: 44, current_period_computed_current_score: null }] },
+      ],
+    },
+  })
+  const [course] = await canvasClient(BASE, { fetch }).courses()
+  assert.deepEqual([course.score, course.grade, course.gradingPeriodId], [71, 'C-', null])
+})

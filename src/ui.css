@@ -346,7 +346,7 @@ select {
   padding: 10px 16px 4px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-3);
 }
@@ -833,7 +833,7 @@ select {
 .focus-label {
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-3);
 }
@@ -1003,8 +1003,10 @@ select {
   --u: var(--u0);
   --u-soft: var(--u0-soft);
   align-items: center;
-  padding: 12px 16px 12px 14px;
-  box-shadow: inset 4px 0 0 var(--u);
+  gap: 12px;
+  padding: 14px 16px;
+  /* The pill says how urgent a row is; the bar only echoes it. */
+  box-shadow: inset 2px 0 0 var(--u);
 }
 
 .work.todo li[data-urgency='1'] {
@@ -1029,6 +1031,12 @@ select {
 
 .work.todo .title {
   font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+.work.todo .meta-row {
+  margin-top: 3px;
 }
 
 .work.todo .due {
@@ -1052,21 +1060,6 @@ select {
   font-family: var(--mono);
   font-size: 11px;
   color: var(--ink-3);
-}
-
-.urgency-key {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-
-.urgency-scale {
-  width: 64px;
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(to right, var(--u0), var(--u1), var(--u2), var(--u3), var(--u4));
 }
 
 /* ---- colour themes ----
@@ -1197,4 +1190,76 @@ select {
   width: 12px;
   height: 12px;
   border-radius: 50%;
+}
+
+/* ---- clarity fixes ---- */
+
+/* "Blocks sites": the reason a row matters, as a chip beside its title. */
+.blocks-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 1px 7px 1px 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.blocks-chip svg {
+  flex: none;
+}
+
+/* A test's tick box keeps its label, but the words sit under the title so every row starts with its title. */
+.studied-chip {
+  display: contents;
+}
+
+.studied-chip .studied-text {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: start;
+  margin-top: -8px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.studied-chip:hover .studied-text {
+  color: var(--ink);
+}
+
+/* The time estimate now reads "Takes 30 min". */
+.estimate-pill {
+  flex: none;
+}
+
+/* Blocked page: the name of the pass slider, and a main button that can hold a long title. */
+.pass-label {
+  margin-left: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.start-link {
+  max-width: min(100%, 26rem);
+  min-width: 0;
+}
+
+.start-link .start-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The numbered list has one more column in front. */
+.work.ranked .studied-chip .studied-text {
+  grid-column: 3;
 }

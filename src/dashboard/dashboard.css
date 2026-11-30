@@ -13,7 +13,7 @@
   justify-content: space-between;
   gap: 14px;
   padding-bottom: 16px;
-  margin-bottom: 18px;
+  margin-bottom: 20px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -24,9 +24,9 @@
 }
 
 .brand-mark {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
   background: var(--accent);
   color: var(--accent-ink);
   display: grid;
@@ -35,13 +35,20 @@
 }
 
 .brand h1 {
-  font-size: 22px;
+  font-size: 26px;
   font-weight: 700;
 }
 
 .brand .muted {
-  margin-top: 2px;
-  font-size: 12.5px;
+  margin-top: 3px;
+  font-size: 13px;
+}
+
+/* The connect card's heading stays the size it was. */
+.connect .brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
 }
 
 .top-actions {
@@ -92,10 +99,10 @@
 }
 
 .plan-stats .eyebrow {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   color: var(--ink-3);
   margin-right: 2px;
 }
@@ -299,7 +306,12 @@
 }
 
 .subview-head h2 {
-  font-size: 18px;
+  font-size: 22px;
+}
+
+.subview-head .muted {
+  margin-top: 3px;
+  font-size: 13px;
 }
 
 .upcoming-grid {
@@ -309,7 +321,19 @@
 
 .day-card .section-header {
   background: var(--sunken);
-  padding: 9px 16px;
+  padding: 10px 16px;
+}
+
+.day-card .section-header strong {
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.day-card .work .title {
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .day-card.is-overdue .section-header {
@@ -344,8 +368,11 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-weight: 600;
-  font-size: 14.5px;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
 }
 
 .grade-badge {
@@ -353,7 +380,7 @@
   border-radius: 6px;
   background: var(--sunken);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -375,16 +402,47 @@
 
 /* ---- structured settings ---- */
 
+/* Two columns of panels on a wide page, one below 900px. */
 .settings-wrap {
-  max-width: 760px;
   display: grid;
-  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.settings-col {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .settings-wrap {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 720px;
+  }
 }
 
 .panel {
-  padding: 16px;
+  padding: 18px 20px 20px;
   display: grid;
   gap: 12px;
+}
+
+/* A grid stretches its children, which made every button as wide as the panel. */
+.panel > .btn,
+.panel > .slow {
+  justify-self: start;
+}
+
+/* Switch rows are one height, and a run of them sits closer together than unrelated controls. */
+.panel .check {
+  min-height: 32px;
+  line-height: 1.3;
+}
+
+.panel .check + .check {
+  margin-top: -8px;
 }
 
 .panel-head {
@@ -395,7 +453,7 @@
 }
 
 .panel h2 {
-  font-size: 15.5px;
+  font-size: 18px;
 }
 
 .panel p {
@@ -446,14 +504,22 @@
 }
 
 .sites button {
+  position: relative;
   border: 0;
   background: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
   cursor: pointer;
   color: var(--ink-2);
   line-height: 1;
+}
+
+/* The cross is small, so the area that takes a click reaches past it. */
+.sites button::after {
+  content: '';
+  position: absolute;
+  inset: -5px -3px;
 }
 
 .sites button:hover {
@@ -537,7 +603,7 @@ details .field {
 
 .todo-head h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 20px;
 }
 
 .todo-focus {
@@ -584,8 +650,9 @@ details .field {
 
 .progress-figure {
   position: relative;
-  width: 220px;
-  height: 220px;
+  width: 232px;
+  max-width: 100%;
+  aspect-ratio: 1;
 }
 
 .progress-ring {
@@ -596,7 +663,12 @@ details .field {
 
 .progress-ring circle {
   fill: none;
-  stroke-width: 10;
+  stroke-width: 8;
+}
+
+/* What isn't done yet is a hairline, so the arcs and the figure in the middle carry the picture. */
+.progress-ring .ring-track {
+  stroke-width: 2;
 }
 
 /* A slightly wider invisible band, so a ring is easy to click. */
@@ -623,7 +695,7 @@ details .field {
 
 .ring:hover .ring-track,
 .ring:focus-visible .ring-track {
-  stroke: var(--line-strong);
+  stroke: var(--ink-3);
 }
 
 .progress-picked {
@@ -648,7 +720,7 @@ details .field {
 }
 
 .ring-track {
-  stroke: var(--sunken);
+  stroke: var(--line-strong);
 }
 
 .ring-done {
@@ -662,14 +734,18 @@ details .field {
   place-content: center;
   justify-items: center;
   pointer-events: none;
+  gap: 2px;
   font-size: 12px;
   color: var(--ink-2);
 }
 
 .progress-center strong {
   font-family: var(--display);
-  font-size: 26px;
-  line-height: 1.1;
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
 
@@ -688,13 +764,14 @@ details .field {
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  min-height: 32px;
+  padding: 5px 8px;
   border: 0;
   border-radius: var(--radius);
   background: none;
   color: var(--ink);
   font: inherit;
-  font-size: 13px;
+  font-size: 13.5px;
   text-align: left;
   cursor: pointer;
 }
@@ -747,6 +824,7 @@ details .field {
 
 .layout .todo-focus {
   display: grid;
+  justify-content: stretch; /* so the Start focus row fills the card */
   gap: 10px;
   padding: 14px 16px;
 }
@@ -760,25 +838,36 @@ details .field {
   flex: 1;
 }
 
+/* Tonight: three stat tiles across the top of the To do tab, the first thing read. */
 .tonight-card {
-  padding: 14px 16px;
-}
-
-.tonight-card h2 {
-  margin: 0 0 8px;
-  font-size: 14.5px;
+  margin-bottom: 20px;
+  padding: 14px 20px 16px;
+  display: grid;
+  gap: 10px;
 }
 
 .facts {
   margin: 0;
   display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .fact {
+  min-width: 0;
   display: grid;
-  gap: 1px;
-  padding: 8px 0;
-  border-top: 1px solid var(--line);
+  align-content: start;
+  gap: 3px;
+  padding: 0 20px;
+  border-left: 1px solid var(--line);
+}
+
+.fact:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.fact:last-child {
+  padding-right: 0;
 }
 
 .fact dt {
@@ -788,24 +877,50 @@ details .field {
 
 .fact dd {
   margin: 0;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 13px;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
 }
 
-.fact dd strong {
-  font-weight: 600;
+.fact dd strong,
+.fact dd span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.fact dd strong {
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
 .fact dd span {
-  flex: none;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--ink-2);
+}
+
+@media (max-width: 720px) {
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .fact,
+  .fact:first-child,
+  .fact:last-child {
+    padding: 10px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .fact:first-child {
+    padding-top: 0;
+    border-top: 0;
+  }
 }
 
 /* ---- motion: one short entrance, and small responses to what you do ---- */
@@ -992,11 +1107,21 @@ details .field {
   justify-content: flex-end;
 }
 
-.sub-head {
-  margin: 6px 0 0;
-  font-size: 12px;
+/* The small label over a group of controls: the same treatment as .group-label and .focus-label. */
+.sub-head,
+.tonight-card h2 {
+  margin: 0;
+  font-family: var(--body);
+  font-size: 11px;
   font-weight: 600;
-  color: var(--ink-2);
+  letter-spacing: 0.06em;
+  line-height: 1.45;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.sub-head {
+  margin-top: 8px;
 }
 
 @keyframes dialog-in {
@@ -1034,14 +1159,25 @@ details .field {
 
 .inbox-bell {
   position: relative;
-  width: 36px;
+  width: 34px;
   padding: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+}
+
+.inbox-bell:hover:not(:disabled),
+.inbox-bell[aria-expanded='true'] {
+  background: var(--sunken);
+  border-color: transparent;
+  color: var(--ink);
 }
 
 .inbox-dot {
   position: absolute;
-  top: -6px;
-  right: -6px;
+  top: -5px;
+  right: -5px;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -1525,6 +1661,13 @@ details .field {
   font-size: 12.5px;
 }
 
+/* "Your school doesn't show grade totals for this class": a calm note where the figure would be. */
+.gr-hidden {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
 .gr-needs {
   display: grid;
   gap: 12px;
@@ -1867,7 +2010,8 @@ details .field {
 
 @media (prefers-reduced-motion: no-preference) {
   #app.enter .layout > :nth-child(2),
-  #app.enter .layout > :nth-child(2) .card {
+  #app.enter .layout > :nth-child(2) .card,
+  #app.enter .settings-col:nth-child(2) .card {
     animation-delay: 60ms;
   }
 
@@ -1973,4 +2117,51 @@ details .field {
 
 .upcoming-grid.by-day .group-label {
   display: none;
+}
+
+/* ---- sample data: the offer on the connect screen, and the banner while it's on ---- */
+
+.demo-try {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.demo-try .btn {
+  width: 100%;
+}
+
+.demo-banner {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.demo-banner p {
+  margin: 0;
+  flex: 1 1 280px;
+}
+
+/* ---- clarity fixes ---- */
+
+/* A quiet way to delete everything, under the connect card. */
+.connect-erase {
+  max-width: 480px;
+  margin: 14px auto 0;
+  text-align: center;
+}
+
+.connect-erase .linklike {
+  color: var(--ink-3);
 }

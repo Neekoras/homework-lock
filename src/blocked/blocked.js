@@ -1,5 +1,5 @@
 import { onChange, openDashboard, send } from '../lib/bridge.js'
-import { cleanSite, returnUrl, PASS_MIN_MINUTES as PASS_MIN, PASS_MAX_MINUTES as PASS_MAX } from '../lib/lock.js'
+import { cleanSite, ranked, returnUrl, PASS_MIN_MINUTES as PASS_MIN, PASS_MAX_MINUTES as PASS_MAX } from '../lib/lock.js'
 import { pickQuote } from './quotes.js'
 import { applyTheme, el, minutesLabel, rankedList, slowButton, startTicker, timeLeft, workList } from '../lib/render.js'
 import { holdFocus } from '../lib/focus.js'
@@ -52,8 +52,18 @@ function wayOut(blocking) {
   const tests = blocking.filter((item) => item.isTest).length
   const ending = 'and this page goes away on its own.'
   if (!tests) return `Finish ${n === 1 ? 'it' : 'them'} ${ending}`
-  if (tests === n) return `Tick ${n === 1 ? 'it' : 'each'} as “Studied today” ${ending}`
-  return `Finish the homework, tick the ${tests === 1 ? 'test' : 'tests'} as “Studied today”, ${ending}`
+  if (tests === n) return `Tick ${n === 1 ? 'it' : 'each'} as “I studied today” ${ending}`
+  return `Finish the homework, tick the ${tests === 1 ? 'test' : 'tests'} as “I studied today”, ${ending}`
+}
+
+/**
+ * The main button: straight to the most urgent thing that's blocking, on its own Canvas page.
+ * Only ever the link Canvas gave for that item. With none, Canvas's front page; with no Canvas, nothing.
+ */
+function startLink(view) {
+  const top = ranked(view.lock.blocking ?? [], view.manualDone, new Date())[0]
+  if (/^https?:\/\//.test(top?.url ?? '')) return el('a', { class: 'btn primary start-link', href: top.url, title: top.title }, 'Start: ', el('span', { class: 'start-title', text: top.title }))
+  return view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Open Canvas' }) : null
 }
 
 async function render(view) {
@@ -90,7 +100,7 @@ async function render(view) {
         el(
           'div',
           { class: 'actions' },
-          view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Open Canvas' }) : null,
+          startLink(view),
           slowButton('End focus early', 10, async () => render(await send('end-focus'))),
         ),
       ].filter(Boolean),
@@ -161,16 +171,18 @@ async function render(view) {
       el(
         'div',
         { class: 'actions' },
-        view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Back to work' }) : null,
+        startLink(view) ?? '',
         el('button', {
           class: 'btn',
-          text: `Start ${view.settings.focusMinutes}m focus`,
+          text: `Start ${view.settings.focusMinutes} min focus`,
           onclick: async () => render(await send('start-focus', { minutes: view.settings.focusMinutes })),
         }),
         el(
           'span',
           { class: 'pass-pair' },
           go,
+          // Words for sighted readers; the slider carries its own fuller name for screen readers.
+          el('span', { class: 'pass-label', 'aria-hidden': 'true', text: 'Pass length' }),
           el('input', {
             type: 'range',
             id: 'pass-length',
@@ -208,10 +220,10 @@ async function render(view) {
     el(
       'div',
       { class: 'actions' },
-      view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Open Canvas' }) : null,
+      startLink(view) ?? '',
       el('button', {
         class: 'btn',
-        text: `Start ${view.settings.focusMinutes}m focus`,
+        text: `Start ${view.settings.focusMinutes} min focus`,
         onclick: async () => render(await send('start-focus', { minutes: view.settings.focusMinutes })),
       }),
       view.breaksLeft > 0
@@ -225,7 +237,7 @@ async function render(view) {
     el('p', {
       class: 'break-note',
       // A focus session that runs its full length is followed by its own break, whatever is left here.
-      text: view.breaksLeft === 0 ? `No passes left today. Passes reset at midnight. Finishing a focus session still gets you a ${view.settings.focusBreakMinutes}-minute break.` : `${view.breaksLeft} pass${view.breaksLeft === 1 ? '' : 'es'} left today.`,
+      text: view.breaksLeft === 0 ? `No passes left today. Passes reset at midnight. Finishing a focus session still gets you a ${view.settings.focusBreakMinutes} min break.` : `${view.breaksLeft} pass${view.breaksLeft === 1 ? '' : 'es'} left today.`,
     }),
   )
 }
