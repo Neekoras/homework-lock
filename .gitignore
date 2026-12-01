@@ -5,4 +5,6 @@ archive/
 # Build output for the Chrome Web Store zip and e2e runs
 dist/
 .e2e/
+# Screenshots taken while checking the pages by eye
+.ui-shots/
 .claude/

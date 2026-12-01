@@ -206,7 +206,7 @@ try {
   await step('focus time blocks the site with nothing due, then the break lets it through', async () => {
     await dash.reload()
     await dash.getByLabel('Focus length').selectOption('45')
-    await dash.getByRole('button', { name: 'Start focus' }).click()
+    await dash.getByRole('region', { name: 'Focus', exact: true }).getByRole('button', { name: 'Start focus' }).click()
     await dash.getByRole('status').filter({ hasText: 'Focusing' }).first().waitFor()
     await tab.waitForURL(/blocked\.html/) // the open tab is moved off the site
     await tab.getByText('Focus time.').waitFor()
@@ -226,8 +226,40 @@ try {
     await visit(tab)
     await tab.locator('#distraction').waitFor()
     await dash.getByRole('button', { name: 'Skip break' }).click()
-    await dash.getByRole('button', { name: 'Start focus' }).waitFor()
+    await dash.getByRole('region', { name: 'Focus', exact: true }).getByRole('button', { name: 'Start focus' }).waitFor()
     assert.equal((await state()).focus.until, 0) // the session is over
+  })
+
+  await step('the Tonight card starts a session and opens focus mode, a calm scene with the time left', async () => {
+    await dash.locator('.fact-focus').getByRole('button', { name: 'Start focus' }).click()
+    const mode = dash.getByRole('dialog', { name: 'Focus mode' })
+    await mode.waitFor()
+    await mode.getByRole('timer', { name: 'Time left' }).waitFor()
+    await mode.getByText('Sites are blocked until the timer ends.').waitFor()
+    assert.ok((await state()).focus.until > Date.now(), 'a session is running')
+    await dash.waitForTimeout(900)
+    await dash.screenshot({ path: path.join(shots, '18-focus-mode.png') })
+    await dash.emulateMedia({ colorScheme: 'dark' })
+    await dash.waitForTimeout(600)
+    await dash.screenshot({ path: path.join(shots, '18-focus-mode-dark.png') })
+    await dash.emulateMedia({ colorScheme: 'light' })
+    // Back to the dashboard: the session keeps running, and the tile reopens it.
+    await mode.getByRole('button', { name: 'Back to dashboard' }).click()
+    await mode.waitFor({ state: 'hidden' })
+    await dash.waitForTimeout(700)
+    await dash.screenshot({ path: path.join(shots, '18-focus-tile.png'), fullPage: true })
+    await dash.locator('.fact-focus').getByRole('button', { name: 'Open focus mode' }).click()
+    await mode.waitFor()
+    // It survives a reload, and Escape closes it.
+    await dash.reload()
+    await mode.waitFor()
+    await dash.keyboard.press('Escape')
+    await mode.waitFor({ state: 'hidden' })
+    await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'end-focus' }))
+    await dash.reload()
+    const skip = dash.getByRole('button', { name: 'Skip break' })
+    if (await skip.count()) await skip.first().click()
+    await dash.getByRole('region', { name: 'Focus', exact: true }).getByRole('button', { name: 'Start focus' }).waitFor()
   })
 
   await step('newly posted work is flagged with its due date and announced once', async () => {

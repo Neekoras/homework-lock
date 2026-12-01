@@ -2165,3 +2165,423 @@ details .field {
 .connect-erase .linklike {
   color: var(--ink-3);
 }
+
+/* ==========================================================================
+   FOCUS MODE
+   The "Focused today" tile's button, then the full-screen view (src/dashboard/focus-mode.js).
+   See DESIGN.md, "Focus mode".
+   ========================================================================== */
+
+/* ---- the way in: a button on the Focused today tile, a link on the Focus card ---- */
+
+.fact-focus {
+  container-type: inline-size;
+}
+
+.fact-action {
+  justify-self: start;
+  margin-top: 6px;
+}
+
+/* With room to spare the button sits beside the figure instead of under it. */
+@container (min-width: 264px) {
+  .fact-focus dd {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+    align-items: center;
+  }
+
+  .fact-focus dd strong,
+  .fact-focus dd span {
+    grid-column: 1;
+  }
+
+  .fact-action {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    justify-self: end;
+    margin-top: 0;
+  }
+}
+
+.focus-open-link {
+  justify-self: start;
+  padding: 4px 0;
+}
+
+/* The page underneath keeps still while focus mode is open, and is no taller than the window. */
+:root.focus-open,
+:root.focus-open body,
+:root.focus-open #app {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* ---- the view ----
+   A sky on top and the nearest hill underneath. Everything that is read or pressed sits on the
+   nearest hill, one flat colour, so text never crosses the sun, a cloud or a ridge. */
+
+.focus-mode {
+  /* Paper, the default colour theme, doesn't set the hue variables, so each has a fallback. */
+  --fm-ph: var(--ph, 85);
+  --fm-ah: var(--ah, 265);
+  --fm-ac: var(--ac, 0.2);
+
+  /* Daytime. Each colour is light-dark(light theme, dark theme). The hills are in the accent hue,
+     stepping from hazy (far) to deep (near). The sky is in the page hue when light and the accent
+     hue when dark, where a warm page hue would turn muddy. */
+  --fm-sky: light-dark(oklch(0.945 0.028 var(--fm-ph)), oklch(0.33 0.04 var(--fm-ah)));
+  --fm-cloud: light-dark(oklch(0.992 0.006 var(--fm-ph)), oklch(0.39 0.035 var(--fm-ah)));
+  --fm-hill-1: light-dark(oklch(0.86 calc(var(--fm-ac) * 0.28) var(--fm-ah)), oklch(0.3 calc(var(--fm-ac) * 0.3) var(--fm-ah)));
+  --fm-hill-2: light-dark(oklch(0.76 calc(var(--fm-ac) * 0.4) var(--fm-ah)), oklch(0.265 calc(var(--fm-ac) * 0.32) var(--fm-ah)));
+  --fm-hill-3: light-dark(oklch(0.64 calc(var(--fm-ac) * 0.5) var(--fm-ah)), oklch(0.23 calc(var(--fm-ac) * 0.32) var(--fm-ah)));
+  --fm-hill-4: light-dark(oklch(0.5 calc(var(--fm-ac) * 0.55) var(--fm-ah)), oklch(0.195 calc(var(--fm-ac) * 0.3) var(--fm-ah)));
+  --fm-ground: light-dark(oklch(0.37 calc(var(--fm-ac) * 0.5) var(--fm-ah)), oklch(0.16 calc(var(--fm-ac) * 0.25) var(--fm-ah)));
+  --fm-disc: light-dark(color-mix(in oklab, var(--warn) 85%, var(--fm-sky)), color-mix(in oklab, var(--warn) 68%, var(--fm-sky)));
+  --fm-disc-mark: var(--fm-disc);
+  --fm-star: transparent;
+
+  /* Words on the nearest hill. Measured against --fm-ground in all six colour themes, both themes
+     and all three skies: --fm-ink is 9.6:1 or better, --fm-ink-2 is 7.1:1 or better. */
+  --fm-ink: oklch(0.98 0.008 var(--fm-ph));
+  --fm-ink-2: oklch(0.88 0.02 var(--fm-ph));
+
+  /* The path of the sun or moon, in shares of the sky: where it starts, how far it goes across,
+     where the far ridge is on the side it sets, and how high above that its arc tops out. */
+  --fm-x0: 12%;
+  --fm-span: 76%;
+  --fm-horizon: 66%;
+  --fm-rise: 50%;
+  --fm-size: clamp(56px, 11vmin, 104px);
+
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden auto;
+  background: var(--fm-ground);
+  color: var(--fm-ink);
+}
+
+.focus-mode[data-sky='dusk'] {
+  --fm-sky: light-dark(oklch(0.885 0.05 var(--fm-ph)), oklch(0.3 0.045 var(--fm-ah)));
+  --fm-cloud: light-dark(oklch(0.94 0.03 var(--fm-ph)), oklch(0.35 0.04 var(--fm-ah)));
+  --fm-hill-1: light-dark(oklch(0.79 calc(var(--fm-ac) * 0.32) var(--fm-ah)), oklch(0.26 calc(var(--fm-ac) * 0.3) var(--fm-ah)));
+  --fm-hill-2: light-dark(oklch(0.68 calc(var(--fm-ac) * 0.44) var(--fm-ah)), oklch(0.225 calc(var(--fm-ac) * 0.3) var(--fm-ah)));
+  --fm-hill-3: light-dark(oklch(0.56 calc(var(--fm-ac) * 0.52) var(--fm-ah)), oklch(0.19 calc(var(--fm-ac) * 0.3) var(--fm-ah)));
+  --fm-hill-4: light-dark(oklch(0.44 calc(var(--fm-ac) * 0.55) var(--fm-ah)), oklch(0.17 calc(var(--fm-ac) * 0.28) var(--fm-ah)));
+  --fm-ground: light-dark(oklch(0.32 calc(var(--fm-ac) * 0.48) var(--fm-ah)), oklch(0.148 calc(var(--fm-ac) * 0.22) var(--fm-ah)));
+  --fm-disc: light-dark(var(--late), color-mix(in oklab, var(--late) 72%, var(--fm-sky)));
+}
+
+.focus-mode[data-sky='night'] {
+  /* Night takes the accent hue in both themes: the warm page hue turns muddy brown this dark. */
+  --fm-sky: light-dark(oklch(0.43 0.075 var(--fm-ah)), oklch(0.245 0.032 var(--fm-ah)));
+  --fm-cloud: light-dark(oklch(0.5 0.06 var(--fm-ah)), oklch(0.29 0.03 var(--fm-ah)));
+  --fm-hill-1: light-dark(oklch(0.345 calc(var(--fm-ac) * 0.34) var(--fm-ah)), oklch(0.21 calc(var(--fm-ac) * 0.26) var(--fm-ah)));
+  --fm-hill-2: light-dark(oklch(0.3 calc(var(--fm-ac) * 0.34) var(--fm-ah)), oklch(0.185 calc(var(--fm-ac) * 0.24) var(--fm-ah)));
+  --fm-hill-3: light-dark(oklch(0.26 calc(var(--fm-ac) * 0.32) var(--fm-ah)), oklch(0.16 calc(var(--fm-ac) * 0.22) var(--fm-ah)));
+  --fm-hill-4: light-dark(oklch(0.225 calc(var(--fm-ac) * 0.3) var(--fm-ah)), oklch(0.14 calc(var(--fm-ac) * 0.2) var(--fm-ah)));
+  --fm-ground: light-dark(oklch(0.19 calc(var(--fm-ac) * 0.28) var(--fm-ah)), oklch(0.12 calc(var(--fm-ac) * 0.18) var(--fm-ah)));
+  --fm-disc: light-dark(oklch(0.94 0.015 var(--fm-ph)), oklch(0.9 0.015 var(--fm-ph)));
+  --fm-disc-mark: light-dark(oklch(0.86 0.02 var(--fm-ph)), oklch(0.81 0.02 var(--fm-ph)));
+  --fm-star: light-dark(oklch(0.9 0.02 var(--fm-ph)), oklch(0.78 0.02 var(--fm-ph)));
+}
+
+.focus-mode[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.focus-mode::backdrop {
+  background: none;
+}
+
+/* The view takes focus when it opens so the keyboard starts inside it. */
+.focus-mode:focus {
+  outline: none;
+}
+
+.focus-mode :focus-visible {
+  outline-color: var(--fm-ink);
+}
+
+/* ---- the scene ---- */
+
+.fm-sky {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 42%;
+  overflow: hidden;
+  background: var(--fm-sky);
+}
+
+.fm-stars {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: var(--fm-star);
+}
+
+/* A box the size of the sky, moved by shares of itself; the sun or moon is pinned to its corner.
+   --across and --height are set on each tick from the same sum as the dashboard's focus bar. */
+.fm-orbit {
+  position: absolute;
+  inset: 0;
+  transform: translate(calc(var(--fm-x0) + var(--fm-span) * var(--across, 0)), calc(var(--fm-horizon) - var(--fm-rise) * var(--height, 0.8)));
+  transition: transform 1s linear; /* one tick's worth, so it never stops and starts */
+}
+
+.fm-orbit.fm-snap {
+  transition: none;
+}
+
+.fm-body {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--fm-size);
+  height: var(--fm-size);
+  margin: calc(var(--fm-size) / -2) 0 0 calc(var(--fm-size) / -2);
+}
+
+.fm-disc {
+  fill: var(--fm-disc);
+}
+
+.fm-moon-marks {
+  fill: var(--fm-disc-mark);
+}
+
+.fm-cloud {
+  position: absolute;
+  left: 14%;
+  top: 14%;
+  width: clamp(110px, 15vw, 210px);
+  fill: var(--fm-cloud);
+}
+
+.fm-cloud-2 {
+  left: 64%;
+  top: 30%;
+  width: clamp(80px, 10vw, 150px);
+}
+
+.fm-cloud-3 {
+  left: 42%;
+  top: 7%;
+  width: clamp(90px, 12vw, 170px);
+}
+
+.fm-hills {
+  position: absolute;
+  left: 0;
+  bottom: -1px; /* tucked under the ground's edge so no line shows between them */
+  width: 100%;
+  height: 46%;
+}
+
+.fm-hill-1 { fill: var(--fm-hill-1); }
+.fm-hill-2 { fill: var(--fm-hill-2); }
+.fm-hill-3 { fill: var(--fm-hill-3); }
+.fm-hill-4 { fill: var(--fm-hill-4); }
+.fm-hill-5 { fill: var(--fm-ground); }
+
+/* ---- the words and buttons, on the nearest hill ---- */
+
+.fm-ground {
+  position: relative;
+  flex: none;
+  padding: 4px 24px max(44px, env(safe-area-inset-bottom));
+  background: var(--fm-ground);
+}
+
+.fm-content {
+  max-width: 640px;
+  margin: 0 auto;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+
+.fm-timer {
+  font-family: var(--display);
+  font-size: clamp(88px, 22vw, 168px);
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.fm-task {
+  max-width: 100%;
+  margin-top: 10px;
+  font-size: 22px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  /* A long title gets two lines, then is cut. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.fm-note {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--fm-ink-2);
+}
+
+.fm-actions,
+.fm-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.fm-actions {
+  margin-top: 28px;
+}
+
+/* Buttons here are drawn in the scene's own ink, and are big enough to hit without aiming. */
+.focus-mode .btn,
+.focus-mode select {
+  height: 44px;
+  min-width: 44px;
+  padding: 0 18px;
+  border-color: var(--fm-ink-2);
+  background-color: transparent;
+  color: var(--fm-ink);
+  font-size: 14px;
+  box-shadow: none;
+}
+
+.focus-mode .btn:hover:not(:disabled),
+.focus-mode select:hover {
+  border-color: var(--fm-ink);
+  background-color: color-mix(in oklch, var(--fm-ink) 14%, transparent);
+}
+
+.focus-mode .btn.primary {
+  border-color: var(--fm-ink);
+  background-color: var(--fm-ink);
+  color: var(--fm-ground);
+}
+
+.focus-mode .btn.primary:hover:not(:disabled) {
+  border-color: var(--fm-ink-2);
+  background-color: var(--fm-ink-2);
+}
+
+/* The menu that drops out of a select takes the select's own colours, so it needs a solid one. */
+.focus-mode select {
+  width: auto;
+  padding-right: 34px;
+  background-color: var(--fm-ground);
+}
+
+.focus-mode select:hover {
+  background-color: var(--fm-ground);
+}
+
+.focus-mode .slow {
+  gap: 12px;
+  font-size: 14px;
+}
+
+.focus-mode .muted {
+  color: var(--fm-ink-2);
+}
+
+/* Read out by screen readers when a session starts, has five minutes left, or is done; not shown. */
+.fm-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-height: 520px) {
+  .fm-sky {
+    min-height: 34%;
+  }
+
+  .fm-timer {
+    font-size: clamp(64px, 20vh, 120px);
+  }
+
+  .fm-actions {
+    margin-top: 16px;
+  }
+
+  .fm-ground {
+    padding-bottom: 20px;
+  }
+}
+
+/* ---- motion: one entrance, slow clouds. The blanket rule in ui.css switches all of it off. ---- */
+
+@keyframes fm-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fm-settle {
+  from {
+    transform: translateY(14px);
+  }
+}
+
+@keyframes fm-drift {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(100vw);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The view fades in while the hills settle upward, far to near; the words come last. About 300ms in all. */
+  .focus-mode.opening {
+    animation: fm-fade 0.18s ease-out both;
+  }
+
+  .focus-mode.opening .fm-hill {
+    animation: fm-settle 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation-delay: calc(var(--i, 0) * 20ms);
+  }
+
+  .focus-mode.opening .fm-content {
+    animation: fm-fade 0.18s ease-out 0.12s both;
+  }
+
+  /* Each cloud crosses the sky in its own time. They start part-way so the sky is never empty. */
+  .fm-cloud {
+    left: 0;
+    animation: fm-drift 96s linear -22s infinite;
+  }
+
+  .fm-cloud-2 {
+    animation-duration: 112s;
+    animation-delay: -78s;
+  }
+
+  .fm-cloud-3 {
+    animation-duration: 70s;
+    animation-delay: -33s;
+  }
+}

@@ -2,6 +2,15 @@
 // is opened outside the extension (see src/lib/bridge.js). Add ?state=empty,
 // ?state=clear, ?state=break, ?state=focus, or ?state=demo (the built-in sample data,
 // as after pressing "Try it with sample data") to a page's address to see other states.
+//
+// For focus mode (the dashboard's full-screen view, opened with #focus at the end of the address):
+//   ?state=focus        a session with 18 of 25 minutes left
+//   ?state=focus-end    a session with 8 seconds left, to watch it finish
+//   ?state=focus-five   a session 8 seconds away from the five-minute mark
+//   ?state=rest         the break after a session
+//   &sky=day|dusk|night the sky to draw, whatever the time is
+//   &palette=ocean|forest|sunset|rose|grape and &theme=light|dark, as picked in Settings
+// e.g. src/dashboard/dashboard.html?state=focus&sky=night&palette=forest#focus
 
 import { beginWait, dayKey, hasWaited, recordFocusHistory, startFocus, takeBreak, takePass, withDefaults } from '../src/lib/lock.js'
 import { viewOf } from '../src/lib/store.js'
@@ -27,15 +36,26 @@ const item = (id, title, course, hours, extra = {}) => ({
   ...extra,
 })
 
-const mode = new URLSearchParams(location.search).get('state') ?? 'locked'
+const params = new URLSearchParams(location.search)
+const mode = params.get('state') ?? 'locked'
+const look = { ...(params.get('palette') ? { palette: params.get('palette') } : {}), ...(params.get('theme') ? { theme: params.get('theme') } : {}) }
+if (params.get('sky')) document.documentElement.dataset.forceSky = params.get('sky')
+// A session of `minutes` with `left` ms to go, with its start recorded the way a real one is.
+const session = (minutes, left) => ({ startedAt: now + left - minutes * 60_000, minutes, until: now + left, breakUntil: now + left + 5 * 60_000, taskTitle: 'DBQ: Causes of the Civil War' })
+const FOCUS_STATES = {
+  focus: { minutes: 25, until: now + 18 * 60_000, breakUntil: now + 23 * 60_000, taskTitle: 'DBQ: Causes of the Civil War' },
+  'focus-end': session(25, 8_000),
+  'focus-five': session(25, 5 * 60_000 + 8_000),
+  rest: session(25, -60_000),
+}
 const blank = mode === 'empty' || mode === 'demo' // nothing connected yet
 const state = {
   canvas: blank ? undefined : { baseUrl: 'https://school.instructure.com', name: 'Alex Rivera', shortName: 'Alex' },
-  settings: withDefaults({ mutedCourses: blank ? [] : ['Student Resources'] }),
+  settings: withDefaults({ mutedCourses: blank ? [] : ['Student Resources'], ...look }),
   manualDone: {},
   fetchedAt: now - 4 * 60_000,
   breakState: mode === 'break' ? { day: dayKey(new Date()), used: 1, until: now + 7 * 60_000 } : null,
-  focus: mode === 'focus' ? { minutes: 25, until: now + 18 * 60_000, breakUntil: now + 23 * 60_000, taskTitle: 'DBQ: Causes of the Civil War' } : null,
+  focus: FOCUS_STATES[mode] ?? null,
   focusLog: { day: dayKey(new Date()), sessions: 2, minutes: 50 },
   focusHistory:
     blank
