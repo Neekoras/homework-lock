@@ -348,6 +348,12 @@ export function slowButton(label, seconds, action, cls = 'btn') {
   return wrap
 }
 
+/** The "how long" menu for a new focus session: the usual lengths plus the student's own default, which starts picked. */
+export function focusLengthPicker(view) {
+  const lengths = [...new Set([view.settings.focusMinutes, 15, 25, 45, 60])].sort((a, b) => a - b)
+  return el('select', { 'aria-label': 'Focus length' }, lengths.map((m) => el('option', { value: m, selected: m === view.settings.focusMinutes, text: `${m} min` })))
+}
+
 /**
  * The focus-time control: start a session, or see and end the one that's running.
  * @param {{ send: Function, rerender: Function, compact?: boolean }} options
@@ -379,8 +385,7 @@ export function focusControl(view, { send, rerender, compact = false }) {
       el('button', { class: 'btn small', text: 'Skip break', onclick: () => go('end-focus') }),
     )
   }
-  const lengths = [...new Set([view.settings.focusMinutes, 15, 25, 45, 60])].sort((a, b) => a - b)
-  const pick = el('select', { 'aria-label': 'Focus length' }, lengths.map((m) => el('option', { value: m, selected: m === view.settings.focusMinutes, text: `${m} min` })))
+  const pick = focusLengthPicker(view)
   const openTasks = ranked(view.items, view.manualDone, new Date())
   const taskPick =
     !compact && openTasks.length

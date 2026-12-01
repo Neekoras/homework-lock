@@ -14,12 +14,14 @@ import {
   slowButton,
   startTicker,
   strip,
+  timeLeft,
   todoList,
   workList,
 } from '../lib/render.js'
 import { normalizeBaseUrl } from '../lib/canvas.js'
 import { confetti } from '../lib/confetti.js'
 import { gradesView } from './grades.js'
+import { createFocusMode } from './focus-mode.js'
 import { canvasOrigin, siteOrigins } from '../lib/store.js'
 
 const app = document.getElementById('app')
@@ -34,6 +36,7 @@ let showDoneToday = false
 let courseFilter = 'all'
 let upcomingMode = 'days' // 'days' | 'course'
 let latestSound = true
+let latestView = null // the state last drawn, for opening focus mode from the address bar
 
 function lockSvg() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -67,7 +70,11 @@ function lockSvg() {
 async function render(view) {
   if (!view || view.forceRenderOnly) view = { ...(await send('get-state')), forceRender: Boolean(view?.forceRenderOnly) }
   latestSound = view.settings?.focusSound !== false
+  latestView = view
   applyTheme(view.settings)
+  // Focus mode sits outside #app and is never rebuilt; it only hears about the new state.
+  focusMode.update(view)
+  if (!view.connected && focusMode.isOpen()) focusMode.close()
   // Don't redraw under someone typing in a settings or add-task field.
   const active = document.activeElement
   if (active && app.contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && active.type !== 'checkbox' && !view.forceRender) return
@@ -203,6 +210,40 @@ function demoBanner() {
     }),
   )
 }
+
+// ---- focus mode -----------------------------------------------------------------
+
+// The full-screen view over the dashboard. It lives at #focus so a reload keeps it, and it is not a tab.
+const focusMode = createFocusMode({
+  send,
+  rerender: (next) => render({ ...next, forceRender: true }),
+  refresh: () => render({ forceRenderOnly: true }),
+  onClose: leftFocusMode,
+})
+let focusOpener = 'tile' // which button opened it, so focus can go back there
+
+/** Open focus mode over the To do tab. `view` is the newest state, when the caller has just changed it. */
+function openFocusMode(from, view = null, options = {}) {
+  focusOpener = from
+  history.replaceState(null, '', '#focus')
+  const moved = tab !== 'overview'
+  tab = 'overview'
+  focusMode.open(view, options)
+  if (moved) render({ forceRenderOnly: true })
+}
+
+function leftFocusMode() {
+  if (location.hash === '#focus') history.replaceState(null, '', '#')
+  const opener = app.querySelector(`[data-focus-opener="${focusOpener}"]`) ?? app.querySelector('[data-focus-opener]')
+  opener?.focus()
+}
+
+// Typing #focus into the address bar, or going back from it.
+addEventListener('hashchange', () => {
+  const wanted = location.hash === '#focus'
+  if (wanted && !focusMode.isOpen() && latestView?.connected) openFocusMode('tile', latestView)
+  else if (!wanted && focusMode.isOpen()) focusMode.close()
+})
 
 // ---- the dashboard ------------------------------------------------------------
 
@@ -684,6 +725,7 @@ function overview(view) {
             view.lock.reason === 'break' ? el('button', { class: 'linklike', text: 'End pass', onclick: async () => rerender(await send('end-break')) }) : null,
           ),
           focusControl(view, { send, rerender, compact: true }),
+          view.lock.reason === 'focus' ? el('button', { class: 'linklike focus-open-link', type: 'button', 'data-focus-opener': 'card', text: 'Open focus mode', onclick: () => openFocusMode('card', view) }) : null,
         ),
       ),
     ),
@@ -698,7 +740,6 @@ function tonightCard(view) {
     .sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt))[0]
   const group = nextTest ? groupOf(nextTest, now) : null
   const testWhen = nextTest ? [group === 'Today' || group === 'Tomorrow' ? group : null, dueLabel(nextTest, group, now)].filter(Boolean).join(' ') : null
-  const log = view.focusLog
   const count = view.plan.rows.length
   const fact = (label, value, note) =>
     el('div', { class: 'fact' }, el('dt', { text: label }), el('dd', {}, el('strong', { text: value, title: value }), note ? el('span', { text: note, title: note }) : null))
@@ -713,9 +754,41 @@ function tonightCard(view) {
       fact('Work due by tomorrow', count ? `About ${minutesLabel(view.plan.minutes)}` : 'None', null),
       // The tile leads with when it is; which test it is goes underneath.
       fact('Next test', nextTest ? testWhen : 'None coming up', nextTest ? nextTest.title : null),
-      fact('Focused today', log.minutes ? minutesLabel(log.minutes) : 'Not yet', log.sessions ? `${log.sessions} session${log.sessions === 1 ? '' : 's'}` : null),
+      focusFact(view),
     ),
   )
+}
+
+/**
+ * The "Focused today" tile: today's tally and the way into focus mode.
+ * While a session runs it shows the time left instead, with the tally underneath.
+ */
+function focusFact(view) {
+  const log = view.focusLog
+  const lock = view.lock
+  const running = lock.reason === 'focus'
+  const tally = log.minutes ? minutesLabel(log.minutes) : 'Not yet'
+  const sessions = log.sessions ? `${log.sessions} session${log.sessions === 1 ? '' : 's'}` : null
+  // The countdown is kept up to date by focus mode's own tick, not by a redraw.
+  const value = running ? el('strong', { 'data-focus-left': lock.focusUntil, text: timeLeft(lock.focusUntil) }) : el('strong', { text: tally, title: tally })
+  const note = running ? (log.minutes ? `left · ${tally} today` : 'left in this session') : sessions
+  const underway = running || lock.reason === 'rest' // a break is shown in focus mode too
+  const button = el('button', {
+    class: 'btn small fact-action',
+    type: 'button',
+    'data-focus-opener': 'tile',
+    text: underway ? 'Open focus mode' : 'Start focus',
+    onclick: async () => {
+      if (underway) return openFocusMode('tile', view)
+      button.disabled = true
+      // The default length, with no task attached: the same as Start focus on the Focus card.
+      const next = await send('start-focus', { minutes: view.settings.focusMinutes })
+      if (!next || next.error) return void (button.disabled = false)
+      openFocusMode('tile', next)
+      render({ ...next, forceRender: true })
+    },
+  })
+  return el('div', { class: 'fact fact-focus' }, el('dt', { text: 'Focused today' }), el('dd', {}, value, note ? el('span', { text: note, title: note }) : null, button))
 }
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -1301,4 +1374,9 @@ function number(value, min, max, onPick) {
 const busy = () => Boolean(document.querySelector('.slow strong'))
 onChange(() => busy() || render())
 startTicker(() => render({ forceRenderOnly: true }), { playSoundOnFinish: () => latestSound })
-render()
+render().then(() => {
+  // A reload while focus mode was open comes straight back to it, without the entrance.
+  if (initialHash !== 'focus') return
+  if (latestView?.connected) openFocusMode('tile', latestView, { instant: true })
+  else history.replaceState(null, '', '#')
+})
