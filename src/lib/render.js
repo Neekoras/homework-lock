@@ -562,7 +562,7 @@ export function lockSentence(view) {
 
 export function strip(view) {
   const s = lockSentence(view)
-  return el('div', { class: `strip ${s.cls}`, role: 'status' }, el('span', { class: 'dot' }), el('span', { text: s.main }), el('span', { class: 'sub', text: s.sub }))
+  return el('div', { class: `strip ${s.cls}`, role: 'status' }, el('span', { class: 'dot' }), el('span', { class: 'strip-text' }, el('span', { text: s.main }), ' ', el('span', { class: 'sub', text: s.sub })))
 }
 
 export function firstName(canvas) {
