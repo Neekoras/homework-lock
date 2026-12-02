@@ -59,7 +59,6 @@ main:has(.site em):not(:has(.focus-clock)) .site-badge {
 
 .site em {
   font-style: normal;
-  color: var(--accent);
 }
 
 /* "You're clear", a break, a pass: the same scale, in the colour for good news. */

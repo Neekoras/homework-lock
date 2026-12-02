@@ -36,7 +36,7 @@ function topMeta(label, { dashboard = true } = {}) {
     'div',
     { class: 'blocked-top' },
     label ? el('span', { class: 'site-badge', text: label }) : null,
-    dashboard ? el('button', { class: 'btn ghost small', onclick: () => openDashboard(), text: 'Open Dashboard' }) : null,
+    dashboard ? el('button', { class: 'btn ghost small', onclick: () => openDashboard(), text: 'Open dashboard' }) : null,
   )
 }
 
