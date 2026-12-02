@@ -1,4 +1,4 @@
-import { settle } from '../lib/motion.js'
+import { flip, positions, settle } from '../lib/motion.js'
 import { holdFocus } from '../lib/focus.js'
 import { hasOrigins, onChange, requestOrigins, send } from '../lib/bridge.js'
 import { ESTIMATE_CHOICES, PALETTES, REPEATS, SITE_PRESETS, byUrgency, cleanSite, groupOf, isDone } from '../lib/lock.js'
@@ -19,6 +19,7 @@ import {
   workList,
 } from '../lib/render.js'
 import { normalizeBaseUrl } from '../lib/canvas.js'
+import { gradeText } from '../lib/grades.js'
 import { confetti } from '../lib/confetti.js'
 import { gradesView } from './grades.js'
 import { createFocusMode } from './focus-mode.js'
@@ -27,11 +28,14 @@ import { canvasOrigin, siteOrigins } from '../lib/store.js'
 const app = document.getElementById('app')
 let savedFlash = null
 let showAddTask = false
+let taskOpener = 'topbar' // which "+ New task" button opened the dialog, so focus can go back to it
 let showInbox = false
 let inboxOpening = false // the panel grows out of the bell once, not on every redraw
-let animateNext = true // play the entrance once per page load or tab change, not on every redraw
+let animateNext = true // play the entrance once, on the first draw after the page loads
+let fadeNext = false // a change of tab: the new tab's content fades in, quickly, and nothing else replays
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const EXIT = 'cubic-bezier(0.7, 0, 0.84, 0)' // leaving: slow out of rest, then gone
 let showDoneToday = false
 let courseFilter = 'all'
 let upcomingMode = 'days' // 'days' | 'course'
@@ -80,11 +84,16 @@ async function render(view) {
   if (active && app.contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && active.type !== 'checkbox' && !view.forceRender) return
   const page = view.connected ? await dashboard(view) : connect(view)
   const entering = animateNext
+  const fading = fadeNext && !entering
   app.classList.toggle('enter', entering)
   animateNext = false
+  fadeNext = false
   const refocus = holdFocus(app) // put keyboard focus and scrolling back once the new page is in
   app.replaceChildren(page)
-  settle(app, { enter: entering })
+  // The tab pill slides to the new tab; what's under the bar fades in once. Nothing inside it moves.
+  if (fading && !calm.matches) app.querySelector('#tabpanel')?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' })
+  settle(app, { enter: entering || fading })
+  wakeTicker() // a countdown may have just been drawn
   const dialog = app.querySelector('dialog.task-dialog')
   if (dialog) {
     dialog.showModal()
@@ -179,8 +188,7 @@ function connect(view, message = null) {
       el('p', { class: 'muted', text: 'Some schools sign you in on a different address. You can use an access token instead: in Canvas, open Account, then Settings, then New Access Token.' }),
       el('label', { class: 'field' }, el('span', { text: 'Access token (optional)' }), token),
     ),
-    el('p', { class: 'muted', text: 'It reads your name, classes, due dates and grades. Your Canvas data stays in this browser; only your settings sync through Chrome, if you have sync on. It never changes anything in Canvas.' }),
-    el('p', {}, privacyLink()),
+    el('p', { class: 'muted' }, 'It never changes anything in Canvas. ', privacyLink()),
   )
   void view
   // Tasks and settings outlive a disconnect, so deleting them has to be reachable from here too.
@@ -190,7 +198,7 @@ function connect(view, message = null) {
 const privacyLink = () => el('a', { class: 'linklike', href: '../privacy/privacy.html', target: '_blank', rel: 'noopener', text: 'How Homework Lock handles your data' })
 
 // Deleting is slow on purpose: a ten-second countdown that can be cancelled.
-const eraseButton = (cls) => slowButton('Delete all my data', 10, async () => render({ ...(await send('erase-all')), forceRender: true }), cls)
+const eraseButton = (cls = 'btn danger') => slowButton('Delete all my data', 10, async () => render({ ...(await send('erase-all')), forceRender: true }), cls)
 
 /** Clears the sample data and goes back to the connect screen. */
 const leaveDemo = async () => render({ ...(await send('leave-demo')), forceRender: true })
@@ -261,10 +269,10 @@ async function dashboard(view) {
     },
   })
   const pick = (name) => () => {
-    animateNext = tab !== name
+    fadeNext = tab !== name
     tab = name
     history.replaceState(null, '', name === 'overview' ? '#' : `#${name}`)
-    render({ ...view, forceRender: true })
+    return render({ ...view, forceRender: true })
   }
 
   return el(
@@ -282,22 +290,13 @@ async function dashboard(view) {
       el(
         'div',
         { class: 'top-actions' },
-        el(
-          'nav',
-          { class: 'tabs', role: 'tablist', 'aria-label': 'Dashboard sections' },
-          el('button', { role: 'tab', 'aria-selected': String(tab === 'overview'), onclick: pick('overview'), text: 'To do' }),
-          el('button', { role: 'tab', 'aria-selected': String(tab === 'upcoming'), onclick: pick('upcoming'), text: 'Upcoming' }),
-          el('button', { role: 'tab', 'aria-selected': String(tab === 'courses'), onclick: pick('courses'), text: 'Courses' }),
-          el('button', { role: 'tab', 'aria-selected': String(tab === 'grades'), onclick: pick('grades'), text: 'Grades' }),
-          el('button', { role: 'tab', 'aria-selected': String(tab === 'settings'), onclick: pick('settings'), text: 'Settings' }),
-        ),
+        tabBar(pick),
         el('button', {
-          class: 'btn primary',
+          class: 'btn',
+          'data-opens': 'task-dialog',
+          'data-from': 'topbar',
           text: '+ New task',
-          onclick: () => {
-            showAddTask = !showAddTask
-            render({ ...view, forceRender: true })
-          },
+          onclick: () => openTaskDialog(view, 'topbar'),
         }),
         refresh,
         inboxButton(view),
@@ -306,8 +305,50 @@ async function dashboard(view) {
     view.lastError ? el('p', { class: 'notice', role: 'alert', text: view.lastError.message }) : null,
     view.demo ? demoBanner() : await setupCard(view, pick('settings')),
     addTaskPanel(view, (next) => render({ ...next, forceRender: true })),
-    tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : tab === 'grades' ? gradesView(view, (next) => render({ ...next, forceRender: true })) : overview(view),
+    el(
+      'div',
+      { id: 'tabpanel', role: 'tabpanel', 'aria-labelledby': `tab-${tab}` },
+      tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : tab === 'grades' ? gradesView(view, (next) => render({ ...next, forceRender: true })) : overview(view),
+    ),
   )
+}
+
+const TABS = [
+  ['overview', 'To do'],
+  ['upcoming', 'Upcoming'],
+  ['courses', 'Courses'],
+  ['grades', 'Grades'],
+  ['settings', 'Settings'],
+]
+
+/**
+ * The five sections as real tabs: Tab reaches only the selected one, and Left, Right, Home and End
+ * move along the row and open the tab they land on.
+ */
+function tabBar(pick) {
+  const names = TABS.map(([name]) => name)
+  const onkeydown = (e) => {
+    const at = names.indexOf(tab)
+    const to = { ArrowRight: (at + 1) % names.length, ArrowLeft: (at - 1 + names.length) % names.length, Home: 0, End: names.length - 1 }[e.key]
+    if (to === undefined || e.altKey || e.ctrlKey || e.metaKey) return
+    e.preventDefault()
+    // The page is rebuilt; keyboard focus follows to the tab that is now selected.
+    pick(names[to])().then(() => document.getElementById(`tab-${names[to]}`)?.focus())
+  }
+  return el(
+    'div',
+    { class: 'tabs', role: 'tablist', 'aria-label': 'Dashboard sections', onkeydown },
+    TABS.map(([name, text]) =>
+      el('button', { type: 'button', role: 'tab', id: `tab-${name}`, 'aria-selected': String(tab === name), 'aria-controls': 'tabpanel', tabindex: tab === name ? '0' : '-1', onclick: pick(name), text }),
+    ),
+  )
+}
+
+/** Open (or close) the New task pop-up. The top bar's button and the empty To do list both use it. */
+function openTaskDialog(view, from) {
+  taskOpener = from
+  showAddTask = !showAddTask
+  render({ ...view, forceRender: true })
 }
 
 /**
@@ -374,7 +415,7 @@ async function closeInbox() {
   showInbox = false
   const panel = app.querySelector('.inbox')
   const wasInside = Boolean(panel?.parentElement?.contains(document.activeElement))
-  if (panel && !calm.matches) await panel.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-4px) scale(0.98)' }], { duration: 120, easing: 'cubic-bezier(0.7, 0, 0.84, 0)', fill: 'forwards' }).finished
+  if (panel && !calm.matches) await panel.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-4px) scale(0.98)' }], { duration: 120, easing: EXIT, fill: 'forwards' }).finished
   await render({ forceRenderOnly: true })
   // The panel is gone; if focus went with it, hand it to the new bell rather than the top of the page.
   if (wasInside && document.activeElement === document.body) app.querySelector('.inbox-bell')?.focus()
@@ -411,19 +452,18 @@ function inboxButton(view) {
   )
   if (!showInbox) return el('div', { class: 'inbox-wrap' }, bell)
 
-  // A card slides out to the right as the ones below close the gap.
+  // A card fades and slides out to the right. Only transform and opacity move, so nothing is laid out again.
   const leave = (card, delay = 0) => {
     if (calm.matches) return Promise.resolve()
-    const box = getComputedStyle(card)
-    card.style.overflow = 'hidden'
-    card.style.boxSizing = 'border-box'
-    return card.animate(
-      [
-        { opacity: 1, transform: 'none', height: `${card.offsetHeight}px`, marginTop: box.marginTop, paddingTop: box.paddingTop, paddingBottom: box.paddingBottom },
-        { opacity: 0, transform: 'translateX(28px)', height: '0px', marginTop: '0px', paddingTop: '0px', paddingBottom: '0px' },
-      ],
-      { duration: 200, delay, easing: 'cubic-bezier(0.7, 0, 0.84, 0)', fill: 'forwards' },
-    ).finished
+    return card.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(28px)' }], { duration: 150, delay, easing: EXIT, fill: 'forwards' }).finished
+  }
+  // Then it is taken out, and the cards that are left glide from where they were to where they are now.
+  const CARDS = '.notice-card[data-key]'
+  const leaveThen = async (card, change) => {
+    await leave(card)
+    const before = positions(app, CARDS)
+    await rerender(await change())
+    flip(app, CARDS, before)
   }
 
   const card = (notice) => {
@@ -439,10 +479,7 @@ function inboxButton(view) {
               class: 'notice-action',
               type: 'button',
               text: 'Mark done',
-              onclick: async () => {
-                await leave(node)
-                rerender(await send('mark-done', { id: notice.itemId, done: true }))
-              },
+              onclick: () => leaveThen(node, () => send('mark-done', { id: notice.itemId, done: true })),
             })
           : el('button', {
               class: 'notice-action',
@@ -450,7 +487,7 @@ function inboxButton(view) {
               text: 'See list',
               onclick: () => {
                 showInbox = false
-                animateNext = tab !== 'overview'
+                fadeNext = tab !== 'overview'
                 tab = 'overview'
                 history.replaceState(null, '', '#')
                 rerender(view)
@@ -462,10 +499,7 @@ function inboxButton(view) {
           class: 'notice-dismiss',
           type: 'button',
           'aria-label': `Dismiss: ${notice.title}`,
-          onclick: async () => {
-            await leave(node)
-            rerender(await send('dismiss-notice', { id: notice.id }))
-          },
+          onclick: () => leaveThen(node, () => send('dismiss-notice', { id: notice.id })),
         },
         ICONS.close(),
       ),
@@ -499,7 +533,7 @@ function inboxButton(view) {
           title: 'Notification settings',
           onclick: () => {
             showInbox = false
-            animateNext = tab !== 'settings'
+            fadeNext = tab !== 'settings'
             tab = 'settings'
             history.replaceState(null, '', '#settings')
             rerender(view)
@@ -574,10 +608,14 @@ function addTaskPanel(view, rerender) {
   )
   const isTest = el('input', { type: 'checkbox' })
   const err = el('span', { class: 'error', role: 'alert' })
-  const close = () => {
+  // Closing by Esc, Cancel, the × or saving: the dialog is gone, so focus goes back to the button that opened it.
+  const closeWith = async (next) => {
     showAddTask = false
-    rerender(view)
+    await rerender(next)
+    const openers = [...app.querySelectorAll('[data-opens="task-dialog"]')]
+    ;(openers.find((button) => button.dataset.from === taskOpener) ?? openers[0])?.focus()
   }
+  const close = () => closeWith(view)
 
   const form = el(
     'form',
@@ -590,8 +628,7 @@ function addTaskPanel(view, rerender) {
         if (repeat.value && !due.value) return void (err.textContent = 'Pick the first date and time for a repeating task.')
         if (repeat.value === 'custom' && !days.size) return void (err.textContent = 'Pick at least one day.')
         const dueIso = due.value ? new Date(due.value).toISOString() : null
-        showAddTask = false
-        rerender(await send('add-task', { title: title.value.trim(), course: course.value.trim(), dueAt: dueIso, isTest: isTest.checked, estimateMinutes: Number(est.value), repeat: repeat.value || null, repeatDays: [...days] }))
+        closeWith(await send('add-task', { title: title.value.trim(), course: course.value.trim(), dueAt: dueIso, isTest: isTest.checked, estimateMinutes: Number(est.value), repeat: repeat.value || null, repeatDays: [...days] }))
       },
     },
     datalist,
@@ -626,24 +663,22 @@ function overview(view) {
     const row = done ? box?.closest('ol.todo > li') : null
     if (row && !calm.matches) {
       // The tick pops and throws confetti while a line draws through the title and the row turns green.
-      // Then the row slides out to the right as its space closes, so the rows below glide up.
-      // Finishing the last thing on the list gets a bigger burst.
+      // Then the row fades and slides out to the right, it is taken out, and the rows below glide up to
+      // where they now belong. Only transform and opacity move. Finishing the last thing gets a bigger burst.
       const last = row.parentElement.children.length === 1
       const at = box.getBoundingClientRect()
       box.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25, 1.15)' }, { transform: 'scale(1)' }], { duration: 160, easing: 'ease-out' })
       confetti(at.left + at.width / 2, at.top + at.height / 2, last ? { count: 40, spread: 150 } : {})
       row.classList.add('ticked')
       await wait(300)
-      const style = getComputedStyle(row)
-      row.style.overflow = 'hidden'
-      row.animate([{ transform: 'translateX(0)', opacity: 1 }, { transform: 'translateX(56px)', opacity: 0 }], { duration: 240, easing: 'cubic-bezier(0.7, 0, 0.84, 0)', fill: 'forwards' })
-      await row.animate(
-        [
-          { height: `${row.offsetHeight}px`, paddingTop: style.paddingTop, paddingBottom: style.paddingBottom, borderBottomWidth: style.borderBottomWidth },
-          { height: '0px', paddingTop: '0px', paddingBottom: '0px', borderBottomWidth: '0px' },
-        ],
-        { duration: 260, delay: 90, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'forwards' },
-      ).finished
+      await row.animate([{ transform: 'translateX(0)', opacity: 1 }, { transform: 'translateX(24px)', opacity: 0 }], { duration: 150, easing: EXIT, fill: 'forwards' }).finished
+      // What sits under the row: the rest of the list, "Done today", and on a narrow page the cards below.
+      const MOVED = '.todo-card [data-key], .layout > .stack'
+      const before = positions(app, MOVED)
+      before.delete(String(item.id)) // if it shows up again under "Done today" it doesn't fly there
+      await rerender(await send('mark-done', { id: item.id, done }))
+      flip(app, MOVED, before)
+      return
     }
     rerender(await send('mark-done', { id: item.id, done }))
   }
@@ -670,7 +705,15 @@ function overview(view) {
           },
         }),
       )
-    : el('p', { class: 'empty', text: courseFilter === 'all' ? 'Nothing due right now. New assignments show up here automatically.' : `Nothing due for ${courseFilter}.` })
+    : courseFilter === 'all'
+      ? el(
+          'div',
+          { class: 'empty-state' },
+          el('h3', { text: 'Nothing due' }),
+          el('p', { class: 'muted', text: 'New assignments show up here automatically.' }),
+          el('button', { class: 'btn', type: 'button', 'data-opens': 'task-dialog', 'data-from': 'empty', text: '+ New task', onclick: () => openTaskDialog(view, 'empty') }),
+        )
+      : el('p', { class: 'empty', text: `Nothing due for ${courseFilter}.` })
 
   return el(
     'div',
@@ -686,7 +729,7 @@ function overview(view) {
           'div',
           { class: 'todo-head' },
           el('h2', { text: 'To do' }),
-          anyNew ? el('button', { class: 'linklike', text: 'Got it', title: 'Clear the New and Date changed tags', onclick: async () => rerender(await send('clear-fresh')) }) : null,
+          anyNew ? el('button', { class: 'linklike', text: 'Mark all as seen', title: 'Clear the New and Date changed tags', onclick: async () => rerender(await send('clear-fresh')) }) : null,
         ),
         todo.shown ? el('p', { class: 'muted todo-hint', text: 'Tick work you finished outside Canvas. Work submitted in Canvas ticks itself.' }) : null,
         todo.shown ? todo.node : emptyNote,
@@ -698,6 +741,7 @@ function overview(view) {
                 'button',
                 {
                   class: 'done-toggle',
+                  'data-key': 'done-today', // its words change when pressed; the key is how focus finds it again
                   'aria-expanded': String(showDoneToday),
                   onclick: () => {
                     showDoneToday = !showDoneToday
@@ -820,7 +864,7 @@ function ring(radius, share, color, label, { pressed, dim, onPick }) {
     svg('circle', { class: 'ring-hit', cx: 110, cy: 110, r: radius }),
     svg('circle', { class: 'ring-track', cx: 110, cy: 110, r: radius }),
     share > 0
-      ? svg('circle', { class: 'ring-done', cx: 110, cy: 110, r: radius, stroke: color, pathLength: 100, style: `--len:${(share * 100).toFixed(1)}`, 'stroke-dasharray': `${(share * 100).toFixed(1)} 100`, transform: 'rotate(-90 110 110)' })
+      ? svg('circle', { class: 'ring-done', cx: 110, cy: 110, r: radius, pathLength: 100, style: `--len:${(share * 100).toFixed(1)};stroke:${color}`, 'stroke-dasharray': `${(share * 100).toFixed(1)} 100`, transform: 'rotate(-90 110 110)' })
       : document.createComment(''),
   ).also((g) => {
     g.addEventListener('click', onPick)
@@ -855,7 +899,7 @@ function progressCard(view, courses) {
     { class: 'progress-ring', viewBox: '0 0 220 220', role: 'group', 'aria-label': 'Progress by course. Pick a ring to see that course.' },
     ring(103, total ? done / total : 0, 'var(--ink)', `All courses: ${done} of ${total} done`, { pressed: !picked, dim: Boolean(picked), onPick: choose('all') }),
     withWork.map((c, i) =>
-      ring(89 - i * 13, c.done / (c.open + c.done), courseColor(c.name), `${c.name}: ${c.done} of ${c.open + c.done} done`, {
+      ring(89 - i * 13, c.done / (c.open + c.done), courseColor(c.name, view), `${c.name}: ${c.done} of ${c.open + c.done} done`, {
         pressed: picked === c,
         dim: Boolean(picked) && picked !== c,
         onPick: choose(c.name),
@@ -893,13 +937,13 @@ function progressCard(view, courses) {
         shownTotal ? [el('strong', { 'data-tick': 'done', text: `${percent}%` }), el('span', { text: `${shownDone} of ${shownTotal} done` })] : el('span', { text: 'Nothing due' }),
       ),
     ),
-    picked ? el('p', { class: 'progress-picked' }, el('span', { class: 'course-dot', style: `background:${courseColor(picked.name)}` }), el('strong', { text: picked.name }), el('span', { text: noteFor(picked) })) : null,
+    picked ? el('p', { class: 'progress-picked' }, el('span', { class: 'course-dot', style: `background:${courseColor(picked.name, view)}` }), el('strong', { text: picked.name }), el('span', { text: noteFor(picked) })) : null,
     courses.length
       ? el(
           'ul',
           { class: 'course-rows', 'aria-label': 'Courses' },
           row('all', 'All courses', total ? `${total - done} to do` : 'Nothing due', 'var(--ink)'),
-          [...courses].sort((a, b) => a.name.localeCompare(b.name)).map((c) => row(c.name, c.name, noteFor(c), courseColor(c.name))),
+          [...courses].sort((a, b) => a.name.localeCompare(b.name)).map((c) => row(c.name, c.name, noteFor(c), courseColor(c.name, view))),
         )
       : el('p', { class: 'empty', text: 'No courses found in Canvas yet.' }),
   )
@@ -954,9 +998,9 @@ function upcomingView(view) {
     el('div', {}, el('h2', { text: 'What’s coming' }), el('p', { class: 'muted', text: 'Plan ahead across the week or group by class.' })),
     el(
       'div',
-      { class: 'tabs' },
-      el('button', { 'aria-selected': String(upcomingMode === 'days'), text: 'By day', onclick: () => { upcomingMode = 'days'; render({ ...view, forceRender: true }) } }),
-      el('button', { 'aria-selected': String(upcomingMode === 'course'), text: 'By class', onclick: () => { upcomingMode = 'course'; render({ ...view, forceRender: true }) } }),
+      { class: 'tabs', role: 'group', 'aria-label': 'Group by' },
+      el('button', { type: 'button', 'aria-pressed': String(upcomingMode === 'days'), text: 'By day', onclick: () => { upcomingMode = 'days'; render({ ...view, forceRender: true }) } }),
+      el('button', { type: 'button', 'aria-pressed': String(upcomingMode === 'course'), text: 'By class', onclick: () => { upcomingMode = 'course'; render({ ...view, forceRender: true }) } }),
     ),
   )
 
@@ -984,7 +1028,7 @@ function upcomingView(view) {
                 el(
                   'div',
                   { class: 'section-header' },
-                  el('span', { class: 'course-chip' }, el('span', { class: 'course-dot', style: `background:${courseColor(name)}` }), el('strong', { text: name })),
+                  el('span', { class: 'course-chip' }, el('span', { class: 'course-dot', style: `background:${courseColor(name, view)}` }), el('strong', { text: name })),
                   el('span', { class: 'mono muted', text: `${list.length} open` }),
                 ),
                 rendered.node,
@@ -1043,7 +1087,7 @@ function coursesView(view) {
           'div',
           { class: 'courses-grid' },
           view.courses.map((c) => {
-            const gradeText = c.hideTotals ? 'Hidden by school' : c.score != null ? `${Number(c.score).toFixed(1)}%${c.grade ? ` · ${c.grade}` : ''}` : c.grade || 'No grade'
+            const gradeLabel = c.hideTotals ? 'Hidden by school' : gradeText(c.grade, c.score == null ? null : Number(c.score)) || 'No grade'
             return el(
               'section',
               { class: `card course-card${c.muted ? ' muted-course' : ''}`, 'data-key': c.id ?? c.name },
@@ -1053,10 +1097,10 @@ function coursesView(view) {
                 el(
                   'div',
                   {},
-                  el('div', { class: 'course-name' }, el('span', { class: 'course-dot', style: `background:${courseColor(c.name)}` }), c.name),
-                  c.courseCode ? el('div', { class: 'muted', style: 'font-size:12px;margin-top:2px', text: c.courseCode }) : null,
+                  el('div', { class: 'course-name' }, el('span', { class: 'course-dot', style: `background:${courseColor(c.name, view)}` }), c.name),
+                  c.courseCode ? el('div', { class: 'muted course-code', text: c.courseCode }) : null,
                 ),
-                el('span', { class: 'grade-badge', text: gradeText }),
+                el('span', { class: 'grade-badge', text: gradeLabel }),
               ),
               el(
                 'div',
@@ -1068,23 +1112,50 @@ function coursesView(view) {
               el(
                 'div',
                 { class: 'course-foot' },
-                el('span', { class: 'muted', style: 'font-size:12px', text: c.muted ? 'Hidden: not listed, never blocks sites' : 'Listed, can block sites' }),
-                el(
-                  'label',
-                  { class: 'check' },
-                  el('input', {
-                    type: 'checkbox',
-                    checked: c.muted,
-                    onchange: async () => rerender(await send('toggle-mute-course', { course: c.name })),
-                  }),
-                  'Hide',
-                ),
+                el('span', { class: 'muted course-foot-note', text: c.muted ? 'Hidden: not listed, never blocks sites' : 'Listed, can block sites' }),
+                showSwitch(c, rerender),
               ),
             )
           }),
         )
-      : el('div', { class: 'card' }, el('p', { class: 'empty', text: 'No courses loaded yet.' })),
+      : el('div', { class: 'card' }, el('p', { class: 'empty', text: 'No courses yet. Press Refresh to load them from Canvas.' })),
   )
+}
+
+/**
+ * The "Show in my list" switch on a course card. It can't be pressed twice while the change is being
+ * saved, and if the save fails it goes back to where it was and says so beside it.
+ */
+function showSwitch(c, rerender) {
+  const failed = el('span', { class: 'error switch-error', role: 'alert' })
+  // On means listed. The setting underneath is still "muted", and the message still flips it.
+  // The name never changes with the state, so focus finds this switch again after the redraw.
+  const box = el('input', {
+    type: 'checkbox',
+    checked: !c.muted,
+    'aria-label': `Show ${c.name} in my list`,
+    onchange: async () => {
+      const name = box.getAttribute('aria-label')
+      const hadFocus = document.activeElement === box
+      // A disabled box can't keep keyboard focus, so it is handed back once the answer is in.
+      const refocus = (node) => hadFocus && [document.body, box].includes(document.activeElement) && node?.focus()
+      failed.textContent = ''
+      box.disabled = true
+      label.classList.add('is-saving')
+      const next = await send('toggle-mute-course', { course: c.name }).catch(() => null)
+      if (next && !next.error) {
+        await rerender(next)
+        return refocus([...app.querySelectorAll('.course-card input[type="checkbox"]')].find((node) => node.getAttribute('aria-label') === name))
+      }
+      box.checked = !c.muted
+      box.disabled = false
+      label.classList.remove('is-saving')
+      failed.textContent = 'Couldn’t save. Try again.'
+      refocus(box)
+    },
+  })
+  const label = el('label', { class: 'check' }, box, 'Show in my list')
+  return el('span', { class: 'course-switch' }, failed, label)
 }
 
 // ---- settings ---------------------------------------------------------------
@@ -1352,13 +1423,16 @@ function canvasPanel(view) {
     view.demo
       ? el('p', { text: 'You’re looking at sample data, not a real Canvas account.' })
       : el('p', {}, `Connected as ${view.canvas.name} at `, el('span', { class: 'mono', text: new URL(view.canvas.baseUrl).hostname }), '.'),
+    // Safe things first; what removes something comes last, below a line.
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: view.settings.syncEnabled !== false, onchange: (e) => save(view, { syncEnabled: e.target.checked }) }), 'Sync settings and blocked sites across my Chrome profiles'),
+    el('p', {}, privacyLink()),
+    // Leaving the sample loses nothing real, so it is one click. Disconnecting is slow and can be cancelled.
     view.demo
       ? el('button', { class: 'btn', text: 'Leave sample data', onclick: leaveDemo })
-      : el('button', { class: 'btn', text: 'Disconnect', onclick: async () => render({ ...(await send('disconnect')), forceRender: true }) }),
-    el('p', {}, privacyLink()),
+      : slowButton('Disconnect', 5, async () => render({ ...(await send('disconnect')), forceRender: true })),
+    el('hr', { class: 'panel-divider' }),
     eraseButton(),
     el('p', { class: 'muted', text: 'This removes your classes, tasks, ticks, grades, reminders and settings from this browser. It can’t be undone.' }),
-    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: view.settings.syncEnabled !== false, onchange: (e) => save(view, { syncEnabled: e.target.checked }) }), 'Sync settings and blocked sites across my Chrome profiles'),
   )
 }
 
@@ -1373,7 +1447,7 @@ function number(value, min, max, onPick) {
 // Don't redraw while a countdown ("End early in 8s") is running, or it would reset.
 const busy = () => Boolean(document.querySelector('.slow strong'))
 onChange(() => busy() || render())
-startTicker(() => render({ forceRenderOnly: true }), { playSoundOnFinish: () => latestSound })
+const wakeTicker = startTicker(() => render({ forceRenderOnly: true }), { playSoundOnFinish: () => latestSound })
 render().then(() => {
   // A reload while focus mode was open comes straight back to it, without the entrance.
   if (initialHash !== 'focus') return

@@ -1,3 +1,9 @@
+/* The toolbar pop-up only opens on a computer, at 392px wide, so it keeps the small sizes:
+   the 44px touch rule (--tap in ui.css) is off here. See DESIGN.md, "Touch". */
+:root {
+  --tap: 0px;
+}
+
 body {
   width: 392px;
   background: var(--surface);
@@ -148,6 +154,12 @@ header h1 {
   padding: 6px 14px 2px;
 }
 
+/* What the tick boxes are for, under the list's heading. */
+.list-hint {
+  padding: 0 14px 6px;
+  font-size: 12px;
+}
+
 .more {
   padding: 4px 14px 10px;
   font-size: 12px;
@@ -162,6 +174,25 @@ footer {
   border-top: 1px solid var(--line);
   font-size: 12px;
   background: var(--bg);
+}
+
+footer > :first-child {
+  min-width: 0;
+}
+
+.foot-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* "Block some.long.site.example": cut with an ellipsis rather than pushing Refresh off the edge. */
+.block-site {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .welcome {

@@ -24,15 +24,19 @@ The values live in `src/ui.css` (shared) and `src/dashboard/dashboard.css` (dash
 |---|---|---|---|---|
 | Focus-mode timer | clamp(88px, 22vw, 168px) / 0.95 | 700 display | -0.03em | Time left in focus mode |
 | Page title | 26px / 1.15 | 700 display | -0.02em | "Hello, Alex" |
-| Card title | 20px / 1.15 | 700 display | -0.02em | "To do", focus-mode task |
+| Card title | 20px / 1.15 | 700 display | -0.02em | "To do", a tab's heading ("What’s coming"), Settings panels, the class picker in Grades, focus-mode task |
 | Stat figure | 22px / 1.15 | 700 display | -0.02em | Tonight tiles, progress % |
-| Row title | 14.5px / 1.35 | 600 body | -0.005em | To-do rows |
+| Row title | 14.5px / 1.35 | 600 body | -0.005em | To-do rows, a course card's name, "Nothing due" |
 | Body | 13.5px / 1.45 | 400 body | 0 | Everything else |
 | Small | 12–12.5px | 400–500 body | 0 | Meta lines, hints, small buttons |
 | Label | 11px / 1.45 | 600 body, uppercase | 0.06em | Group labels, "Tonight" |
+| Tag | 11px | 600 body | 0.01em | "New", "Personal", "Blocks sites" |
 | Date | 11–11.5px | 400 mono | 0 | Due dates and times |
+| Long-form (privacy page) | body 16px / 1.6; lede 18px; title clamp(28px, 5vw, 36px); section heading 20px; note 15px; footer and "Back" link 14px | 400 body, 700 display for headings | 0, headings -0.02em | `src/privacy/`: one 64ch column that is read, not scanned |
 
 Numbers use `font-variant-numeric: tabular-nums` wherever they line up or change (timers, stat figures, counts, grades).
+A countdown in a sentence (the blocked page's "44:12 left") is in the display face with tabular figures, like focus mode's timer.
+In Grades the GPA is the 40px figure; the bonus figure beside it is second, at stat-figure size (22px), standing on the same line.
 
 ## Color
 
@@ -49,6 +53,7 @@ Tokens are CSS variables on `:root` in `src/ui.css`. Light is the default; dark 
   --ok: #15803d;          --ok-soft: #eaf7ef;       /* clear, done */
   --warn: #b45309;        --warn-soft: #fef5e7;     /* date changed */
   --u0 … --u4, --u0-soft … --u4-soft                /* urgency, green to red */
+  --c1 … --c7, --c-none                             /* one per course, by its place A to Z; grey for no course */
 }
 
 /* dark */
@@ -73,7 +78,17 @@ OKLCH through the same lightness steps, in light and dark.
 Paper does not define the hue variables, so anything that reads them needs a fallback: `var(--ph, 85)`, `var(--ah, 265)`, `var(--ac, 0.2)`.
 
 Ink and the status colours (`--late`, `--ok`, `--warn`, urgency) are the same in every palette.
-Contrast: body and muted text on `--bg` and `--surface` are at least 4.5:1; control edges (`--control-border`) are 3:1.
+**Course colours** (`--c1` to `--c7`) have a light and a dark value, each at least 3:1 against `--surface`, `--bg`, `--sunken` and
+`--hover` in every palette. The script only ever names the token (`courseColor()` returns `var(--c3)`), and uses it where `var()`
+works: an inline `background` or `stroke` style, never an SVG attribute.
+
+Contrast: body and muted text on `--bg`, `--surface` and `--sunken` are at least 4.5:1; control edges (`--control-border`) are 3:1.
+The second half of a tinted status strip is the strip's colour mixed a quarter towards `--ink`, at full opacity (6:1 or better).
+
+**Disabled and set-back text:** never put `opacity` on text that has to be read. A control that can't be pressed yet but still
+says something (the blocked page's "Continue to … in 4s") is drawn in `--ink-2` on `--sunken`, at full opacity. A hidden course
+card is `--sunken` with its name in `--ink-2`, not a faded card. `opacity` is only for a control whose label doesn't matter
+while it is off.
 
 ## Layout
 
@@ -81,17 +96,45 @@ Contrast: body and muted text on `--bg` and `--surface` are at least 4.5:1; cont
 - **Max content width:** 1080px, centred, 20px side padding.
 - **Grid:** the To do tab is a list column plus a 320px column of at-a-glance cards; one column under 880px.
 - **Breakpoints:** checked at 375 / 768 / 1280. Rules switch at 560, 720 and 880px.
+- **Rows on a phone (under 560px):** a list row that carries a "Takes…" menu (Upcoming, the blocked page) puts the menu, the
+  date and the delete cross on their own line under the title and the meta line, starting where the title starts, so the title
+  has the full row width. Rows without the menu (To do, the pop-up, the focus list) keep the due column on the right.
+- **Tabs on a phone (under 560px):** the five dashboard tabs share the bar equally at 12.5px and all show; the bar never scrolls.
+- **No sideways scrolling:** at 375px no page is wider than the screen. Flex rows wrap and grid children get `min-width: 0`.
+
+## Touch
+
+Anything you press has a tap area of at least 44 by 44px on a phone-sized or touch screen: `@media (max-width: 720px), (pointer: coarse)`.
+`src/ui.css` sets `--tap: 44px` there (0 otherwise) and controls read it, so one variable turns the rule on.
+
+- **Grow the tap area, not the control,** where the control is small on purpose. Tick boxes (18px), switches (32 by 18), the ×
+  buttons (22px), the dismiss circle (24px), text links, the tab bar (29px) and the "Takes…" menu (24px) look the same; an
+  unseen `::before`/`::after` overlay, the wrapping `<label>`, or (for the menu, which can't hold an overlay) a see-through
+  border takes the tap.
+- **Buttons, text boxes, menus, chips and list rows are really 44px tall** on touch (`min-height: var(--tap)`), so a box and
+  the button beside it stay the same height.
+- **Tap areas never overlap.** An overlay stops at the next control; where there was no room the layout gives way instead
+  (blocked-site chips are 38px tall, a notification's button sits 14px further in).
+- **Every width:** the blocked page's action buttons and the connect screen's box and buttons are 44px tall on a computer too.
+- **Exception: the toolbar pop-up.** It only opens on a computer, at 392px wide, so `popup.css` sets `--tap: 0px` and it keeps
+  the small sizes (28px buttons, 18px tick boxes).
+- Check it with a script that walks each control with `elementFromPoint`, not by reading the CSS.
 
 ## Shape and depth
 
 - **Radius:** 8px (`--radius`) for controls, 12px (`--radius-lg`) for cards; pills are fully round.
-- **Borders:** 1px hairlines in `--line`; controls use `--line-strong`.
+- **Borders:** 1px hairlines in `--line`; buttons and chips use `--line-strong`. A box you type or pick in (text boxes, menus,
+  the "Takes…" menu) has a `--control-border` edge, 3:1 against the card, because its edge is how it is found.
+- **Number boxes** hold one to three digits and are 120px wide, not the width of their column.
 - **Shadows:** two levels only: `--shadow-sm` (cards, buttons) and `--shadow-md` (pop-ups). No glows.
 
 ## Components
 
 - **Base library:** none. Plain ES modules build the DOM with `el(tag, attrs, ...children)` from `src/lib/render.js`; styles are hand-written CSS. No build step, no remote assets.
-- **Buttons:** `.btn` (32px, surface), `.btn.primary` (accent, one per view), `.btn.ghost`, `.btn.small` (28px), `.linklike` (text link button).
+- **Buttons:** `.btn` (32px, surface), `.btn.primary` (accent, one per view), `.btn.ghost`, `.btn.small` (28px), `.btn.danger` (words in `--late`: "Delete all my data"), `.linklike` (text link button). All 44px on touch (see "Touch").
+- **Two-way switch:** `.tabs` with `aria-pressed` buttons ("By day / By class") looks like the tab bar: the pill sits behind the pressed one.
+- **Empty list:** `.empty-state`: a row-title line, one muted line, one plain button, left-aligned where the rows would start.
+- **Message slots:** an empty `.error` takes no room (`:empty { display: none }`).
 - **Cards:** `.card` on `--surface` with a hairline and `--shadow-sm`.
 - **Slow button:** `slowButton()` for off-switches: a visible countdown that can be cancelled.
 - **Icons:** drawn inline as SVG (`ICONS` in `dashboard.js`): 24px grid, shown at 18px, `stroke-width: 2`, round caps and joins, `currentColor`. One style; no emoji.
@@ -99,12 +142,19 @@ Contrast: body and muted text on `--bg` and `--surface` are at least 4.5:1; cont
 
 ## Motion
 
-- **Library:** none. CSS transitions and keyframes, plus the Web Animations API for exits. `src/lib/motion.js` keeps motion alive across redraws (`data-tick`, `data-slide`, `data-appear`, the tab pill).
+- **Library:** none. CSS transitions and keyframes, plus the Web Animations API for exits. `src/lib/motion.js` keeps motion alive across redraws (`data-tick`, `data-slide`, `data-appear`, the tab pill, and `positions()` / `flip()`).
 - **Durations:** hover and press 80–150ms; UI transitions 150–300ms; exits 120–240ms, always faster than the entrance.
 - **Easing:** in `cubic-bezier(0.16, 1, 0.3, 1)`; out `cubic-bezier(0.7, 0, 0.84, 0)`; moving `cubic-bezier(0.65, 0, 0.35, 1)`; linear only for progress.
-- **Page-load reveal:** cards rise 8px and fade in once per page load or tab change (`#app.enter`), rows following a few at a time. Never on a redraw.
+- **Page-load reveal:** cards rise 8px and fade in once per page load (`#app.enter`), rows following a few at a time, and the progress rings draw. Never on a redraw, and never on a change of tab.
+- **Changing tab:** the pill slides to the new tab and the content under the bar fades in once, 150ms ease-out. Nothing else replays.
+- **A row that leaves** (a ticked to-do, a dismissed notification) fades and slides 24–28px right in 150ms, is taken out, and what
+  was under it glides up in 200ms (`positions()` before the redraw, `flip()` after: `translateY` only). Height is never animated.
+- **Hover** is for things you can press. A plain list row doesn't change under the pointer.
+- **Clocks stop when nothing needs them:** `startTicker()` runs only while a countdown is on the page and the tab is in view (hidden,
+  it keeps one wake-up for the moment the countdown ends, so the chime is on time); the blocked page's wait stops once the button unlocks.
 - **`prefers-reduced-motion`:** a blanket rule in `ui.css` turns every animation and transition off, and the JS helpers check it too.
-- Only `transform` and `opacity` move (the old focus bar's width is the one exception).
+- Only `transform` and `opacity` move. The focus bar is a full-width fill scaled with `scaleX()` from its left edge. (The rings'
+  one-time draw on page load is the exception: an SVG stroke can't be drawn any other way.)
 
 ## Focus mode
 
@@ -134,5 +184,7 @@ A full-screen view inside the dashboard page (`src/dashboard/focus-mode.js`, sty
 - Gradients, glows, glassmorphism or drop shadows in the focus scene.
 - Colours typed in by hand outside the tokens and palette variables.
 - Emoji as icons, or a second icon style.
+- `opacity` to show that readable text is disabled or hidden.
+- A control with a tap area under 44px on a phone or touch screen (the toolbar pop-up excepted).
 - A second primary button in one view.
 - Animation that restarts on a redraw: anything that moves must survive `render()` replacing the page.

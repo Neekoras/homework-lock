@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { normalizeGroups } from '../src/lib/canvas.js'
-import { STANDARD_SCHEME, applyDropRules, calculateGrade, countsToward, finalWith, gpa, guessLevel, letterFor, normalizeScheme, outlook, parseTarget, roundDown1, roundUp1, soloChoices, solveOne, solveTarget, targetChoices } from '../src/lib/grades.js'
+import { STANDARD_SCHEME, applyDropRules, calculateGrade, countsToward, finalWith, gpa, guessLevel, letterFor, normalizeScheme, outlook, parseTarget, roundDown1, roundUp1, soloChoices, solveOne, solveTarget, targetChoices, gradeText, percentText } from '../src/lib/grades.js'
 import { POINTS_COURSE, WEIGHTED_COURSE } from '../dev/sample-grades.js'
 
 const near = (actual, expected, msg) => assert.ok(Math.abs(actual - expected) < 0.01, `${msg ?? ''} expected ${expected}, got ${actual}`)
@@ -339,4 +339,15 @@ test('whatever the drop rules, the answer holds when it is put back through the 
   }
   // Every kind of answer came up, often enough to mean something.
   assert.ok(seen.safe > 20 && seen.reach > 20 && seen.over > 20 && solo > 20, JSON.stringify({ ...seen, solo }))
+})
+
+test('a grade percent always has one decimal, and the letter comes first', () => {
+  assert.equal(percentText(95), '95.0%')
+  assert.equal(percentText(92.4), '92.4%')
+  assert.equal(percentText(78.349), '78.3%')
+  assert.equal(percentText(0), '0.0%')
+  assert.equal(gradeText('A-', 92.4), 'A- · 92.4%')
+  assert.equal(gradeText('B', null), 'B')
+  assert.equal(gradeText(null, 84), '84.0%')
+  assert.equal(gradeText(null, null), '')
 })

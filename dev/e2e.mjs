@@ -276,7 +276,7 @@ try {
     await dash.screenshot({ path: path.join(shots, '9-just-posted.png'), fullPage: true })
     await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
     assert.equal(Object.keys(await worker.evaluate(() => chrome.notifications.getAll())).filter((k) => k.startsWith('new:')).length, 1) // not announced again
-    await todo.getByRole('button', { name: 'Got it' }).click()
+    await todo.getByRole('button', { name: 'Mark all as seen' }).click()
     await todo.locator('.tag.new').waitFor({ state: 'detached' })
   })
 
@@ -407,7 +407,7 @@ try {
     await card.getByText('A-', { exact: true }).waitFor()
     await card.getByText(/^From the scores you can see, the grade works out to 78\.3%/).waitFor()
     await card.getByRole('button', { name: 'B', exact: true }).click()
-    await card.getByRole('status').filter({ hasText: 'B (80%)' }).first().waitFor()
+    await card.getByRole('status').filter({ hasText: 'B (80.0%)' }).first().waitFor()
     await card.getByRole('list', { name: 'What each piece of work needs' }).getByText('Final exam').waitFor()
     // Old work that was never graded starts left out; anything can be unticked or ticked back.
     const needList = card.getByRole('list', { name: 'What each piece of work needs' })
@@ -431,10 +431,10 @@ try {
     // A course graded on points.
     await card.getByLabel('Class').selectOption({ label: 'Intro to Machine Learning' })
     await card.getByText('96.2%', { exact: true }).waitFor()
-    await card.getByText(/^From the scores you can see, the grade works out to 84%/).waitFor()
+    await card.getByText(/^From the scores you can see, the grade works out to 84\.0%/).waitFor()
     // A class with its own letters: Canvas's A stands, and no letter cutoffs are guessed.
     await card.getByLabel('Class').selectOption({ label: 'Physics' })
-    await card.getByText('81%', { exact: true }).waitFor()
+    await card.getByText('81.0%', { exact: true }).waitFor()
     await card.locator('.gr-letter').getByText('A', { exact: true }).waitFor()
     await card.getByText(/has its own letter scale/).waitFor()
     assert.equal(await card.locator('.gr-chip').count(), 0)

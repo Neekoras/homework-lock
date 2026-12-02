@@ -44,7 +44,16 @@
   --display: 'Bricolage Grotesque', 'Instrument Sans', system-ui, sans-serif;
   --body: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  /* The smallest size of anything you press. 0 leaves controls at their drawn size (a mouse);
+     on a phone-sized or touch screen it becomes 44px, below. The toolbar pop-up sets it back to 0. */
+  --tap: 0px;
   color-scheme: light dark;
+}
+
+@media (max-width: 720px), (pointer: coarse) {
+  :root {
+    --tap: 44px;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -163,6 +172,11 @@ select {
   font-size: 12.5px;
 }
 
+/* A slot for a message takes no room until it has one. */
+.error:empty {
+  display: none;
+}
+
 .icon {
   width: 15px;
   height: 15px;
@@ -177,6 +191,7 @@ select {
   justify-content: center;
   gap: 6px;
   height: 32px;
+  min-height: var(--tap);
   padding: 0 12px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
@@ -231,6 +246,15 @@ select {
   border-color: transparent;
 }
 
+/* Removes something for good: the words are in the colour for "late" and errors. */
+.btn.danger {
+  color: var(--late);
+}
+
+.btn.danger:hover:not(:disabled) {
+  border-color: var(--late);
+}
+
 .btn.small {
   height: 28px;
   padding: 0 10px;
@@ -238,6 +262,7 @@ select {
 }
 
 .linklike {
+  position: relative;
   background: none;
   border: 0;
   padding: 0;
@@ -250,6 +275,13 @@ select {
 .linklike:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* A text link is 18px tall: on touch the area that takes a tap reaches past the words. */
+.linklike::after {
+  content: '';
+  position: absolute;
+  inset: min(0px, calc(9px - var(--tap) / 2)) min(0px, calc(var(--tap) / -7));
 }
 
 /* ---- status strip ---- */
@@ -306,11 +338,12 @@ select {
   color: var(--ink-2);
 }
 
+/* On a tinted strip the second half is the strip's own colour, a step towards the ink, at full
+   strength: fading it took it under 4.5:1. It is told from the first half by weight. */
 .strip.locked .sub,
 .strip.focusing .sub,
 .strip.clear .sub {
-  color: inherit;
-  opacity: 0.85;
+  color: color-mix(in oklab, currentColor 75%, var(--ink));
 }
 
 /* ---- cards & containers ---- */
@@ -370,21 +403,17 @@ select {
   gap: 10px;
   padding: 9px 16px;
   border-bottom: 1px solid var(--line);
-  transition: background-color 0.1s ease;
 }
 
 .work li:last-child {
   border-bottom: 0;
 }
 
-.work li:hover {
-  background: var(--hover);
-}
-
 .work input[type='checkbox'] {
   appearance: none;
   display: grid;
   place-content: center;
+  position: relative;
   width: 18px;
   height: 18px;
   margin: 1px 0 0;
@@ -397,6 +426,14 @@ select {
 
 .work input[type='checkbox']:hover:not(:disabled) {
   border-color: var(--accent);
+}
+
+/* The box stays 18px. On touch an unseen 44px square around it takes the tap: it reaches the row's
+   left edge and stops at the title, so it never covers the link beside it. */
+.work input[type='checkbox']::before {
+  content: '';
+  position: absolute;
+  inset: min(0px, calc(7.5px - var(--tap) / 2)) min(0px, calc(10.5px - var(--tap) / 2)) min(0px, calc(7.5px - var(--tap) / 2)) min(0px, calc(4.5px - var(--tap) / 2));
 }
 
 .work input[type='checkbox']::after {
@@ -506,15 +543,6 @@ select {
   text-decoration: line-through;
 }
 
-.work li.counts .lock-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--late);
-  display: inline-block;
-  flex: none;
-}
-
 /* ---- ranked list ---- */
 
 .work.ranked {
@@ -580,7 +608,7 @@ select {
   flex: none;
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.01em;
   background: var(--accent-soft);
@@ -601,7 +629,7 @@ select {
   height: 24px;
   min-height: 24px;
   padding: 0 22px 0 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 6px;
   background-color: var(--sunken);
   font-size: 11.5px;
@@ -611,11 +639,12 @@ select {
 }
 
 .estimate-pill:hover {
-  border-color: var(--line-strong);
+  border-color: var(--ink-3);
   color: var(--ink);
 }
 
 .del-btn {
+  position: relative;
   border: 0;
   background: none;
   color: var(--ink-3);
@@ -631,6 +660,12 @@ select {
 .del-btn:hover {
   background: var(--late-soft);
   color: var(--late);
+}
+
+.del-btn::after {
+  content: '';
+  position: absolute;
+  inset: min(0px, calc(11px - var(--tap) / 2));
 }
 
 /* ---- forms ---- */
@@ -654,12 +689,20 @@ input[type='number'],
 input[type='password'],
 select {
   height: 32px;
+  min-height: var(--tap);
   padding: 0 10px;
-  border: 1px solid var(--line-strong);
+  /* A box you type or pick in is found by its edge, so the edge is 3:1 against the card. */
+  border: 1px solid var(--control-border);
   border-radius: var(--radius);
   background: var(--surface);
   width: 100%;
   font-size: 13px;
+}
+
+/* A number here is one to three digits long: the box is sized for that, not for the column. */
+input[type='number'] {
+  width: 120px;
+  max-width: 100%;
 }
 
 input:hover,
@@ -682,6 +725,8 @@ select {
   display: flex;
   align-items: center;
   gap: 10px;
+  /* The switch stays 32 by 18; its label is the tap area. */
+  min-height: var(--tap);
   cursor: pointer;
   font-size: 13px;
 }
@@ -760,7 +805,7 @@ select {
 }
 
 /* With the pill in place it carries the highlight, so it can slide between tabs. */
-.tabs.has-pill button[aria-selected='true'] {
+.tabs.has-pill button:is([aria-selected='true'], [aria-pressed='true']) {
   background: none;
   box-shadow: none;
 }
@@ -866,12 +911,14 @@ select {
   margin-top: 6px;
 }
 
+/* The fill is the full width of the track and scaled from the left (the track clips its ends round),
+   so a tick moves it without laying the page out again. One tick's worth, so it never stops and starts. */
 .focus-progress > span {
   display: block;
   height: 100%;
   background: var(--accent);
-  border-radius: 999px;
-  transition: width 0.5s linear;
+  transform-origin: left;
+  transition: transform 1s linear;
 }
 
 .slow {
@@ -920,11 +967,12 @@ select {
   outline-offset: -2px;
 }
 
-.tabs button:hover:not([aria-selected='true']) {
+.tabs button:hover {
   color: var(--ink);
 }
 
-.tabs button[aria-selected='true'] {
+/* The one that's on: a selected tab, or the pressed half of a two-way switch ("By day / By class"). */
+.tabs button:is([aria-selected='true'], [aria-pressed='true']) {
   background: var(--surface);
   color: var(--ink);
   font-weight: 600;
@@ -946,10 +994,50 @@ select {
   font-size: 12.5px;
   font-weight: 500;
   color: var(--ink-2);
+  min-height: var(--tap);
 }
 
 .done-toggle:hover {
   color: var(--ink);
+}
+
+/* ---- course colours ----
+   One per course, by its place in the A to Z list (courseColor in lib/render.js). Each is at least 3:1
+   against the page, the card and the sunken fill of its own theme, in every palette. */
+
+:root {
+  --c1: #2563eb;
+  --c2: #0f766e;
+  --c3: #7c3aed;
+  --c4: #b45309;
+  --c5: #db2777;
+  --c6: #15803d;
+  --c7: #574ee6;
+  --c-none: #71717a; /* something that isn't a course */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --c1: #60a5fa;
+    --c2: #2dd4bf;
+    --c3: #a78bfa;
+    --c4: #f59e0b;
+    --c5: #f472b6;
+    --c6: #4ade80;
+    --c7: #818cf8;
+    --c-none: #a1a1aa;
+  }
+}
+
+:root[data-theme='dark'] {
+  --c1: #60a5fa;
+  --c2: #2dd4bf;
+  --c3: #a78bfa;
+  --c4: #f59e0b;
+  --c5: #f472b6;
+  --c6: #4ade80;
+  --c7: #818cf8;
+  --c-none: #a1a1aa;
 }
 
 /* ---- urgency: green (plenty of time) to red (due now) ---- */
@@ -1151,9 +1239,10 @@ select {
   align-items: center;
   gap: 8px;
   height: 36px;
+  min-height: var(--tap);
   padding: 0 12px 0 6px;
   border: 1px solid var(--line-strong);
-  border-radius: 18px;
+  border-radius: 999px;
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -1204,7 +1293,7 @@ select {
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -1262,4 +1351,86 @@ select {
 /* The numbered list has one more column in front. */
 .work.ranked .studied-chip .studied-text {
   grid-column: 3;
+}
+
+/* ---- phone and touch ----
+   See DESIGN.md, "Touch". Most controls take their 44px from --tap above; these are the ones that need more. */
+
+@media (max-width: 720px), (pointer: coarse) {
+  /* The tab bar stays 29px tall. Each tab's tap area reaches 8px above and below it, so the bar
+     can't clip what sticks out; it fits without scrolling at these widths (see dashboard.css). */
+  .tabs {
+    overflow: visible;
+  }
+
+  .tabs button::after {
+    content: '';
+    position: absolute;
+    inset: -8px 0;
+  }
+
+  /* "Takes 30 min" still looks 24px tall. A select can't carry an overlay, so it is really 44px:
+     the extra is a see-through border (6px above, 14px below, into the row's own padding), pulled back
+     in with margins, and the visible edge is drawn inside it. */
+  .estimate-pill {
+    height: 44px;
+    min-height: 44px;
+    margin: -6px 0 -14px;
+    border: solid transparent;
+    border-width: 6px 0 14px;
+    border-radius: 6px / 12px 12px 20px 20px;
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--control-border);
+  }
+
+  .estimate-pill:hover {
+    border-color: transparent;
+    box-shadow: inset 0 0 0 1px var(--ink-3);
+  }
+
+  .estimate-pill:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+}
+
+/* A row with a "Takes…" menu has no room for it beside the title on a phone: the menu and the date
+   go on their own line under the title and the meta line, starting where the title starts. */
+@media (max-width: 560px) {
+  .work li:has(.estimate-pill) {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 6px;
+  }
+
+  .work.ranked li:has(.estimate-pill) {
+    grid-template-columns: 18px auto minmax(0, 1fr);
+  }
+
+  .work li:has(.estimate-pill) .due-col {
+    grid-column: 2;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+
+  .work.ranked li:has(.estimate-pill) .due-col {
+    grid-column: 3;
+  }
+
+  .work li:has(.estimate-pill) .due {
+    padding-top: 0;
+  }
+
+  .work.ranked li:has(.estimate-pill) .due {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .work li:has(.estimate-pill) .del-btn {
+    margin-left: auto;
+  }
+
+  .work li:has(.estimate-pill) .studied-text {
+    margin-top: -4px;
+  }
 }

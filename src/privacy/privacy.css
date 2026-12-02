@@ -11,6 +11,15 @@ main {
   margin: 0 auto;
 }
 
+/* The way back to the dashboard, above everything. */
+.back {
+  margin-bottom: 28px;
+}
+
+.back .linklike {
+  font-size: 14px;
+}
+
 .eyebrow {
   font-size: 12px;
   font-weight: 600;
