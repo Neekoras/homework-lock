@@ -74,8 +74,8 @@ test('a course colour is a token from ui.css, never a colour typed into the scri
 })
 
 test('every course colour is at least 3:1 against the page, the card and the sunken fill, light and dark', () => {
-  // Paper's surfaces: --surface, --bg, --sunken and --hover in each theme.
-  const surfaces = { light: ['#ffffff', '#f6f5f2', '#eeece7', '#f3f1ec'], dark: ['#18181b', '#111113', '#222227', '#202025'] }
+  // The default surfaces: --surface, --bg, --sunken and --hover in each theme.
+  const surfaces = { light: ['#ffffff', '#f3f5fa', '#e8ecf4', '#eef1f7'], dark: ['#111a2e', '#0b1120', '#18233b', '#16203a'] }
   for (const name of ['--c1', '--c2', '--c3', '--c4', '--c5', '--c6', '--c7', '--c-none']) {
     const [day, ...night] = tokenValues(name)
     assert.equal(night.length, 2, `${name} has a dark value for the system setting and for the Dark theme`)

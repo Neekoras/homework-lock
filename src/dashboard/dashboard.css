@@ -2204,7 +2204,7 @@ details .field {
 
 .focus-mode {
   /* Paper, the default colour theme, doesn't set the hue variables, so each has a fallback. */
-  --fm-ph: var(--ph, 85);
+  --fm-ph: var(--ph, 250);
   --fm-ah: var(--ah, 265);
   --fm-ac: var(--ac, 0.2);
 
@@ -2643,5 +2643,70 @@ details .field {
     padding: 5px 2px;
     font-size: 12.5px;
     text-align: center;
+  }
+}
+
+/* ---- Night layout ----
+   The top bar reads as the app's title bar: its line runs the full width of the window.
+   Tonight is a stat strip on the page rather than a boxed card, so its three figures are the first thing read
+   and the to-do list is the one card that leads the page. */
+
+.topbar {
+  position: relative;
+  padding-bottom: 18px;
+  margin-bottom: 28px;
+  border-bottom: 0;
+}
+
+.topbar::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 100vw;
+  height: 1px;
+  background: var(--line);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.tonight-card {
+  margin-bottom: 24px;
+  padding: 0 0 22px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+  gap: 12px;
+}
+
+.tonight-card .fact {
+  padding: 0 28px;
+}
+
+.tonight-card .fact:first-child {
+  padding-left: 0;
+}
+
+.tonight-card .fact:last-child {
+  padding-right: 0;
+}
+
+.tonight-card .fact dd strong {
+  font-size: 30px;
+  line-height: 1.1;
+}
+
+@media (max-width: 720px) {
+  .tonight-card .fact,
+  .tonight-card .fact:first-child,
+  .tonight-card .fact:last-child {
+    padding: 12px 0 0;
+  }
+
+  .tonight-card .fact dd strong {
+    font-size: 26px;
   }
 }

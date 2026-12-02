@@ -1,6 +1,6 @@
-/* Shared design system for popup, dashboard, and blocked page.
-   Restrained neutral paper/obsidian surfaces, crisp hairline borders,
-   one cobalt accent for interactive focus, amber-orange for overdue, emerald for clear. */
+/* Shared design system for popup, dashboard, blocked and study pages.
+   "Night": deep navy surfaces (dark is the default), a cool blue-white light theme, crisp hairlines,
+   one sky-blue accent for what you press, amber-orange for overdue, emerald for clear. */
 
 @font-face {
   font-family: 'Bricolage Grotesque';
@@ -17,19 +17,19 @@
 }
 
 :root {
-  --bg: #f6f5f2;
+  --bg: #f3f5fa;
   --surface: #ffffff;
-  --sunken: #eeece7;
-  --hover: #f3f1ec;
-  --ink: #18181b;
-  --ink-2: #5a5a62;
-  --ink-3: #696972;
-  --line: #e4e2dc;
-  --line-strong: #cfccc4;
-  --control-border: #8d8a83; /* the edge of tick boxes and switches: 3:1 on the surface */
-  --accent: #2454e8;
-  --accent-hover: #1d44c2;
-  --accent-soft: #eaf0fe;
+  --sunken: #e8ecf4;
+  --hover: #eef1f7;
+  --ink: #0f172a;
+  --ink-2: #475569;
+  --ink-3: #56647c;
+  --line: #dfe4ee;
+  --line-strong: #c7cfdd;
+  --control-border: #7b879c; /* the edge of tick boxes and switches: 3:1 on the surface */
+  --accent: #2160e6;
+  --accent-hover: #1a4fc4;
+  --accent-soft: #e6eefd;
   --accent-ink: #ffffff;
   --late: #c2410c;
   --late-soft: #fff1eb;
@@ -37,8 +37,8 @@
   --ok-soft: #eaf7ef;
   --warn: #b45309;
   --warn-soft: #fef5e7;
-  --shadow-sm: 0 1px 2px rgb(24 24 27 / 0.04);
-  --shadow-md: 0 4px 16px rgb(24 24 27 / 0.06);
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-md: 0 4px 16px rgb(15 23 42 / 0.08);
   --radius: 8px;
   --radius-lg: 12px;
   --display: 'Bricolage Grotesque', 'Instrument Sans', system-ui, sans-serif;
@@ -58,54 +58,54 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #111113;
-    --surface: #18181b;
-    --sunken: #222227;
-    --hover: #202025;
-    --ink: #f2f2f4;
-    --ink-2: #a0a0ab;
-    --ink-3: #8a8a93;
-    --line: #27272d;
-    --line-strong: #3a3a44;
-    --control-border: #6b6b76;
-    --accent: #5b8af7;
-    --accent-hover: #749df9;
-    --accent-soft: #1a2747;
-    --accent-ink: #0c1222;
+    --bg: #0b1120;
+    --surface: #111a2e;
+    --sunken: #18233b;
+    --hover: #16203a;
+    --ink: #e8eefb;
+    --ink-2: #a3b0c9;
+    --ink-3: #8e9cb8;
+    --line: #1d2942;
+    --line-strong: #2b3a5a;
+    --control-border: #62749a;
+    --accent: #5c9dff;
+    --accent-hover: #7cb1ff;
+    --accent-soft: #13284d;
+    --accent-ink: #071022;
     --late: #fb923c;
-    --late-soft: #331c0e;
+    --late-soft: #2e1c19;
     --ok: #4ade80;
-    --ok-soft: #112a1c;
+    --ok-soft: #0f2a26;
     --warn: #fbbf24;
-    --warn-soft: #31230c;
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.25);
-    --shadow-md: 0 8px 24px rgb(0 0 0 / 0.35);
+    --warn-soft: #2b2416;
+    --shadow-sm: 0 1px 2px rgb(2 6 18 / 0.4);
+    --shadow-md: 0 12px 32px rgb(2 6 18 / 0.5);
   }
 }
 
 :root[data-theme='dark'] {
-  --bg: #111113;
-  --surface: #18181b;
-  --sunken: #222227;
-  --hover: #202025;
-  --ink: #f2f2f4;
-  --ink-2: #a0a0ab;
-  --ink-3: #8a8a93;
-  --line: #27272d;
-  --line-strong: #3a3a44;
-  --control-border: #6b6b76;
-  --accent: #5b8af7;
-  --accent-hover: #749df9;
-  --accent-soft: #1a2747;
-  --accent-ink: #0c1222;
+  --bg: #0b1120;
+  --surface: #111a2e;
+  --sunken: #18233b;
+  --hover: #16203a;
+  --ink: #e8eefb;
+  --ink-2: #a3b0c9;
+  --ink-3: #8e9cb8;
+  --line: #1d2942;
+  --line-strong: #2b3a5a;
+  --control-border: #62749a;
+  --accent: #5c9dff;
+  --accent-hover: #7cb1ff;
+  --accent-soft: #13284d;
+  --accent-ink: #071022;
   --late: #fb923c;
-  --late-soft: #331c0e;
+  --late-soft: #2e1c19;
   --ok: #4ade80;
-  --ok-soft: #112a1c;
+  --ok-soft: #0f2a26;
   --warn: #fbbf24;
-  --warn-soft: #31230c;
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.25);
-  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.35);
+  --warn-soft: #2b2416;
+  --shadow-sm: 0 1px 2px rgb(2 6 18 / 0.4);
+  --shadow-md: 0 12px 32px rgb(2 6 18 / 0.5);
   color-scheme: dark;
 }
 
@@ -1025,7 +1025,7 @@ select {
     --c4: #f59e0b;
     --c5: #f472b6;
     --c6: #4ade80;
-    --c7: #818cf8;
+    --c7: #8b93fa;
     --c-none: #a1a1aa;
   }
 }
@@ -1037,7 +1037,7 @@ select {
   --c4: #f59e0b;
   --c5: #f472b6;
   --c6: #4ade80;
-  --c7: #818cf8;
+  --c7: #8b93fa;
   --c-none: #a1a1aa;
 }
 
@@ -1059,29 +1059,29 @@ select {
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     --u0: #4ade80;
-    --u0-soft: #112a1c;
+    --u0-soft: #0f2a26;
     --u1: #a3e635;
-    --u1-soft: #1e290c;
+    --u1-soft: #1b2a1a;
     --u2: #facc15;
-    --u2-soft: #2e2608;
+    --u2-soft: #2b2614;
     --u3: #fb923c;
-    --u3-soft: #331c0e;
+    --u3-soft: #2e1d19;
     --u4: #f87171;
-    --u4-soft: #3a1515;
+    --u4-soft: #321a22;
   }
 }
 
 :root[data-theme='dark'] {
   --u0: #4ade80;
-  --u0-soft: #112a1c;
+  --u0-soft: #0f2a26;
   --u1: #a3e635;
-  --u1-soft: #1e290c;
+  --u1-soft: #1b2a1a;
   --u2: #facc15;
-  --u2-soft: #2e2608;
+  --u2-soft: #2b2614;
   --u3: #fb923c;
-  --u3-soft: #331c0e;
+  --u3-soft: #2e1d19;
   --u4: #f87171;
-  --u4-soft: #3a1515;
+  --u4-soft: #321a22;
 }
 
 .work.todo {
@@ -1484,4 +1484,40 @@ select {
   .work.ranked li:has(> .study-link):not(:has(.estimate-pill)) .due-col {
     grid-column: 4;
   }
+}
+
+/* ---- Night sky ----
+   In the dark theme a faint field of dots sits behind the top of every page and fades out as you scroll
+   into the content: the theme's one piece of texture. Still, no motion, and never behind text it could muddy
+   (it is 7% white and gone by 480px). */
+html {
+  overflow-x: clip;
+}
+
+body {
+  position: relative;
+}
+
+body::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 480px;
+  pointer-events: none;
+  z-index: -1;
+  display: none;
+  background-image: radial-gradient(circle at 1px 1px, rgb(232 238 251 / 0.08) 1px, transparent 1.5px);
+  background-size: 26px 26px;
+  -webkit-mask-image: linear-gradient(#000 0%, transparent 100%);
+  mask-image: linear-gradient(#000 0%, transparent 100%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) body::before {
+    display: block;
+  }
+}
+
+:root[data-theme='dark'] body::before {
+  display: block;
 }

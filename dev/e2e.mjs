@@ -447,7 +447,7 @@ try {
       await dash.locator(`html[data-palette="${name.toLowerCase()}"]`).waitFor()
       await dash.screenshot({ path: path.join(shots, `5d-${name.toLowerCase()}.png`) })
     }
-    await dash.getByRole('radio', { name: 'Paper' }).click()
+    await dash.getByRole('radio', { name: 'Night' }).click()
     await dash.locator('html:not([data-palette])').waitFor()
     await dash.getByRole('tab', { name: 'To do' }).click()
   })
