@@ -322,6 +322,37 @@ export function todoList(items, { view, onToggle, onDelete, study = null, limit 
   return { node: list, shown: Math.min(order.length, limit), total: order.length }
 }
 
+/**
+ * The to-do list grouped by when each thing is due (Overdue, Today, Tomorrow, This week, Later), each group
+ * with a heading in its urgency colour and a count, most urgent first inside it. `limit` caps the rows across
+ * all groups (the pop-up shows a few); `total` is how many there are in all.
+ */
+export function groupedTodo(items, { view, onToggle, onDelete, study = null, limit = Infinity }) {
+  const now = new Date()
+  let left = limit
+  let total = 0
+  const groups = []
+  for (const name of GROUPS) {
+    const list = todoList(
+      items.filter((i) => groupOf(i, now) === name),
+      { view, onToggle, onDelete, study, limit: Math.max(left, 0) },
+    )
+    total += list.total
+    if (!list.shown) continue
+    left -= list.shown
+    groups.push(
+      el(
+        'section',
+        { class: 'todo-group', 'data-group': name, 'aria-label': `${name}, ${list.total}` },
+        el('h3', { class: 'group-head' }, el('span', { class: 'group-dot', 'aria-hidden': 'true' }), el('span', { text: name }), el('span', { class: 'group-count', text: String(list.total) })),
+        list.node,
+      ),
+    )
+  }
+  const shown = Math.min(total, limit)
+  return { node: el('div', { class: 'todo-groups' }, groups), shown, total }
+}
+
 /** Compact list of items completed today (or already submitted in Canvas). */
 export function doneList(items, { view, onToggle, onDelete, study = null }) {
   const now = new Date()

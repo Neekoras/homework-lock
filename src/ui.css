@@ -1521,3 +1521,66 @@ body::before {
 :root[data-theme='dark'] body::before {
   display: block;
 }
+
+/* ---- the list, grouped by when it's due ----
+   Each group has a heading in its urgency colour; the rows under it are plain, with the reason ("Due in 5 h")
+   in that colour beside the time rather than on a filled pill, and no coloured edge. */
+
+.todo-group + .todo-group {
+  border-top: 1px solid var(--line);
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 16px 4px;
+  font-family: var(--body);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.group-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--g, var(--c-none));
+  flex: none;
+}
+
+.group-count {
+  margin-left: auto;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-group[data-group='Overdue'] { --g: var(--u4); }
+.todo-group[data-group='Today'] { --g: var(--u3); }
+.todo-group[data-group='Tomorrow'] { --g: var(--u2); }
+.todo-group[data-group='This week'] { --g: var(--u1); }
+.todo-group[data-group='Later'] { --g: var(--u0); }
+
+
+.todo-group .work.todo li {
+  box-shadow: none;
+  padding-block: 12px;
+}
+
+
+.todo-group .work.todo li + li {
+  border-top: 1px solid var(--line);
+}
+
+
+.todo-group .work.todo .why {
+  background: none;
+  padding: 0;
+  color: var(--u);
+}
+

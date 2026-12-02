@@ -10,7 +10,7 @@ The values live in `src/ui.css` (shared) and `src/dashboard/dashboard.css` (dash
 - **References:** no outside site; the existing pages are the reference. New screens copy the dashboard's cards, hairlines and type rather than bringing in an outside look.
 - **Signature elements:**
   - The to-do list grouped by when it's due (Overdue, Today, Tomorrow, This week, Later), each group headed by a dot in its urgency colour (red to green); each row says why in that colour ("Due in 4 h") beside the time. No coloured edge, no filled pill.
-  - The concentric progress rings, one per course.
+  - The concentric progress rings, one per course: every ring a full 11px band (the track in `--sunken`, the done arc in the course colour on top), 14px apart, in a 256px figure.
   - Slow, cancellable off-switches ("End early in 8s … Never mind").
   - In focus mode, the sun or moon that crosses the sky as the session runs (see "Focus mode").
   - In the dark theme, a faint field of still dots (the night sky) behind the top of every page, fading out by 480px.
@@ -103,7 +103,14 @@ while it is off.
   On the To do tab the right column is 280px and holds only the progress rings.
 - **Under 880px** the sidebar opens up into the page (`display: contents`): brand and "+ New task" on one row, the sections as a
   bar across, then the page, then Classes and Focus at the foot.
-- **Other pages** (pop-up, blocked page, study page): 1080px max, centred, 20px side padding, as before.
+- **Pop-up** (392px): header, status, then Tonight as two figures (work due by tomorrow, focus sessions), then the same grouped
+  list as the dashboard (the first six rows, "See all" for the rest), then Focus as a band at the foot above the status line.
+- **Blocked page:** from 900px, two columns in a 1040px frame: left is what to do (headline at up to 64px, the sentence, the
+  buttons, the wait, the quote); right is a 440px column with what's due and the note under it. Under 900px they stack with the
+  list straight after the sentence and before the buttons. The focus and clear states keep one column.
+- **Study page:** from 960px the guide's overview is two columns in a 1040px frame: left is today's session (padding 28px,
+  heading 26px, as tall as the plan) and "What's on it"; right is a 380px column with the plan and progress. Question screens and
+  every other state keep the one 680px reading column.
 - **Tonight** is a stat strip on the page, not a card: no fill or border, three figures at clamp(22px, 2.5vw, 30px) (26px under 720px) split by hairlines, one hairline under it. The to-do list is the first card.
 - **Grid:** the To do tab is the grouped list plus the 280px rings column; one column under 880px.
 - **Breakpoints:** checked at 375 / 768 / 1280. Rules switch at 560, 720 and 880px.

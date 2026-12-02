@@ -10,6 +10,7 @@ import {
   el,
   firstName,
   focusControl,
+  groupedTodo,
   minutesLabel,
   slowButton,
   startTicker,
@@ -771,23 +772,7 @@ function overview(view) {
   if (courseFilter !== 'all' && !courses.some((c) => c.name === courseFilter)) courseFilter = 'all'
   const shownItems = courseFilter === 'all' ? view.items : view.items.filter((i) => (i.course || 'Personal') === courseFilter)
   // One list per "when": Overdue, Today, Tomorrow, This week, Later. Each keeps the most urgent first.
-  const now = new Date()
-  const groups = GROUPS.map((name) => [name, todoList(shownItems.filter((i) => groupOf(i, now) === name), { view, onToggle: toggle, onDelete: del, study: 'here' })]).filter(([, list]) => list.shown)
-  const todo = {
-    shown: groups.reduce((sum, [, list]) => sum + list.shown, 0),
-    node: el(
-      'div',
-      { class: 'todo-groups' },
-      groups.map(([name, list]) =>
-        el(
-          'section',
-          { class: 'todo-group', 'data-group': name, 'aria-label': `${name}, ${list.shown}` },
-          el('h3', { class: 'group-head' }, el('span', { class: 'group-dot', 'aria-hidden': 'true' }), el('span', { text: name }), el('span', { class: 'group-count', text: String(list.shown) })),
-          list.node,
-        ),
-      ),
-    ),
-  }
+  const todo = groupedTodo(shownItems, { view, onToggle: toggle, onDelete: del, study: 'here' })
   const anyNew = view.items.some((i) => view.fresh[i.id])
   // Nothing has ever arrived from Canvas: say so, rather than pretending the list is finished.
   const neverLoaded = Boolean(view.lastError) && !view.fetchedAt
@@ -987,9 +972,9 @@ function progressCard(view, courses) {
   const circle = svg(
     'svg',
     { class: 'progress-ring', viewBox: '0 0 220 220', role: 'group', 'aria-label': 'Progress by course. Pick a ring to see that course.' },
-    ring(103, total ? done / total : 0, 'var(--ink)', `All courses: ${done} of ${total} done`, { pressed: !picked, dim: Boolean(picked), onPick: choose('all') }),
+    ring(100, total ? done / total : 0, 'var(--ink)', `All courses: ${done} of ${total} done`, { pressed: !picked, dim: Boolean(picked), onPick: choose('all') }),
     withWork.map((c, i) =>
-      ring(89 - i * 13, c.done / (c.open + c.done), courseColor(c.name, view), `${c.name}: ${c.done} of ${c.open + c.done} done`, {
+      ring(86 - i * 14, c.done / (c.open + c.done), courseColor(c.name, view), `${c.name}: ${c.done} of ${c.open + c.done} done`, {
         pressed: picked === c,
         dim: Boolean(picked) && picked !== c,
         onPick: choose(c.name),

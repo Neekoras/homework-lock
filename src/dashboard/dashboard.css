@@ -587,7 +587,7 @@ details .field {
 
 .progress-figure {
   position: relative;
-  width: 232px;
+  width: 256px;
   max-width: 100%;
   aspect-ratio: 1;
 }
@@ -600,12 +600,13 @@ details .field {
 
 .progress-ring circle {
   fill: none;
-  stroke-width: 8;
+  stroke-width: 11;
 }
 
-/* What isn't done yet is a hairline, so the arcs and the figure in the middle carry the picture. */
+/* What isn't done yet is the same width as what is, in a quiet colour: every ring reads as a full band
+   and the coloured arc fills it. */
 .progress-ring .ring-track {
-  stroke-width: 2;
+  stroke-width: 11;
 }
 
 /* A slightly wider invisible band, so a ring is easy to click. */
@@ -632,7 +633,7 @@ details .field {
 
 .ring:hover .ring-track,
 .ring:focus-visible .ring-track {
-  stroke: var(--ink-3);
+  stroke: var(--sunken);
 }
 
 .progress-picked {
@@ -657,7 +658,7 @@ details .field {
 }
 
 .ring-track {
-  stroke: var(--line-strong);
+  stroke: var(--sunken);
 }
 
 .ring-done {
@@ -2861,65 +2862,6 @@ details .field {
 .layout {
   grid-template-columns: minmax(0, 1fr) 280px;
   gap: 24px;
-}
-
-/* ---- the list, grouped by when it's due ----
-   Each group has a heading in its urgency colour; the rows under it are plain, with the reason ("Due in 5 h")
-   in that colour beside the time rather than on a filled pill, and no coloured edge. */
-
-.todo-group + .todo-group {
-  border-top: 1px solid var(--line);
-}
-
-.group-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding: 14px 16px 4px;
-  font-family: var(--body);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--ink-2);
-}
-
-.group-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--g, var(--c-none));
-  flex: none;
-}
-
-.group-count {
-  margin-left: auto;
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.todo-group[data-group='Overdue'] { --g: var(--u4); }
-.todo-group[data-group='Today'] { --g: var(--u3); }
-.todo-group[data-group='Tomorrow'] { --g: var(--u2); }
-.todo-group[data-group='This week'] { --g: var(--u1); }
-.todo-group[data-group='Later'] { --g: var(--u0); }
-
-.todo-group .work.todo li {
-  box-shadow: none;
-  padding-block: 12px;
-}
-
-.todo-group .work.todo li + li {
-  border-top: 1px solid var(--line);
-}
-
-.todo-group .work.todo .why {
-  background: none;
-  padding: 0;
-  color: var(--u);
 }
 
 @media (max-width: 880px) {
