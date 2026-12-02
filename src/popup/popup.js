@@ -1,7 +1,8 @@
 import { activeTabSite, hasOrigins, onChange, openDashboard, requestOrigins, send } from '../lib/bridge.js'
-import { applyTheme, doneList, el, firstName, focusControl, minutesLabel, rankedList, startTicker, strip, workList } from '../lib/render.js'
+import { applyTheme, doneList, el, firstName, focusControl, groupedTodo, minutesLabel, startTicker, strip } from '../lib/render.js'
 import { siteOrigins } from '../lib/store.js'
 import { holdFocus } from '../lib/focus.js'
+import { createInbox } from '../lib/inbox.js'
 
 const app = document.getElementById('app')
 let firstDraw = true // the entrance plays once, when the page opens
@@ -36,6 +37,16 @@ function ago(ms) {
   const minutes = Math.round((Date.now() - ms) / 60_000)
   return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`
 }
+
+// The bell and the Notification Center, as on the dashboard (src/lib/inbox.js).
+const inbox = createInbox({
+  root: app,
+  send,
+  rerender: (next) => render(next),
+  redraw: () => render(),
+  onSettings: () => openDashboard('#settings'),
+  onSeeList: () => render(), // the list is the pop-up itself
+})
 
 async function render(view) {
   view ??= await send('get-state')
@@ -80,8 +91,8 @@ async function render(view) {
 
   const toggle = async (item, done) => render(await send('mark-done', { id: item.id, done }))
   const del = async (item) => render(await send('delete-task', { id: item.id }))
-  const homework = rankedList(view.items.filter((i) => !i.isTest), { view, onToggle: toggle, onDelete: del, limit: 5 })
-  const tests = workList(view.items.filter((i) => i.isTest && i.status !== 'done'), { view, onToggle: toggle, onDelete: del, study: 'tab', limit: 3, groups: ['Today', 'Tomorrow', 'This week', 'Later'] })
+  // The same list as the dashboard's: grouped by when it's due, homework and tests together, the first six.
+  const homework = groupedTodo(view.items, { view, onToggle: toggle, onDelete: del, study: 'tab', limit: 6 })
   const more = (list) =>
     list.total > list.shown ? el('div', { class: 'more' }, el('button', { class: 'linklike', onclick: () => openDashboard(), text: `See all ${list.total}` })) : null
 
@@ -118,6 +129,7 @@ async function render(view) {
             },
           }),
           el('button', { class: 'btn small', onclick: () => openDashboard(), text: 'Dashboard' }),
+          inbox.button(view),
         ),
       ),
       el('div', { class: 'status-row' }, strip(view)),
@@ -145,20 +157,20 @@ async function render(view) {
             el('button', { class: 'btn small primary', type: 'button', text: 'Finish setup', onclick: () => openDashboard() }),
           )
         : null,
-      focusControl(view, { send, rerender: render, compact: true }),
       showQuickAdd ? quickAddForm(view) : null,
       el(
         'div',
         { class: 'scroll' },
+        // Tonight in two figures, as on the dashboard.
         view.plan.rows.length
           ? el(
-              'div',
-              { class: 'plan-line' },
-              el('span', {}, 'Tonight: ', el('strong', { text: `about ${minutesLabel(view.plan.minutes)}` })),
-              el('span', { text: `about ${view.plan.sessions} focus session${view.plan.sessions === 1 ? '' : 's'}` }),
+              'dl',
+              { class: 'pop-facts' },
+              el('div', {}, el('dt', { text: 'Work due by tomorrow' }), el('dd', { text: `About ${minutesLabel(view.plan.minutes)}` })),
+              el('div', {}, el('dt', { text: 'Focus sessions' }), el('dd', { text: `About ${view.plan.sessions}` })),
             )
           : null,
-        el('h2', { class: 'section-title', text: 'Homework, most important first' }),
+        el('h2', { class: 'section-title', text: 'To do' }),
         el('p', { class: 'muted list-hint', text: 'Tick work you finished outside Canvas. Work submitted in Canvas ticks itself.' }),
         homework.shown
           ? homework.node
@@ -166,9 +178,6 @@ async function render(view) {
             ? el('p', { class: 'empty' }, 'We couldn’t load your assignments yet. ', el('button', { class: 'linklike', type: 'button', text: 'Try again', onclick: refresh }))
             : el('p', { class: 'empty', text: 'Nothing due right now. New assignments show up here automatically.' }),
         more(homework),
-        el('h2', { class: 'section-title', text: 'Tests and quizzes' }),
-        tests.shown ? tests.node : el('p', { class: 'empty', text: 'None coming up.' }),
-        more(tests),
         view.doneToday?.length
           ? el(
               'div',
@@ -191,6 +200,8 @@ async function render(view) {
             )
           : null,
       ),
+      // Focus sits at the foot, above the status line, as it does in the dashboard's sidebar.
+      focusControl(view, { send, rerender: render, compact: true }),
       el(
         'footer',
         {},

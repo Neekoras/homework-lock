@@ -8,7 +8,7 @@ export const SITE_PRESETS = {
 
 /** Colour themes. `swatch` is [page, accent] for the picker; the real colours are in ui.css. */
 export const PALETTES = {
-  paper: { name: 'Paper', swatch: ['#f6f5f2', '#2454e8'] },
+  paper: { name: 'Night', swatch: ['#0b1120', '#5c9dff'] }, // the default; its id stays 'paper' so saved settings keep working
   ocean: { name: 'Ocean', swatch: ['#eef4f8', '#0b7c9c'] },
   forest: { name: 'Forest', swatch: ['#f0f5ef', '#2c7a43'] },
   sunset: { name: 'Sunset', swatch: ['#faf2ea', '#c2500f'] },
@@ -42,7 +42,7 @@ export const DEFAULT_SETTINGS = {
   // Focus hours: block the sites at set times on set days, whatever is due. Days are 0 (Sunday) to 6.
   // A blocked site opened in these hours gets the pause: a growing wait, then a few minutes in.
   schedule: { enabled: false, start: '16:00', end: '22:00', days: [1, 2, 3, 4, 5] },
-  theme: 'system', // 'system' | 'light' | 'dark'
+  theme: 'dark', // 'system' | 'light' | 'dark': dark (Night) unless the student picks otherwise
   palette: 'paper', // one of PALETTES: the colours the pages are drawn in, in light and dark
   syncEnabled: true,
   notify: {

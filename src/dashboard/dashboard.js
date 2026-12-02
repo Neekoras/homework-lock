@@ -1,7 +1,7 @@
 import { flip, positions, settle } from '../lib/motion.js'
 import { holdFocus } from '../lib/focus.js'
 import { hasOrigins, onChange, requestOrigins, send } from '../lib/bridge.js'
-import { ESTIMATE_CHOICES, PALETTES, REPEATS, SITE_PRESETS, byUrgency, cleanSite, groupOf, isDone } from '../lib/lock.js'
+import { ESTIMATE_CHOICES, GROUPS, PALETTES, REPEATS, SITE_PRESETS, byUrgency, cleanSite, groupOf, isDone } from '../lib/lock.js'
 import {
   applyTheme,
   courseColor,
@@ -10,6 +10,7 @@ import {
   el,
   firstName,
   focusControl,
+  groupedTodo,
   minutesLabel,
   slowButton,
   startTicker,
@@ -24,6 +25,7 @@ import { gradeText } from '../lib/grades.js'
 import { confetti } from '../lib/confetti.js'
 import { gradesView } from './grades.js'
 import { createFocusMode } from './focus-mode.js'
+import { createInbox } from '../lib/inbox.js'
 import { canvasOrigin, siteOrigins } from '../lib/store.js'
 import { DEFAULT_MODEL, MODELS } from '../lib/study.js'
 
@@ -31,8 +33,6 @@ const app = document.getElementById('app')
 let savedFlash = null
 let showAddTask = false
 let taskOpener = 'topbar' // which "+ New task" button opened the dialog, so focus can go back to it
-let showInbox = false
-let inboxOpening = false // the panel grows out of the bell once, not on every redraw
 let animateNext = true // play the entrance once, on the first draw after the page loads
 let fadeNext = false // a change of tab: the new tab's content fades in, quickly, and nothing else replays
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
@@ -279,40 +279,113 @@ async function dashboard(view) {
 
   return el(
     'div',
-    {},
+    { class: 'shell' },
+    // The sidebar: where you are, your classes, and focus. On a phone it opens up into the page (see dashboard.css).
     el(
-      'header',
-      { class: 'topbar' },
-      el(
-        'div',
-        { class: 'brand' },
-        el('div', { class: 'brand-mark' }, lockSvg()),
-        el('div', {}, el('h1', { text: `Hello, ${firstName(view.canvas)}` }), el('p', { class: 'muted', text: summary(view) })),
-      ),
-      el(
-        'div',
-        { class: 'top-actions' },
-        tabBar(pick),
-        el('button', {
-          class: 'btn',
-          'data-opens': 'task-dialog',
-          'data-from': 'topbar',
-          text: '+ New task',
-          onclick: () => openTaskDialog(view, 'topbar'),
-        }),
-        refresh,
-        inboxButton(view),
-      ),
+      'aside',
+      { class: 'sidebar', 'aria-label': 'Navigation' },
+      el('div', { class: 'side-brand' }, el('div', { class: 'brand-mark' }, lockSvg()), el('span', { class: 'side-name', text: 'Homework Lock' })),
+      el('button', {
+        class: 'btn side-new',
+        'data-opens': 'task-dialog',
+        'data-from': 'topbar',
+        text: '+ New task',
+        onclick: () => openTaskDialog(view, 'topbar'),
+      }),
+      tabBar(pick, view),
+      courseNav(view, pick),
+      sideFocus(view),
     ),
-    view.lastError ? el('p', { class: 'notice', role: 'alert', text: view.lastError.message }) : null,
-    view.demo ? demoBanner() : await setupCard(view, pick('settings')),
-    addTaskPanel(view, (next) => render({ ...next, forceRender: true })),
     el(
       'div',
-      { id: 'tabpanel', role: 'tabpanel', 'aria-labelledby': `tab-${tab}` },
-      tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : tab === 'grades' ? gradesView(view, (next) => render({ ...next, forceRender: true })) : overview(view),
+      { class: 'main' },
+      el(
+        'header',
+        { class: 'topbar' },
+        el('div', { class: 'brand' }, el('div', {}, el('h1', { text: `Hello, ${firstName(view.canvas)}` }), el('p', { class: 'muted', text: summary(view) }))),
+        el('div', { class: 'top-actions' }, refresh, inboxButton(view)),
+      ),
+      view.lastError ? el('p', { class: 'notice', role: 'alert', text: view.lastError.message }) : null,
+      view.demo ? demoBanner() : await setupCard(view, pick('settings')),
+      addTaskPanel(view, (next) => render({ ...next, forceRender: true })),
+      el(
+        'div',
+        { id: 'tabpanel', role: 'tabpanel', 'aria-labelledby': `tab-${tab}` },
+        tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : tab === 'grades' ? gradesView(view, (next) => render({ ...next, forceRender: true })) : overview(view),
+      ),
     ),
   )
+}
+
+/** Your classes in the sidebar: pick one to see only its work on the To do list; pick it again for everything. */
+function courseNav(view, pick) {
+  const courses = (view.courses ?? []).filter((c) => !c.muted)
+  if (courseFilter !== 'all' && !courses.some((c) => c.name === courseFilter)) courseFilter = 'all'
+  const done = courses.reduce((sum, c) => sum + c.done, 0)
+  const total = done + courses.reduce((sum, c) => sum + c.open, 0)
+  const noteFor = (c) => {
+    if (!c.open && !c.done) return 'Nothing due'
+    if (!c.open) return `All ${c.done} done`
+    return `${c.open} to do${c.overdue ? `, ${c.overdue} late` : ''}`
+  }
+  const choose = (name) => async () => {
+    courseFilter = name === 'all' || courseFilter === name ? 'all' : name
+    if (tab !== 'overview') return pick('overview')()
+    return render({ ...view, forceRender: true })
+  }
+  const row = (name, label, note, color) =>
+    el(
+      'li',
+      { 'data-key': `course-${name}` },
+      el(
+        'button',
+        { class: 'course-row', 'aria-pressed': String(courseFilter === name), onclick: choose(name) },
+        el('span', { class: 'course-dot', style: `background:${color}` }),
+        el('span', { class: 'course-row-name', text: label }),
+        el('span', { class: 'course-row-note', text: note }),
+      ),
+    )
+  return el(
+    'section',
+    { class: 'side-courses', 'aria-labelledby': 'side-courses-h' },
+    el('h2', { class: 'side-label', id: 'side-courses-h', text: 'Classes' }),
+    courses.length
+      ? el(
+          'ul',
+          { class: 'course-rows', 'aria-label': 'Courses' },
+          row('all', 'All courses', total ? `${total - done} to do` : 'Nothing due', 'var(--ink)'),
+          [...courses].sort((a, b) => a.name.localeCompare(b.name)).map((c) => row(c.name, c.name, noteFor(c), courseColor(c.name, view))),
+        )
+      : el('p', { class: 'empty', text: 'No courses found in Canvas yet.' }),
+  )
+}
+
+/** Focus, at the foot of the sidebar: whether sites are blocked, and a session to start. */
+function sideFocus(view) {
+  const rerender = (next) => render({ ...next, forceRender: true })
+  return el(
+    'section',
+    { class: 'side-focus todo-focus', 'aria-label': 'Focus' },
+    el(
+      'div',
+      { class: 'todo-focus-status' },
+      strip(view),
+      view.lock.reason === 'break' ? el('button', { class: 'linklike', text: 'End pass', onclick: async () => rerender(await send('end-break')) }) : null,
+    ),
+    focusControl(view, { send, rerender, compact: true }),
+    view.lock.reason === 'focus' ? el('button', { class: 'linklike focus-open-link', type: 'button', 'data-focus-opener': 'card', text: 'Open focus mode', onclick: () => openFocusMode('card', view) }) : null,
+  )
+}
+
+/** How many things are still to do: the number beside "To do" in the sidebar. */
+const openCount = (view) => byUrgency(view.items, view.manualDone, new Date()).length
+
+const NAV_ICONS = {
+  overview: () => icon(svg('rect', { x: 4, y: 4, width: 16, height: 16, rx: 3 }), svg('path', { d: 'M8.5 12l2.5 2.5 4.5-5' })),
+  upcoming: () => icon(svg('rect', { x: 4, y: 5, width: 16, height: 15, rx: 2 }), svg('path', { d: 'M4 10h16M9 3v4M15 3v4' })),
+  courses: () => icon(svg('path', { d: 'M5 4.5h10a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z' }), svg('path', { d: 'M5 17a3 3 0 0 1 3-3h10' })),
+  grades: () => icon(svg('path', { d: 'M5 20V11M12 20V5M19 20v-6' })),
+  settings: () => ICONS.gear(),
 }
 
 const TABS = [
@@ -327,11 +400,14 @@ const TABS = [
  * The five sections as real tabs: Tab reaches only the selected one, and Left, Right, Home and End
  * move along the row and open the tab they land on.
  */
-function tabBar(pick) {
+function tabBar(pick, view) {
   const names = TABS.map(([name]) => name)
   const onkeydown = (e) => {
     const at = names.indexOf(tab)
-    const to = { ArrowRight: (at + 1) % names.length, ArrowLeft: (at - 1 + names.length) % names.length, Home: 0, End: names.length - 1 }[e.key]
+    const next = (at + 1) % names.length
+    const prev = (at - 1 + names.length) % names.length
+    // Up and Down in the sidebar; Left and Right where the bar lies across the top (a phone).
+    const to = { ArrowRight: next, ArrowDown: next, ArrowLeft: prev, ArrowUp: prev, Home: 0, End: names.length - 1 }[e.key]
     if (to === undefined || e.altKey || e.ctrlKey || e.metaKey) return
     e.preventDefault()
     // The page is rebuilt; keyboard focus follows to the tab that is now selected.
@@ -339,9 +415,15 @@ function tabBar(pick) {
   }
   return el(
     'div',
-    { class: 'tabs', role: 'tablist', 'aria-label': 'Dashboard sections', onkeydown },
+    { class: 'tabs side-nav', role: 'tablist', 'aria-label': 'Dashboard sections', 'aria-orientation': 'vertical', onkeydown },
     TABS.map(([name, text]) =>
-      el('button', { type: 'button', role: 'tab', id: `tab-${name}`, 'aria-selected': String(tab === name), 'aria-controls': 'tabpanel', tabindex: tab === name ? '0' : '-1', onclick: pick(name), text }),
+      el(
+        'button',
+        { type: 'button', role: 'tab', id: `tab-${name}`, 'aria-selected': String(tab === name), 'aria-controls': 'tabpanel', tabindex: tab === name ? '0' : '-1', onclick: pick(name) },
+        NAV_ICONS[name](),
+        el('span', { class: 'tab-name', text }),
+        name === 'overview' && view?.plan ? el('span', { class: 'tab-count', 'aria-hidden': 'true', text: String(openCount(view)) }) : null,
+      ),
     ),
   )
 }
@@ -412,161 +494,26 @@ const ICONS = {
   summary: () => icon(svg('path', { d: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01' })),
 }
 
-async function closeInbox() {
-  if (!showInbox) return
-  showInbox = false
-  const panel = app.querySelector('.inbox')
-  const wasInside = Boolean(panel?.parentElement?.contains(document.activeElement))
-  if (panel && !calm.matches) await panel.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-4px) scale(0.98)' }], { duration: 120, easing: EXIT, fill: 'forwards' }).finished
-  await render({ forceRenderOnly: true })
-  // The panel is gone; if focus went with it, hand it to the new bell rather than the top of the page.
-  if (wasInside && document.activeElement === document.body) app.querySelector('.inbox-bell')?.focus()
-}
-document.addEventListener('pointerdown', (e) => {
-  if (showInbox && !e.target.closest?.('.inbox-wrap')) closeInbox()
+// The bell and its Notification Center (src/lib/inbox.js), shared with the toolbar pop-up.
+const inbox = createInbox({
+  root: app,
+  send,
+  rerender: (next) => render({ ...next, forceRender: true }),
+  redraw: () => render({ forceRenderOnly: true }),
+  onSettings: () => {
+    fadeNext = tab !== 'settings'
+    tab = 'settings'
+    history.replaceState(null, '', '#settings')
+    render({ forceRenderOnly: true })
+  },
+  onSeeList: () => {
+    fadeNext = tab !== 'overview'
+    tab = 'overview'
+    history.replaceState(null, '', '#')
+    render({ forceRenderOnly: true })
+  },
 })
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !showInbox || document.querySelector('dialog[open]')) return
-  closeInbox()
-})
-
-/** The bell in the top bar, and the Notification Center that drops out of it. */
-function inboxButton(view) {
-  const notices = view.inbox ?? []
-  const rerender = (next) => render({ ...next, forceRender: true })
-  const bell = el(
-    'button',
-    {
-      class: 'btn inbox-bell',
-      type: 'button',
-      'aria-label': notices.length ? `Notifications, ${notices.length} waiting` : 'Notifications',
-      'aria-expanded': String(showInbox),
-      'aria-haspopup': 'dialog',
-      onclick: () => {
-        if (showInbox) return void closeInbox()
-        showInbox = true
-        inboxOpening = true
-        rerender(view).then(() => app.querySelector('.inbox')?.focus())
-      },
-    },
-    ICONS.bell(),
-    notices.length ? el('span', { class: 'inbox-dot', text: String(notices.length) }) : null,
-  )
-  if (!showInbox) return el('div', { class: 'inbox-wrap' }, bell)
-
-  // A card fades and slides out to the right. Only transform and opacity move, so nothing is laid out again.
-  const leave = (card, delay = 0) => {
-    if (calm.matches) return Promise.resolve()
-    return card.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(28px)' }], { duration: 150, delay, easing: EXIT, fill: 'forwards' }).finished
-  }
-  // Then it is taken out, and the cards that are left glide from where they were to where they are now.
-  const CARDS = '.notice-card[data-key]'
-  const leaveThen = async (card, change) => {
-    await leave(card)
-    const before = positions(app, CARDS)
-    await rerender(await change())
-    flip(app, CARDS, before)
-  }
-
-  const card = (notice) => {
-    const node = el(
-      'li',
-      { class: `notice-card${notice.late ? ' is-late' : ''}`, 'data-key': notice.id },
-      el('span', { class: 'notice-icon' }, (notice.kind === 'summary' ? ICONS.summary : notice.isTest ? ICONS.test : ICONS.work)()),
-      el('div', { class: 'notice-text' }, el('strong', { text: notice.title, title: notice.title }), el('span', { text: notice.detail, title: notice.detail })),
-      notice.url
-        ? el('a', { class: 'notice-action', href: notice.url, target: '_blank', rel: 'noreferrer', text: 'Open in Canvas' })
-        : notice.canTick
-          ? el('button', {
-              class: 'notice-action',
-              type: 'button',
-              text: 'Mark done',
-              onclick: () => leaveThen(node, () => send('mark-done', { id: notice.itemId, done: true })),
-            })
-          : el('button', {
-              class: 'notice-action',
-              type: 'button',
-              text: 'See list',
-              onclick: () => {
-                showInbox = false
-                fadeNext = tab !== 'overview'
-                tab = 'overview'
-                history.replaceState(null, '', '#')
-                rerender(view)
-              },
-            }),
-      el(
-        'button',
-        {
-          class: 'notice-dismiss',
-          type: 'button',
-          'aria-label': `Dismiss: ${notice.title}`,
-          onclick: () => leaveThen(node, () => send('dismiss-notice', { id: notice.id })),
-        },
-        ICONS.close(),
-      ),
-    )
-    return node
-  }
-
-  const list = el(
-    'ul',
-    { class: 'notice-list' },
-    notices.map((notice, i) => {
-      const node = card(notice)
-      node.style.setProperty('--i', Math.min(i, 6))
-      return node
-    }),
-  )
-  const panel = el(
-    'section',
-    { class: `inbox${inboxOpening ? ' opening' : ''}`, role: 'dialog', 'aria-label': 'Notification Center', tabindex: '-1' },
-    el(
-      'div',
-      { class: 'inbox-head' },
-      el('h2', { text: 'Notification Center' }),
-      el('span', { class: 'inbox-count', text: String(notices.length), 'aria-hidden': 'true' }),
-      el(
-        'button',
-        {
-          class: 'inbox-tool',
-          type: 'button',
-          'aria-label': 'Notification settings',
-          title: 'Notification settings',
-          onclick: () => {
-            showInbox = false
-            fadeNext = tab !== 'settings'
-            tab = 'settings'
-            history.replaceState(null, '', '#settings')
-            rerender(view)
-          },
-        },
-        ICONS.gear(),
-      ),
-      el('button', { class: 'inbox-tool', type: 'button', 'aria-label': 'Close notifications', title: 'Close', onclick: closeInbox }, ICONS.close()),
-    ),
-    notices.length
-      ? list
-      : el('p', { class: 'inbox-empty' }, el('strong', { text: 'You’re all caught up' }), 'Reminders about your work will show up here.'),
-    notices.length
-      ? el(
-          'div',
-          { class: 'inbox-foot' },
-          el('button', {
-            class: 'inbox-clear',
-            type: 'button',
-            text: 'Clear All',
-            onclick: async () => {
-              await Promise.all([...list.children].map((node, i) => leave(node, Math.min(i, 6) * 40)))
-              rerender(await send('clear-notices'))
-            },
-          }),
-        )
-      : null,
-  )
-  inboxOpening = false
-  return el('div', { class: 'inbox-wrap' }, bell, panel)
-}
+const inboxButton = (view) => inbox.button(view)
 
 /** The New task pop-up: a dialog in the middle of the screen, reachable from every tab. */
 function addTaskPanel(view, rerender) {
@@ -667,7 +614,7 @@ function overview(view) {
       // The tick pops and throws confetti while a line draws through the title and the row turns green.
       // Then the row fades and slides out to the right, it is taken out, and the rows below glide up to
       // where they now belong. Only transform and opacity move. Finishing the last thing gets a bigger burst.
-      const last = row.parentElement.children.length === 1
+      const last = app.querySelectorAll('ol.todo > li').length === 1
       const at = box.getBoundingClientRect()
       box.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25, 1.15)' }, { transform: 'scale(1)' }], { duration: 160, easing: 'ease-out' })
       confetti(at.left + at.width / 2, at.top + at.height / 2, last ? { count: 40, spread: 150 } : {})
@@ -688,7 +635,8 @@ function overview(view) {
   const courses = (view.courses ?? []).filter((c) => !c.muted)
   if (courseFilter !== 'all' && !courses.some((c) => c.name === courseFilter)) courseFilter = 'all'
   const shownItems = courseFilter === 'all' ? view.items : view.items.filter((i) => (i.course || 'Personal') === courseFilter)
-  const todo = todoList(shownItems, { view, onToggle: toggle, onDelete: del, study: 'here' })
+  // One list per "when": Overdue, Today, Tomorrow, This week, Later. Each keeps the most urgent first.
+  const todo = groupedTodo(shownItems, { view, onToggle: toggle, onDelete: del, study: 'here' })
   const anyNew = view.items.some((i) => view.fresh[i.id])
   // Nothing has ever arrived from Canvas: say so, rather than pretending the list is finished.
   const neverLoaded = Boolean(view.lastError) && !view.fetchedAt
@@ -757,23 +705,7 @@ function overview(view) {
             )
           : null,
       ),
-      el(
-        'aside',
-        { class: 'stack', 'aria-label': 'At a glance' },
-        progressCard(view, courses),
-        el(
-          'section',
-          { class: 'card todo-focus', 'aria-label': 'Focus' },
-          el(
-            'div',
-            { class: 'todo-focus-status' },
-            strip(view),
-            view.lock.reason === 'break' ? el('button', { class: 'linklike', text: 'End pass', onclick: async () => rerender(await send('end-break')) }) : null,
-          ),
-          focusControl(view, { send, rerender, compact: true }),
-          view.lock.reason === 'focus' ? el('button', { class: 'linklike focus-open-link', type: 'button', 'data-focus-opener': 'card', text: 'Open focus mode', onclick: () => openFocusMode('card', view) }) : null,
-        ),
-      ),
+      el('aside', { class: 'stack', 'aria-label': 'At a glance' }, progressCard(view, courses)),
     ),
   )
 }
@@ -904,9 +836,9 @@ function progressCard(view, courses) {
   const circle = svg(
     'svg',
     { class: 'progress-ring', viewBox: '0 0 220 220', role: 'group', 'aria-label': 'Progress by course. Pick a ring to see that course.' },
-    ring(103, total ? done / total : 0, 'var(--ink)', `All courses: ${done} of ${total} done`, { pressed: !picked, dim: Boolean(picked), onPick: choose('all') }),
+    ring(100, total ? done / total : 0, 'var(--ink)', `All courses: ${done} of ${total} done`, { pressed: !picked, dim: Boolean(picked), onPick: choose('all') }),
     withWork.map((c, i) =>
-      ring(89 - i * 13, c.done / (c.open + c.done), courseColor(c.name, view), `${c.name}: ${c.done} of ${c.open + c.done} done`, {
+      ring(86 - i * 14, c.done / (c.open + c.done), courseColor(c.name, view), `${c.name}: ${c.done} of ${c.open + c.done} done`, {
         pressed: picked === c,
         dim: Boolean(picked) && picked !== c,
         onPick: choose(c.name),
@@ -945,14 +877,6 @@ function progressCard(view, courses) {
       ),
     ),
     picked ? el('p', { class: 'progress-picked' }, el('span', { class: 'course-dot', style: `background:${courseColor(picked.name, view)}` }), el('strong', { text: picked.name }), el('span', { text: noteFor(picked) })) : null,
-    courses.length
-      ? el(
-          'ul',
-          { class: 'course-rows', 'aria-label': 'Courses' },
-          row('all', 'All courses', total ? `${total - done} to do` : 'Nothing due', 'var(--ink)'),
-          [...courses].sort((a, b) => a.name.localeCompare(b.name)).map((c) => row(c.name, c.name, noteFor(c), courseColor(c.name, view))),
-        )
-      : el('p', { class: 'empty', text: 'No courses found in Canvas yet.' }),
   )
 }
 

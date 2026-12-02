@@ -823,3 +823,45 @@ button.run-option[aria-pressed='true'] {
     flex: 1 1 100%;
   }
 }
+
+/* ---- Night layout: from 960px the guide's overview is two columns ----
+   Left: today's session (the one thing to do) and what's on the test. Right: the plan and the progress, to glance at.
+   The question screens and every other state keep the single reading column. */
+@media (min-width: 960px) {
+  #app:has(> .study-today) {
+    width: min(1040px, 100%);
+    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-auto-flow: row dense;
+    column-gap: 24px;
+    align-items: start;
+  }
+
+  #app:has(> .study-today) > * {
+    grid-column: 1;
+  }
+
+  #app:has(> .study-today) > .study-head {
+    grid-column: 1 / -1;
+  }
+
+  #app:has(> .study-today) > .study-card:has(#plan-title) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  #app:has(> .study-today) > .study-card:has(#progress-title) {
+    grid-column: 2;
+    grid-row: 3 / span 6;
+  }
+
+  /* Today's session leads: a larger heading and more room. */
+  #app:has(> .study-today) > .study-today {
+    padding: 28px;
+    align-self: stretch; /* as tall as the plan beside it */
+    align-content: start;
+  }
+
+  #app:has(> .study-today) > .study-today h2 {
+    font-size: 26px;
+  }
+}

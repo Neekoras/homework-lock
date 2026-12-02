@@ -6,13 +6,14 @@ The values live in `src/ui.css` (shared) and `src/dashboard/dashboard.css` (dash
 ## Direction
 
 - **Product:** a Chrome extension for school students: it lists their Canvas homework and blocks distracting sites while work is due or during a timed focus session.
-- **Mood:** plain, calm, paper-like, honest, a little warm.
-- **References:** the existing pages are the reference. New screens copy the dashboard's cards, hairlines and type rather than bringing in an outside look.
+- **Mood:** "Night": calm, dark, deep navy, like doing homework in the evening; plain and honest.
+- **References:** no outside site; the existing pages are the reference. New screens copy the dashboard's cards, hairlines and type rather than bringing in an outside look.
 - **Signature elements:**
-  - The to-do list coloured from green (plenty of time) to red (due now), with the same thing said in words on a pill.
-  - The concentric progress rings, one per course.
+  - The to-do list grouped by when it's due (Overdue, Today, Tomorrow, This week, Later), each group headed by a dot in its urgency colour (red to green); each row says why in that colour ("Due in 4 h") beside the time. No coloured edge, no filled pill.
+  - The concentric progress rings, one per course: every ring a full 11px band (the track in `--sunken`, the done arc in the course colour on top), 14px apart, in a 256px figure.
   - Slow, cancellable off-switches ("End early in 8s … Never mind").
   - In focus mode, the sun or moon that crosses the sky as the session runs (see "Focus mode").
+  - In the dark theme, a faint field of still dots (the night sky) behind the top of every page, fading out by 480px.
 
 ## Typography
 
@@ -25,7 +26,7 @@ The values live in `src/ui.css` (shared) and `src/dashboard/dashboard.css` (dash
 | Focus-mode timer | clamp(88px, 22vw, 168px) / 0.95 | 700 display | -0.03em | Time left in focus mode |
 | Page title | 26px / 1.15 | 700 display | -0.02em | "Hello, Alex" |
 | Card title | 20px / 1.15 | 700 display | -0.02em | "To do", a tab's heading ("What’s coming"), Settings panels, the class picker in Grades, focus-mode task |
-| Stat figure | 22px / 1.15 | 700 display | -0.02em | Tonight tiles, progress % |
+| Stat figure | 22px / 1.15 (Tonight: 30px / 1.1, 26px under 720px) | 700 display | -0.02em | Tonight figures, progress % |
 | Row title | 14.5px / 1.35 | 600 body | -0.005em | To-do rows, a course card's name, "Nothing due" |
 | Body | 13.5px / 1.45 | 400 body | 0 | Everything else |
 | Small | 12–12.5px | 400–500 body | 0 | Meta lines, hints, small buttons |
@@ -40,15 +41,16 @@ In Grades the GPA is the 40px figure; the bonus figure beside it is second, at s
 
 ## Color
 
-Tokens are CSS variables on `:root` in `src/ui.css`. Light is the default; dark is designed separately and applies under
-`prefers-color-scheme: dark` or `data-theme='dark'` (`data-theme='light'` forces light).
+Tokens are CSS variables on `:root` in `src/ui.css`. **Dark ("Night") is the default**: the `theme` setting defaults to `'dark'`,
+which sets `data-theme='dark'`. A student can pick Light or System in Settings; light is designed separately (a cool blue-white),
+and dark also applies under `prefers-color-scheme: dark` when the setting is System.
 
 ```css
-:root {            /* light, "paper" palette */
-  --bg: #f6f5f2;          --surface: #ffffff;       --sunken: #eeece7;   --hover: #f3f1ec;
-  --ink: #18181b;         --ink-2: #5a5a62;         --ink-3: #696972;
-  --line: #e4e2dc;        --line-strong: #cfccc4;   --control-border: #8d8a83;
-  --accent: #2454e8;      --accent-hover: #1d44c2;  --accent-soft: #eaf0fe;  --accent-ink: #ffffff;
+:root {            /* light: cool blue-white */
+  --bg: #f3f5fa;          --surface: #ffffff;       --sunken: #e8ecf4;   --hover: #eef1f7;
+  --ink: #0f172a;         --ink-2: #475569;         --ink-3: #56647c;
+  --line: #dfe4ee;        --line-strong: #c7cfdd;   --control-border: #7b879c;
+  --accent: #2160e6;      --accent-hover: #1a4fc4;  --accent-soft: #e6eefd;  --accent-ink: #ffffff;
   --late: #c2410c;        --late-soft: #fff1eb;     /* overdue, errors */
   --ok: #15803d;          --ok-soft: #eaf7ef;       /* clear, done */
   --warn: #b45309;        --warn-soft: #fef5e7;     /* date changed */
@@ -56,13 +58,14 @@ Tokens are CSS variables on `:root` in `src/ui.css`. Light is the default; dark 
   --c1 … --c7, --c-none                             /* one per course, by its place A to Z; grey for no course */
 }
 
-/* dark */
-  --bg: #111113;  --surface: #18181b;  --sunken: #222227;  --ink: #f2f2f4;  --ink-2: #a0a0ab;  --ink-3: #8a8a93;
-  --line: #27272d;  --line-strong: #3a3a44;  --accent: #5b8af7;  --accent-ink: #0c1222;
-  --late: #fb923c;  --ok: #4ade80;  --warn: #fbbf24;
+/* dark, "Night" (the default): deep navy */
+  --bg: #0b1120;  --surface: #111a2e;  --sunken: #18233b;  --hover: #16203a;
+  --ink: #e8eefb;  --ink-2: #a3b0c9;  --ink-3: #8e9cb8;  --line: #1d2942;  --line-strong: #2b3a5a;  --control-border: #62749a;
+  --accent: #5c9dff;  --accent-hover: #7cb1ff;  --accent-soft: #13284d;  --accent-ink: #071022;
+  --late: #fb923c;  --ok: #4ade80;  --warn: #fbbf24;   /* soft fills are navy-tinted: #2e1c19, #0f2a26, #2b2416 */
 ```
 
-**Six palettes** (Settings → Look): Paper is the default above. The other five set `data-palette` on `:root` and define two
+**Six palettes** (Settings → Look): the default (id `paper` in the code, shown as "Night" in Settings) is the Night / blue-white pair above. The other five set `data-palette` on `:root` and define two
 hues and a chroma: `--ph` (page hue), `--ah` (accent hue), `--ac` (accent chroma). Surfaces and the accent are then rebuilt in
 OKLCH through the same lightness steps, in light and dark.
 
@@ -75,7 +78,7 @@ OKLCH through the same lightness steps, in light and dark.
 | Rose | 10 | 5 | 0.19 |
 | Grape | 295 | 295 | 0.20 |
 
-Paper does not define the hue variables, so anything that reads them needs a fallback: `var(--ph, 85)`, `var(--ah, 265)`, `var(--ac, 0.2)`.
+The default does not define the hue variables, so anything that reads them needs a fallback: `var(--ph, 250)` (a blue night sky), `var(--ah, 265)`, `var(--ac, 0.2)`.
 
 Ink and the status colours (`--late`, `--ok`, `--warn`, urgency) are the same in every palette.
 **Course colours** (`--c1` to `--c7`) have a light and a dark value, each at least 3:1 against `--surface`, `--bg`, `--sunken` and
@@ -93,8 +96,25 @@ while it is off.
 ## Layout
 
 - **Spacing:** 4px based. In use: 2 / 4 / 6 / 8 / 10 / 12 / 14 / 16 / 20 px; cards pad 14–16px, columns sit 20px apart.
-- **Max content width:** 1080px, centred, 20px side padding.
-- **Grid:** the To do tab is a list column plus a 320px column of at-a-glance cards; one column under 880px.
+- **Shell (dashboard):** a 232px sidebar and the page beside it, 40px apart, in a 1240px-wide frame with 24px side padding.
+  The sidebar (sticky, full height, a hairline on its right) holds, top to bottom: the lock mark and "Homework Lock", "+ New task",
+  the five sections as a vertical tab list (icon, name, and the open count beside "To do"), "Classes" (pick one to filter the list),
+  and the Focus box at the foot. The page holds the greeting (h1, 30px) with Refresh and the bell, then the tab's content.
+  On the To do tab the right column is 280px and holds only the progress rings.
+- **Under 880px** the sidebar opens up into the page (`display: contents`): brand and "+ New task" on one row, the sections as a
+  bar across, then the page, then Classes and Focus at the foot.
+- **Pop-up** (392px): header, status, then Tonight as two figures (work due by tomorrow, focus sessions), then the same grouped
+  list as the dashboard (the first six rows, "See all" for the rest), then Focus as a band at the foot above the status line.
+  The header carries the same bell and Notification Center as the dashboard (`src/lib/inbox.js`, styles in `ui.css`); in the
+  pop-up the panel hangs from the header across its width, over the list, at most 470px tall.
+- **Blocked page:** from 900px, two columns in a 1040px frame: left is what to do (headline at up to 64px, the sentence, the
+  buttons, the wait, the quote); right is a 440px column with what's due and the note under it. Under 900px they stack with the
+  list straight after the sentence and before the buttons. The focus and clear states keep one column.
+- **Study page:** from 960px the guide's overview is two columns in a 1040px frame: left is today's session (padding 28px,
+  heading 26px, as tall as the plan) and "What's on it"; right is a 380px column with the plan and progress. Question screens and
+  every other state keep the one 680px reading column.
+- **Tonight** is a stat strip on the page, not a card: no fill or border, three figures at clamp(22px, 2.5vw, 30px) (26px under 720px) split by hairlines, one hairline under it. The to-do list is the first card.
+- **Grid:** the To do tab is the grouped list plus the 280px rings column; one column under 880px.
 - **Breakpoints:** checked at 375 / 768 / 1280. Rules switch at 560, 720 and 880px.
 - **Rows on a phone (under 560px):** a list row that carries a "Takes…" menu (Upcoming, the blocked page) puts the menu, the
   date and the delete cross on their own line under the title and the meta line, starting where the title starts, so the title
@@ -104,7 +124,7 @@ while it is off.
   right-hand cluster, to the left of the "Takes…" menu and the due pill. Under 560px, and in the pop-up, it goes on its own line
   under the title, the meta line and "Tick when you've studied today", starting where the title starts; the due column stays
   where that list already puts it. On the Tonight card it is the Next test tile's button, placed like "Start focus".
-- **Tabs on a phone (under 560px):** the five dashboard tabs share the bar equally at 12.5px and all show; the bar never scrolls.
+- **Tabs on a phone and tablet (under 880px):** the five sections share a bar across the page equally at 12.5px, names only, and all show; the bar never scrolls.
 - **No sideways scrolling:** at 375px no page is wider than the screen. Flex rows wrap and grid children get `min-width: 0`.
 
 ## Touch

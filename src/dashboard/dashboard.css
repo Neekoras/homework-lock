@@ -587,7 +587,7 @@ details .field {
 
 .progress-figure {
   position: relative;
-  width: 232px;
+  width: 256px;
   max-width: 100%;
   aspect-ratio: 1;
 }
@@ -600,12 +600,13 @@ details .field {
 
 .progress-ring circle {
   fill: none;
-  stroke-width: 8;
+  stroke-width: 11;
 }
 
-/* What isn't done yet is a hairline, so the arcs and the figure in the middle carry the picture. */
+/* What isn't done yet is the same width as what is, in a quiet colour: every ring reads as a full band
+   and the coloured arc fills it. */
 .progress-ring .ring-track {
-  stroke-width: 2;
+  stroke-width: 11;
 }
 
 /* A slightly wider invisible band, so a ring is easy to click. */
@@ -632,7 +633,7 @@ details .field {
 
 .ring:hover .ring-track,
 .ring:focus-visible .ring-track {
-  stroke: var(--ink-3);
+  stroke: var(--sunken);
 }
 
 .progress-picked {
@@ -657,7 +658,7 @@ details .field {
 }
 
 .ring-track {
-  stroke: var(--line-strong);
+  stroke: var(--sunken);
 }
 
 .ring-done {
@@ -1087,309 +1088,6 @@ details .field {
 
 .days[hidden] {
   display: none;
-}
-
-/* ---- notification center ---- */
-
-.inbox-wrap {
-  position: relative;
-}
-
-.inbox-bell {
-  position: relative;
-  width: 34px;
-  min-width: var(--tap);
-  padding: 0;
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  color: var(--ink-2);
-}
-
-.inbox-bell:hover:not(:disabled),
-.inbox-bell[aria-expanded='true'] {
-  background: var(--sunken);
-  border-color: transparent;
-  color: var(--ink);
-}
-
-.inbox-dot {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 18px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.inbox {
-  position: absolute;
-  z-index: 30;
-  top: calc(100% + 10px);
-  right: 0;
-  width: min(400px, calc(100vw - 32px));
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--surface);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 0.16), var(--shadow-sm);
-  transform-origin: calc(100% - 18px) 0; /* grows out of the bell */
-}
-
-@media (max-width: 640px) {
-  /* The top bar wraps on a narrow window, so the panel docks to the bottom instead. */
-  .inbox {
-    position: fixed;
-    inset: auto 16px 16px;
-    width: auto;
-    transform-origin: 50% 100%;
-  }
-}
-
-.inbox-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 14px;
-}
-
-.inbox-head h2 {
-  margin: 0 auto 0 0;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.inbox-count {
-  min-width: 30px;
-  padding: 2px 9px;
-  border-radius: 8px;
-  background: var(--sunken);
-  color: var(--ink-2);
-  font-size: 13px;
-  font-weight: 600;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.inbox-tool {
-  width: 30px;
-  height: 30px;
-  min-width: var(--tap);
-  min-height: var(--tap);
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--ink-2);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-
-.inbox-tool:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-.notice-list {
-  list-style: none;
-  margin: 0;
-  /* Room for the dismiss buttons that sit on the cards' corners, inside the scroll area. */
-  padding: 8px 8px 2px 0;
-  margin-right: -8px;
-  max-height: min(420px, 60vh);
-  overflow-y: auto;
-}
-
-.notice-card {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px 12px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  background: var(--sunken);
-}
-
-.notice-card + .notice-card {
-  margin-top: 10px;
-}
-
-.notice-icon {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
-  background: var(--surface);
-  color: var(--ink);
-  display: grid;
-  place-items: center;
-  box-shadow: var(--shadow-sm);
-}
-
-.notice-card.is-late .notice-icon {
-  color: var(--late);
-}
-
-.notice-text {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 1px;
-}
-
-.notice-text strong,
-.notice-text span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.notice-text strong {
-  font-size: 14px;
-}
-
-.notice-text span {
-  font-size: 12.5px;
-  color: var(--ink-2);
-}
-
-.notice-card.is-late .notice-text span {
-  color: var(--late);
-}
-
-.notice-action {
-  flex: none;
-  min-width: var(--tap);
-  min-height: var(--tap);
-  display: inline-grid;
-  place-items: center;
-  padding: 8px 6px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.notice-action:hover {
-  color: var(--accent);
-}
-
-.notice-dismiss {
-  position: absolute;
-  top: -8px;
-  right: -8px;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--ink-2);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-
-/* The visible circle is small, so the area that takes a click reaches a little past it. */
-.notice-dismiss::after {
-  content: '';
-  position: absolute;
-  inset: -8px;
-}
-
-.notice-dismiss svg {
-  width: 11px;
-  height: 11px;
-}
-
-.notice-dismiss:hover {
-  color: var(--late);
-  border-color: var(--late);
-}
-
-.inbox-foot {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12px;
-}
-
-.inbox-clear {
-  min-height: var(--tap);
-  padding: 4px 2px;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.inbox-clear:hover {
-  text-decoration: underline;
-}
-
-.inbox-empty {
-  margin: 0;
-  padding: 22px 12px 26px;
-  display: grid;
-  gap: 4px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--ink-2);
-}
-
-.inbox-empty strong {
-  font-size: 14px;
-  color: var(--ink);
-}
-
-.inbox-bell:focus-visible,
-.inbox-tool:focus-visible,
-.notice-action:focus-visible,
-.notice-dismiss:focus-visible,
-.inbox-clear:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-@keyframes inbox-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.96);
-  }
-}
-
-@keyframes notice-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .inbox.opening {
-    animation: inbox-in 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  .inbox.opening .notice-card {
-    animation: notice-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) backwards;
-    animation-delay: calc(60ms + var(--i, 0) * 40ms);
-  }
 }
 
 /* ---- grades tab ---- */
@@ -2050,10 +1748,6 @@ details .field {
   stroke: var(--surface);
 }
 
-/* The notification panel takes focus when it opens so the keyboard starts inside it. */
-.inbox:focus {
-  outline: none;
-}
 
 /* Lets the tab bar shrink and scroll inside itself on a narrow page. */
 .top-actions {
@@ -2204,7 +1898,7 @@ details .field {
 
 .focus-mode {
   /* Paper, the default colour theme, doesn't set the hue variables, so each has a fallback. */
-  --fm-ph: var(--ph, 85);
+  --fm-ph: var(--ph, 250);
   --fm-ah: var(--ah, 265);
   --fm-ac: var(--ac, 0.2);
 
@@ -2643,5 +2337,308 @@ details .field {
     padding: 5px 2px;
     font-size: 12.5px;
     text-align: center;
+  }
+}
+
+/* ---- Night layout ----
+   Tonight is a stat strip on the page rather than a boxed card, so its three figures are the first thing read. */
+
+.tonight-card {
+  margin-bottom: 24px;
+  padding: 0 0 22px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+  gap: 12px;
+}
+
+.tonight-card .fact {
+  padding: 0 28px;
+}
+
+.tonight-card .fact:first-child {
+  padding-left: 0;
+}
+
+.tonight-card .fact:last-child {
+  padding-right: 0;
+}
+
+.tonight-card .fact dd strong {
+  font-size: clamp(22px, 2.5vw, 30px);
+  line-height: 1.1;
+}
+
+@media (max-width: 720px) {
+  .tonight-card .fact,
+  .tonight-card .fact:first-child,
+  .tonight-card .fact:last-child {
+    padding: 12px 0 0;
+  }
+
+  .tonight-card .fact dd strong {
+    font-size: 26px;
+  }
+}
+
+/* ---- Shell: a sidebar and the page ----
+   The sidebar holds where you are (the five sections), your classes and focus. The page beside it holds the
+   greeting, Tonight and the list. Under 880px the sidebar opens up into the page: brand and New task on top,
+   the sections as a bar across, then the page, then classes and focus at the foot. */
+
+#app {
+  max-width: 1240px;
+  padding: 0 24px 56px;
+}
+
+.shell {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  max-height: 100vh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 24px 20px 24px 0;
+  border-right: 1px solid var(--line);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.side-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 0 4px;
+}
+
+.side-brand .brand-mark {
+  width: 30px;
+  height: 30px;
+}
+
+.side-brand .brand-mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+.side-name {
+  font-family: var(--display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.side-new {
+  width: 100%;
+  justify-content: center;
+}
+
+/* The five sections, one above the other. The sliding pill still marks the one you're on. */
+.tabs.side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  background: none;
+  border: 0;
+  overflow: visible;
+}
+
+.side-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: max(36px, var(--tap));
+  padding: 0 10px;
+  border-radius: var(--radius);
+  font-size: 14px;
+  text-align: left;
+}
+
+.side-nav button svg {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.side-nav button[aria-selected='true'] svg {
+  color: var(--accent);
+}
+
+.side-nav .tab-name {
+  flex: 1;
+}
+
+.side-nav .tab-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.side-nav .tab-pill {
+  border-radius: var(--radius);
+  background: var(--sunken);
+  box-shadow: none;
+}
+
+.side-label {
+  margin: 0 0 6px;
+  padding: 0 10px;
+  font-family: var(--body);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.side-courses .course-rows {
+  margin: 0;
+  padding: 0;
+}
+
+.side-courses .course-row {
+  padding: 7px 10px;
+}
+
+.side-courses .course-row-note {
+  font-size: 11.5px;
+}
+
+.side-focus {
+  margin-top: auto;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.side-focus .todo-focus-status {
+  padding: 0;
+}
+
+.side-focus .strip {
+  display: flex;
+}
+
+.main {
+  min-width: 0;
+  padding-top: 24px;
+}
+
+.main > .topbar {
+  margin-bottom: 24px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.main > .topbar .brand h1 {
+  font-size: 30px;
+  letter-spacing: -0.02em;
+}
+
+/* The right-hand column is just the progress rings now; the classes moved to the sidebar. */
+.layout {
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 24px;
+}
+
+@media (max-width: 880px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0;
+    align-items: center;
+  }
+
+  .shell > *,
+  .sidebar > * {
+    grid-column: 1 / -1;
+  }
+
+  /* The sidebar's pieces become pieces of the page, each in its place. */
+  .sidebar {
+    display: contents;
+  }
+
+  .side-brand {
+    order: 0;
+    grid-column: 1;
+    padding-top: 20px;
+  }
+
+  .side-new {
+    order: 0;
+    grid-column: 2;
+    width: auto;
+    margin-top: 20px;
+  }
+
+  .tabs.side-nav {
+    order: 1;
+    flex-direction: row;
+    margin-top: 14px;
+    padding: 3px;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+  }
+
+  .side-nav button {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    padding: 0 4px;
+    font-size: 12.5px;
+    min-height: 34px;
+  }
+
+  .side-nav button svg,
+  .side-nav .tab-count {
+    display: none;
+  }
+
+  .side-nav .tab-name {
+    flex: none;
+  }
+
+  .side-nav .tab-pill {
+    background: var(--surface);
+  }
+
+  .main {
+    order: 2;
+    padding-top: 20px;
+  }
+
+  .side-courses {
+    order: 3;
+    margin-top: 16px;
+    padding: 14px 6px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+  }
+
+  .side-focus {
+    order: 4;
+    margin-top: 16px;
+    justify-items: start;
+  }
+
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

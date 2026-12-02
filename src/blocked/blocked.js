@@ -189,13 +189,19 @@ async function draw(view) {
         render(next)
       },
     })
+    // Two columns from 900px: what to do on the left (the sentence, the buttons, the wait), what's due on the right.
+    const work = n ? el('div', { class: 'b-work' }, el('section', { class: 'card', 'aria-label': 'Due first' }, list.node), tickNote()) : null
     app.append(
       topMeta(siteBadge),
+      el(
+        'div',
+        { class: `b-cols${work ? '' : ' single'}` },
+        el(
+          'div',
+          { class: 'b-text' },
       heading,
       el('p', { class: 'lede', text: scheduled ? `Blocked hours until ${until}.${n ? ` ${due}` : ''}` : `Take a breath. ${due}` }),
-      canvasNotice(view),
-      n ? el('section', { class: 'card', 'aria-label': 'Due first' }, list.node) : '', // append() would print a null
-      n ? tickNote() : '',
+      canvasNotice(view) || null,
       el(
         'div',
         { class: 'actions' },
@@ -228,13 +234,16 @@ async function draw(view) {
           minutesOut,
         ),
       ),
-      refused ? el('p', { class: 'break-note', id: 'refused', role: 'status', text: 'Not yet. The wait starts again.' }) : '',
+      refused ? el('p', { class: 'break-note', id: 'refused', role: 'status', text: 'Not yet. The wait starts again.' }) : null,
       el('p', {
         class: 'break-note',
         text: `${opened ? `You’ve taken ${opened} pass${opened === 1 ? '' : 'es'} today.` : 'No passes taken today.'} The wait doubles each time.`,
       }),
       // Last, under the buttons: something to read while the wait runs, not something between the work and the way to start it.
       el('figure', { class: 'quote' }, el('blockquote', { text: quote.text }), quote.by ? el('figcaption', { text: quote.by }) : null),
+        ),
+        work,
+      ),
     )
     paintPause(view)
     return
@@ -242,11 +251,15 @@ async function draw(view) {
 
   app.append(
     topMeta(siteBadge),
+    el(
+      'div',
+      { class: 'b-cols' },
+      el(
+        'div',
+        { class: 'b-text' },
     heading,
     el('p', { class: 'lede', text: `${n} thing${n === 1 ? ' is' : 's are'} due first. ${wayOut(view.lock.blocking)}` }),
-    canvasNotice(view),
-    el('section', { class: 'card', 'aria-label': 'Due first' }, list.node),
-    tickNote(),
+    canvasNotice(view) || null,
     el(
       'div',
       { class: 'actions' },
@@ -269,6 +282,9 @@ async function draw(view) {
       // A focus session that runs its full length is followed by its own break, whatever is left here.
       text: view.breaksLeft === 0 ? `No passes left today. Passes reset at midnight. Finishing a focus session still gets you a ${view.settings.focusBreakMinutes} min break.` : `${view.breaksLeft} pass${view.breaksLeft === 1 ? '' : 'es'} left today.`,
     }),
+      ),
+      el('div', { class: 'b-work' }, el('section', { class: 'card', 'aria-label': 'Due first' }, list.node), tickNote()),
+    ),
   )
 }
 

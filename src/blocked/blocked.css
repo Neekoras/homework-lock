@@ -248,3 +248,71 @@ main:has(.site em):not(:has(.focus-clock)) .site-badge {
   letter-spacing: -0.02em;
   color: var(--accent);
 }
+
+/* ---- Night layout: two columns from 900px ----
+   Left, what to do: the headline, the sentence, the buttons, the wait and the quote.
+   Right, what's due, in its card with the note under it. Under 900px they stack, text first. */
+
+main:has(.b-cols) {
+  width: min(1040px, 100%);
+}
+
+.b-cols,
+.b-text,
+.b-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.b-cols {
+  gap: 24px;
+}
+
+.b-text > *,
+.b-work > * {
+  min-width: 0;
+}
+
+.b-work .list-note {
+  margin-top: -6px;
+  padding-left: 2px;
+}
+
+@media (min-width: 900px) {
+  .b-cols:not(.single) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
+    gap: 56px;
+    align-items: start;
+  }
+
+  .b-cols:not(.single) .site {
+    font-size: clamp(44px, 5vw, 64px);
+  }
+
+  .b-work {
+    padding-top: 10px;
+  }
+}
+
+/* Stacked (under 900px): the list comes straight after the sentence, then the buttons, as before. */
+@media (max-width: 899px) {
+  .b-cols {
+    gap: 16px;
+  }
+
+  .b-text {
+    display: contents;
+  }
+
+  .b-text > .actions,
+  .b-text > .actions ~ * {
+    order: 2;
+  }
+
+  .b-work {
+    order: 1;
+    margin-top: 8px;
+  }
+}
