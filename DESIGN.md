@@ -9,7 +9,7 @@ The values live in `src/ui.css` (shared) and `src/dashboard/dashboard.css` (dash
 - **Mood:** "Night": calm, dark, deep navy, like doing homework in the evening; plain and honest.
 - **References:** no outside site; the existing pages are the reference. New screens copy the dashboard's cards, hairlines and type rather than bringing in an outside look.
 - **Signature elements:**
-  - The to-do list coloured from green (plenty of time) to red (due now), with the same thing said in words on a pill.
+  - The to-do list grouped by when it's due (Overdue, Today, Tomorrow, This week, Later), each group headed by a dot in its urgency colour (red to green); each row says why in that colour ("Due in 4 h") beside the time. No coloured edge, no filled pill.
   - The concentric progress rings, one per course.
   - Slow, cancellable off-switches ("End early in 8s … Never mind").
   - In focus mode, the sun or moon that crosses the sky as the session runs (see "Focus mode").
@@ -96,9 +96,16 @@ while it is off.
 ## Layout
 
 - **Spacing:** 4px based. In use: 2 / 4 / 6 / 8 / 10 / 12 / 14 / 16 / 20 px; cards pad 14–16px, columns sit 20px apart.
-- **Max content width:** 1080px, centred, 20px side padding. The top bar's bottom line runs the full width of the window.
-- **Tonight** is a stat strip on the page, not a card: no fill or border, three figures at 30px (26px under 720px) split by hairlines, one hairline under it. The to-do list is the first card.
-- **Grid:** the To do tab is a list column plus a 320px column of at-a-glance cards; one column under 880px.
+- **Shell (dashboard):** a 232px sidebar and the page beside it, 40px apart, in a 1240px-wide frame with 24px side padding.
+  The sidebar (sticky, full height, a hairline on its right) holds, top to bottom: the lock mark and "Homework Lock", "+ New task",
+  the five sections as a vertical tab list (icon, name, and the open count beside "To do"), "Classes" (pick one to filter the list),
+  and the Focus box at the foot. The page holds the greeting (h1, 30px) with Refresh and the bell, then the tab's content.
+  On the To do tab the right column is 280px and holds only the progress rings.
+- **Under 880px** the sidebar opens up into the page (`display: contents`): brand and "+ New task" on one row, the sections as a
+  bar across, then the page, then Classes and Focus at the foot.
+- **Other pages** (pop-up, blocked page, study page): 1080px max, centred, 20px side padding, as before.
+- **Tonight** is a stat strip on the page, not a card: no fill or border, three figures at clamp(22px, 2.5vw, 30px) (26px under 720px) split by hairlines, one hairline under it. The to-do list is the first card.
+- **Grid:** the To do tab is the grouped list plus the 280px rings column; one column under 880px.
 - **Breakpoints:** checked at 375 / 768 / 1280. Rules switch at 560, 720 and 880px.
 - **Rows on a phone (under 560px):** a list row that carries a "Takes…" menu (Upcoming, the blocked page) puts the menu, the
   date and the delete cross on their own line under the title and the meta line, starting where the title starts, so the title
@@ -108,7 +115,7 @@ while it is off.
   right-hand cluster, to the left of the "Takes…" menu and the due pill. Under 560px, and in the pop-up, it goes on its own line
   under the title, the meta line and "Tick when you've studied today", starting where the title starts; the due column stays
   where that list already puts it. On the Tonight card it is the Next test tile's button, placed like "Start focus".
-- **Tabs on a phone (under 560px):** the five dashboard tabs share the bar equally at 12.5px and all show; the bar never scrolls.
+- **Tabs on a phone and tablet (under 880px):** the five sections share a bar across the page equally at 12.5px, names only, and all show; the bar never scrolls.
 - **No sideways scrolling:** at 375px no page is wider than the screen. Flex rows wrap and grid children get `min-width: 0`.
 
 ## Touch

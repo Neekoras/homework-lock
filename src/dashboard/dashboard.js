@@ -1,7 +1,7 @@
 import { flip, positions, settle } from '../lib/motion.js'
 import { holdFocus } from '../lib/focus.js'
 import { hasOrigins, onChange, requestOrigins, send } from '../lib/bridge.js'
-import { ESTIMATE_CHOICES, PALETTES, REPEATS, SITE_PRESETS, byUrgency, cleanSite, groupOf, isDone } from '../lib/lock.js'
+import { ESTIMATE_CHOICES, GROUPS, PALETTES, REPEATS, SITE_PRESETS, byUrgency, cleanSite, groupOf, isDone } from '../lib/lock.js'
 import {
   applyTheme,
   courseColor,
@@ -279,40 +279,113 @@ async function dashboard(view) {
 
   return el(
     'div',
-    {},
+    { class: 'shell' },
+    // The sidebar: where you are, your classes, and focus. On a phone it opens up into the page (see dashboard.css).
     el(
-      'header',
-      { class: 'topbar' },
-      el(
-        'div',
-        { class: 'brand' },
-        el('div', { class: 'brand-mark' }, lockSvg()),
-        el('div', {}, el('h1', { text: `Hello, ${firstName(view.canvas)}` }), el('p', { class: 'muted', text: summary(view) })),
-      ),
-      el(
-        'div',
-        { class: 'top-actions' },
-        tabBar(pick),
-        el('button', {
-          class: 'btn',
-          'data-opens': 'task-dialog',
-          'data-from': 'topbar',
-          text: '+ New task',
-          onclick: () => openTaskDialog(view, 'topbar'),
-        }),
-        refresh,
-        inboxButton(view),
-      ),
+      'aside',
+      { class: 'sidebar', 'aria-label': 'Navigation' },
+      el('div', { class: 'side-brand' }, el('div', { class: 'brand-mark' }, lockSvg()), el('span', { class: 'side-name', text: 'Homework Lock' })),
+      el('button', {
+        class: 'btn side-new',
+        'data-opens': 'task-dialog',
+        'data-from': 'topbar',
+        text: '+ New task',
+        onclick: () => openTaskDialog(view, 'topbar'),
+      }),
+      tabBar(pick, view),
+      courseNav(view, pick),
+      sideFocus(view),
     ),
-    view.lastError ? el('p', { class: 'notice', role: 'alert', text: view.lastError.message }) : null,
-    view.demo ? demoBanner() : await setupCard(view, pick('settings')),
-    addTaskPanel(view, (next) => render({ ...next, forceRender: true })),
     el(
       'div',
-      { id: 'tabpanel', role: 'tabpanel', 'aria-labelledby': `tab-${tab}` },
-      tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : tab === 'grades' ? gradesView(view, (next) => render({ ...next, forceRender: true })) : overview(view),
+      { class: 'main' },
+      el(
+        'header',
+        { class: 'topbar' },
+        el('div', { class: 'brand' }, el('div', {}, el('h1', { text: `Hello, ${firstName(view.canvas)}` }), el('p', { class: 'muted', text: summary(view) }))),
+        el('div', { class: 'top-actions' }, refresh, inboxButton(view)),
+      ),
+      view.lastError ? el('p', { class: 'notice', role: 'alert', text: view.lastError.message }) : null,
+      view.demo ? demoBanner() : await setupCard(view, pick('settings')),
+      addTaskPanel(view, (next) => render({ ...next, forceRender: true })),
+      el(
+        'div',
+        { id: 'tabpanel', role: 'tabpanel', 'aria-labelledby': `tab-${tab}` },
+        tab === 'settings' ? await settingsView(view) : tab === 'upcoming' ? upcomingView(view) : tab === 'courses' ? coursesView(view) : tab === 'grades' ? gradesView(view, (next) => render({ ...next, forceRender: true })) : overview(view),
+      ),
     ),
   )
+}
+
+/** Your classes in the sidebar: pick one to see only its work on the To do list; pick it again for everything. */
+function courseNav(view, pick) {
+  const courses = (view.courses ?? []).filter((c) => !c.muted)
+  if (courseFilter !== 'all' && !courses.some((c) => c.name === courseFilter)) courseFilter = 'all'
+  const done = courses.reduce((sum, c) => sum + c.done, 0)
+  const total = done + courses.reduce((sum, c) => sum + c.open, 0)
+  const noteFor = (c) => {
+    if (!c.open && !c.done) return 'Nothing due'
+    if (!c.open) return `All ${c.done} done`
+    return `${c.open} to do${c.overdue ? `, ${c.overdue} late` : ''}`
+  }
+  const choose = (name) => async () => {
+    courseFilter = name === 'all' || courseFilter === name ? 'all' : name
+    if (tab !== 'overview') return pick('overview')()
+    return render({ ...view, forceRender: true })
+  }
+  const row = (name, label, note, color) =>
+    el(
+      'li',
+      { 'data-key': `course-${name}` },
+      el(
+        'button',
+        { class: 'course-row', 'aria-pressed': String(courseFilter === name), onclick: choose(name) },
+        el('span', { class: 'course-dot', style: `background:${color}` }),
+        el('span', { class: 'course-row-name', text: label }),
+        el('span', { class: 'course-row-note', text: note }),
+      ),
+    )
+  return el(
+    'section',
+    { class: 'side-courses', 'aria-labelledby': 'side-courses-h' },
+    el('h2', { class: 'side-label', id: 'side-courses-h', text: 'Classes' }),
+    courses.length
+      ? el(
+          'ul',
+          { class: 'course-rows', 'aria-label': 'Courses' },
+          row('all', 'All courses', total ? `${total - done} to do` : 'Nothing due', 'var(--ink)'),
+          [...courses].sort((a, b) => a.name.localeCompare(b.name)).map((c) => row(c.name, c.name, noteFor(c), courseColor(c.name, view))),
+        )
+      : el('p', { class: 'empty', text: 'No courses found in Canvas yet.' }),
+  )
+}
+
+/** Focus, at the foot of the sidebar: whether sites are blocked, and a session to start. */
+function sideFocus(view) {
+  const rerender = (next) => render({ ...next, forceRender: true })
+  return el(
+    'section',
+    { class: 'side-focus todo-focus', 'aria-label': 'Focus' },
+    el(
+      'div',
+      { class: 'todo-focus-status' },
+      strip(view),
+      view.lock.reason === 'break' ? el('button', { class: 'linklike', text: 'End pass', onclick: async () => rerender(await send('end-break')) }) : null,
+    ),
+    focusControl(view, { send, rerender, compact: true }),
+    view.lock.reason === 'focus' ? el('button', { class: 'linklike focus-open-link', type: 'button', 'data-focus-opener': 'card', text: 'Open focus mode', onclick: () => openFocusMode('card', view) }) : null,
+  )
+}
+
+/** How many things are still to do: the number beside "To do" in the sidebar. */
+const openCount = (view) => byUrgency(view.items, view.manualDone, new Date()).length
+
+const NAV_ICONS = {
+  overview: () => icon(svg('rect', { x: 4, y: 4, width: 16, height: 16, rx: 3 }), svg('path', { d: 'M8.5 12l2.5 2.5 4.5-5' })),
+  upcoming: () => icon(svg('rect', { x: 4, y: 5, width: 16, height: 15, rx: 2 }), svg('path', { d: 'M4 10h16M9 3v4M15 3v4' })),
+  courses: () => icon(svg('path', { d: 'M5 4.5h10a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z' }), svg('path', { d: 'M5 17a3 3 0 0 1 3-3h10' })),
+  grades: () => icon(svg('path', { d: 'M5 20V11M12 20V5M19 20v-6' })),
+  settings: () => ICONS.gear(),
 }
 
 const TABS = [
@@ -327,11 +400,14 @@ const TABS = [
  * The five sections as real tabs: Tab reaches only the selected one, and Left, Right, Home and End
  * move along the row and open the tab they land on.
  */
-function tabBar(pick) {
+function tabBar(pick, view) {
   const names = TABS.map(([name]) => name)
   const onkeydown = (e) => {
     const at = names.indexOf(tab)
-    const to = { ArrowRight: (at + 1) % names.length, ArrowLeft: (at - 1 + names.length) % names.length, Home: 0, End: names.length - 1 }[e.key]
+    const next = (at + 1) % names.length
+    const prev = (at - 1 + names.length) % names.length
+    // Up and Down in the sidebar; Left and Right where the bar lies across the top (a phone).
+    const to = { ArrowRight: next, ArrowDown: next, ArrowLeft: prev, ArrowUp: prev, Home: 0, End: names.length - 1 }[e.key]
     if (to === undefined || e.altKey || e.ctrlKey || e.metaKey) return
     e.preventDefault()
     // The page is rebuilt; keyboard focus follows to the tab that is now selected.
@@ -339,9 +415,15 @@ function tabBar(pick) {
   }
   return el(
     'div',
-    { class: 'tabs', role: 'tablist', 'aria-label': 'Dashboard sections', onkeydown },
+    { class: 'tabs side-nav', role: 'tablist', 'aria-label': 'Dashboard sections', 'aria-orientation': 'vertical', onkeydown },
     TABS.map(([name, text]) =>
-      el('button', { type: 'button', role: 'tab', id: `tab-${name}`, 'aria-selected': String(tab === name), 'aria-controls': 'tabpanel', tabindex: tab === name ? '0' : '-1', onclick: pick(name), text }),
+      el(
+        'button',
+        { type: 'button', role: 'tab', id: `tab-${name}`, 'aria-selected': String(tab === name), 'aria-controls': 'tabpanel', tabindex: tab === name ? '0' : '-1', onclick: pick(name) },
+        NAV_ICONS[name](),
+        el('span', { class: 'tab-name', text }),
+        name === 'overview' && view?.plan ? el('span', { class: 'tab-count', 'aria-hidden': 'true', text: String(openCount(view)) }) : null,
+      ),
     ),
   )
 }
@@ -667,7 +749,7 @@ function overview(view) {
       // The tick pops and throws confetti while a line draws through the title and the row turns green.
       // Then the row fades and slides out to the right, it is taken out, and the rows below glide up to
       // where they now belong. Only transform and opacity move. Finishing the last thing gets a bigger burst.
-      const last = row.parentElement.children.length === 1
+      const last = app.querySelectorAll('ol.todo > li').length === 1
       const at = box.getBoundingClientRect()
       box.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25, 1.15)' }, { transform: 'scale(1)' }], { duration: 160, easing: 'ease-out' })
       confetti(at.left + at.width / 2, at.top + at.height / 2, last ? { count: 40, spread: 150 } : {})
@@ -688,7 +770,24 @@ function overview(view) {
   const courses = (view.courses ?? []).filter((c) => !c.muted)
   if (courseFilter !== 'all' && !courses.some((c) => c.name === courseFilter)) courseFilter = 'all'
   const shownItems = courseFilter === 'all' ? view.items : view.items.filter((i) => (i.course || 'Personal') === courseFilter)
-  const todo = todoList(shownItems, { view, onToggle: toggle, onDelete: del, study: 'here' })
+  // One list per "when": Overdue, Today, Tomorrow, This week, Later. Each keeps the most urgent first.
+  const now = new Date()
+  const groups = GROUPS.map((name) => [name, todoList(shownItems.filter((i) => groupOf(i, now) === name), { view, onToggle: toggle, onDelete: del, study: 'here' })]).filter(([, list]) => list.shown)
+  const todo = {
+    shown: groups.reduce((sum, [, list]) => sum + list.shown, 0),
+    node: el(
+      'div',
+      { class: 'todo-groups' },
+      groups.map(([name, list]) =>
+        el(
+          'section',
+          { class: 'todo-group', 'data-group': name, 'aria-label': `${name}, ${list.shown}` },
+          el('h3', { class: 'group-head' }, el('span', { class: 'group-dot', 'aria-hidden': 'true' }), el('span', { text: name }), el('span', { class: 'group-count', text: String(list.shown) })),
+          list.node,
+        ),
+      ),
+    ),
+  }
   const anyNew = view.items.some((i) => view.fresh[i.id])
   // Nothing has ever arrived from Canvas: say so, rather than pretending the list is finished.
   const neverLoaded = Boolean(view.lastError) && !view.fetchedAt
@@ -757,23 +856,7 @@ function overview(view) {
             )
           : null,
       ),
-      el(
-        'aside',
-        { class: 'stack', 'aria-label': 'At a glance' },
-        progressCard(view, courses),
-        el(
-          'section',
-          { class: 'card todo-focus', 'aria-label': 'Focus' },
-          el(
-            'div',
-            { class: 'todo-focus-status' },
-            strip(view),
-            view.lock.reason === 'break' ? el('button', { class: 'linklike', text: 'End pass', onclick: async () => rerender(await send('end-break')) }) : null,
-          ),
-          focusControl(view, { send, rerender, compact: true }),
-          view.lock.reason === 'focus' ? el('button', { class: 'linklike focus-open-link', type: 'button', 'data-focus-opener': 'card', text: 'Open focus mode', onclick: () => openFocusMode('card', view) }) : null,
-        ),
-      ),
+      el('aside', { class: 'stack', 'aria-label': 'At a glance' }, progressCard(view, courses)),
     ),
   )
 }
@@ -945,14 +1028,6 @@ function progressCard(view, courses) {
       ),
     ),
     picked ? el('p', { class: 'progress-picked' }, el('span', { class: 'course-dot', style: `background:${courseColor(picked.name, view)}` }), el('strong', { text: picked.name }), el('span', { text: noteFor(picked) })) : null,
-    courses.length
-      ? el(
-          'ul',
-          { class: 'course-rows', 'aria-label': 'Courses' },
-          row('all', 'All courses', total ? `${total - done} to do` : 'Nothing due', 'var(--ink)'),
-          [...courses].sort((a, b) => a.name.localeCompare(b.name)).map((c) => row(c.name, c.name, noteFor(c), courseColor(c.name, view))),
-        )
-      : el('p', { class: 'empty', text: 'No courses found in Canvas yet.' }),
   )
 }
 
