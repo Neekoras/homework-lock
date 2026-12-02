@@ -14,6 +14,7 @@ import {
   slowButton,
   startTicker,
   strip,
+  studyLink,
   timeLeft,
   todoList,
   workList,
@@ -24,6 +25,7 @@ import { confetti } from '../lib/confetti.js'
 import { gradesView } from './grades.js'
 import { createFocusMode } from './focus-mode.js'
 import { canvasOrigin, siteOrigins } from '../lib/store.js'
+import { DEFAULT_MODEL, MODELS } from '../lib/study.js'
 
 const app = document.getElementById('app')
 let savedFlash = null
@@ -686,7 +688,7 @@ function overview(view) {
   const courses = (view.courses ?? []).filter((c) => !c.muted)
   if (courseFilter !== 'all' && !courses.some((c) => c.name === courseFilter)) courseFilter = 'all'
   const shownItems = courseFilter === 'all' ? view.items : view.items.filter((i) => (i.course || 'Personal') === courseFilter)
-  const todo = todoList(shownItems, { view, onToggle: toggle, onDelete: del })
+  const todo = todoList(shownItems, { view, onToggle: toggle, onDelete: del, study: 'here' })
   const anyNew = view.items.some((i) => view.fresh[i.id])
   // Nothing has ever arrived from Canvas: say so, rather than pretending the list is finished.
   const neverLoaded = Boolean(view.lastError) && !view.fetchedAt
@@ -751,7 +753,7 @@ function overview(view) {
                 el('span', { text: `Done today (${view.doneToday.length})` }),
                 el('span', { text: showDoneToday ? 'Hide' : 'Show' }),
               ),
-              showDoneToday ? doneList(view.doneToday, { view, onToggle: toggle, onDelete: del }) : null,
+              showDoneToday ? doneList(view.doneToday, { view, onToggle: toggle, onDelete: del, study: 'here' }) : null,
             )
           : null,
       ),
@@ -785,8 +787,13 @@ function tonightCard(view) {
   const group = nextTest ? groupOf(nextTest, now) : null
   const testWhen = nextTest ? [group === 'Today' || group === 'Tomorrow' ? group : null, dueLabel(nextTest, group, now)].filter(Boolean).join(' ') : null
   const count = view.plan.rows.length
-  const fact = (label, value, note) =>
-    el('div', { class: 'fact' }, el('dt', { text: label }), el('dd', {}, el('strong', { text: value, title: value }), note ? el('span', { text: note, title: note }) : null))
+  const fact = (label, value, note, action = null) =>
+    el(
+      'div',
+      { class: action ? 'fact fact-study' : 'fact' },
+      el('dt', { text: label }),
+      el('dd', {}, el('strong', { text: value, title: value }), note ? el('span', { text: note, title: note }) : null, action),
+    )
 
   return el(
     'section',
@@ -797,7 +804,7 @@ function tonightCard(view) {
       { class: 'facts' },
       fact('Work due by tomorrow', count ? `About ${minutesLabel(view.plan.minutes)}` : 'None', null),
       // The tile leads with when it is; which test it is goes underneath.
-      fact('Next test', nextTest ? testWhen : 'None coming up', nextTest ? nextTest.title : null),
+      fact('Next test', nextTest ? testWhen : 'None coming up', nextTest ? nextTest.title : null, nextTest ? studyLink(nextTest, 'here', now, 'btn small fact-action') : null),
       focusFact(view),
     ),
   )
@@ -1021,7 +1028,7 @@ function upcomingView(view) {
             'div',
             { class: 'upcoming-grid' },
             [...byCourse.entries()].map(([name, list]) => {
-              const rendered = workList(list, { view, onToggle: toggle, onDelete: del, onEstimate: setEstimate })
+              const rendered = workList(list, { view, onToggle: toggle, onDelete: del, onEstimate: setEstimate, study: 'here' })
               return el(
                 'section',
                 { class: 'card day-card' },
@@ -1051,7 +1058,7 @@ function upcomingView(view) {
           { class: 'upcoming-grid by-day' },
           view.weekly.map((bucket) => {
             const bucketItems = bucket.items.map((r) => r.item)
-            const rendered = workList(bucketItems, { view, onToggle: toggle, onDelete: del, onEstimate: setEstimate, groups: ['Overdue', 'Today', 'Tomorrow', 'This week', 'Later', 'No due date'] })
+            const rendered = workList(bucketItems, { view, onToggle: toggle, onDelete: del, onEstimate: setEstimate, study: 'here', groups: ['Overdue', 'Today', 'Tomorrow', 'This week', 'Later', 'No due date'] })
             return el(
               'section',
               { class: `card day-card${bucket.isOverdue ? ' is-overdue' : ''}` },
@@ -1164,9 +1171,10 @@ async function settingsView(view) {
   return el(
     'div',
     { class: 'settings-wrap' },
-    // Two columns on a wide page: everything that blocks sites, then everything about the app itself.
-    el('div', { class: 'settings-col' }, await sitesPanel(view), whenPanel(view), openingPanel(view), focusSessionsPanel(view)),
-    el('div', { class: 'settings-col' }, lookPanel(view), remindersPanel(view), canvasPanel(view)),
+    // Two columns on a wide page, kept about the same height: blocking, focus and how it looks, then
+    // reminders, study guides and the account (what removes something stays last).
+    el('div', { class: 'settings-col' }, await sitesPanel(view), whenPanel(view), openingPanel(view), focusSessionsPanel(view), lookPanel(view)),
+    el('div', { class: 'settings-col' }, remindersPanel(view), await studyPanel(view), canvasPanel(view)),
   )
 }
 
@@ -1414,6 +1422,144 @@ function remindersPanel(view) {
   )
 }
 
+// ---- study guides ----
+
+const ANTHROPIC = ['https://api.anthropic.com/*']
+const inExtension = Boolean(globalThis.chrome?.runtime?.id)
+let standInAi = { hasKey: false, model: DEFAULT_MODEL } // outside the extension there is no storage to read
+let aiNote = null // what the last press did
+let aiNoteUntil = 0 // storage changes redraw the page more than once, so the note stays a few seconds, not one draw
+const say = (text) => ((aiNoteUntil = Date.now() + 4000), text)
+let showAiKey = false
+
+/** Whether a key is stored, and the model picked. The key itself is never kept on the page. */
+async function aiSettings() {
+  if (!inExtension) return standInAi
+  try {
+    const { aiKey, aiModel } = await chrome.storage.local.get(['aiKey', 'aiModel'])
+    return { hasKey: Boolean(aiKey), model: MODELS.some((m) => m.id === aiModel) ? aiModel : DEFAULT_MODEL }
+  } catch {
+    return { hasKey: false, model: DEFAULT_MODEL }
+  }
+}
+
+/** "claude-opus-5-5" as people say it: "Claude Opus 5.5". */
+function modelName(id) {
+  const [maker, family, ...version] = id.split('-')
+  const cap = (word) => word.charAt(0).toUpperCase() + word.slice(1)
+  return `${cap(maker)} ${cap(family)} ${version.join('.')}`
+}
+
+async function studyPanel(view) {
+  const ai = await aiSettings()
+  const redraw = () => render({ forceRenderOnly: true })
+  const input = el('input', {
+    id: 'ai-key',
+    type: showAiKey ? 'text' : 'password',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    placeholder: ai.hasKey ? 'Paste a new key to replace it' : 'Paste your key',
+    'aria-describedby': 'ai-key-hint',
+  })
+  const error = el('p', { class: 'error', role: 'alert' })
+  if (Date.now() > aiNoteUntil) aiNote = null
+  const status = el('p', { class: 'muted', role: 'status', text: aiNote ?? (ai.hasKey ? 'Key saved on this device.' : '') })
+  const toggle = el('button', {
+    class: 'btn',
+    type: 'button',
+    'data-key': 'ai-key-show', // its word changes when pressed
+    'aria-pressed': String(showAiKey),
+    'aria-controls': 'ai-key',
+    text: showAiKey ? 'Hide' : 'Show',
+    onclick: () => {
+      showAiKey = !showAiKey
+      input.type = showAiKey ? 'text' : 'password'
+      toggle.textContent = showAiKey ? 'Hide' : 'Show'
+      toggle.setAttribute('aria-pressed', String(showAiKey))
+    },
+  })
+  const store = async (payload, done) => {
+    try {
+      const result = await send('ai-settings', payload)
+      if (result?.error) throw new Error('refused')
+    } catch {
+      // The stand-in has nowhere to keep it; in the extension this is a real failure.
+      if (inExtension) return void (error.textContent = 'That didn’t work. Try again.')
+    }
+    done()
+    redraw()
+  }
+  const saveKey = async () => {
+    error.textContent = ''
+    const aiKey = input.value.trim()
+    if (!aiKey) return void (error.textContent = 'Paste your Anthropic key first.')
+    // Chrome only asks from a click, so this comes before anything else that waits.
+    let allowed = false
+    try {
+      allowed = await requestOrigins(ANTHROPIC)
+    } catch {
+      allowed = false
+    }
+    if (!allowed) return void (error.textContent = 'Chrome needs permission to reach Anthropic before guides can be made.')
+    await store({ aiKey }, () => {
+      showAiKey = false
+      standInAi = { ...standInAi, hasKey: true }
+      aiNote = say('Key saved on this device.')
+    })
+  }
+  const removeKey = () =>
+    store({ aiKey: '' }, () => {
+      standInAi = { ...standInAi, hasKey: false }
+      aiNote = say('Key removed from this device.')
+    })
+  const pickModel = (aiModel) =>
+    store({ aiModel }, () => {
+      standInAi = { ...standInAi, model: aiModel }
+      aiNote = say('Model saved.')
+    })
+
+  return el(
+    'section',
+    { class: 'card panel', 'aria-label': 'Study guides' },
+    el('div', { class: 'panel-head' }, el('h2', { text: 'Study guides' })),
+    el('p', { class: 'muted', text: 'Homework Lock can write a study guide for a test with Claude, using your own Anthropic key.' }),
+    view.demo ? el('p', { text: 'Sample study guides work without a key.' }) : null,
+    el(
+      'form',
+      {
+        class: 'key-form',
+        onsubmit: (e) => {
+          e.preventDefault()
+          saveKey()
+        },
+      },
+      el('div', { class: 'field' }, el('span', {}, el('label', { for: 'ai-key', text: 'Anthropic API key' })), el('div', { class: 'key-row' }, input, toggle)),
+      el(
+        'p',
+        { class: 'muted', id: 'ai-key-hint' },
+        'Get a key at ',
+        el('a', { href: 'https://console.anthropic.com/', target: '_blank', rel: 'noreferrer', text: 'console.anthropic.com' }),
+        '. Anthropic bills you for what you use, usually a few cents per guide. The key stays in this browser and is sent only to Anthropic.',
+      ),
+      el(
+        'div',
+        { class: 'key-row' },
+        el('button', { class: 'btn', type: 'submit', text: 'Save' }),
+        ai.hasKey ? el('button', { class: 'btn danger', type: 'button', text: 'Remove key', onclick: removeKey }) : null,
+      ),
+      error,
+      status,
+    ),
+    el(
+      'label',
+      { class: 'field' },
+      el('span', { text: 'Model' }),
+      select(ai.model, MODELS.map((m) => [m.id, `${m.label} · ${modelName(m.id)}`]), pickModel),
+    ),
+    el('p', {}, el('a', { class: 'linklike', href: '../privacy/privacy.html#study-guides', target: '_blank', rel: 'noopener', text: 'What gets sent' })),
+  )
+}
+
 function canvasPanel(view) {
   return el(
     'section',
@@ -1432,7 +1578,7 @@ function canvasPanel(view) {
       : slowButton('Disconnect', 5, async () => render({ ...(await send('disconnect')), forceRender: true })),
     el('hr', { class: 'panel-divider' }),
     eraseButton(),
-    el('p', { class: 'muted', text: 'This removes your classes, tasks, ticks, grades, reminders and settings from this browser. It can’t be undone.' }),
+    el('p', { class: 'muted', text: 'This removes your classes, tasks, ticks, grades, reminders, study guides, Anthropic key and settings from this browser. It can’t be undone.' }),
   )
 }
 

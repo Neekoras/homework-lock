@@ -1,0 +1,825 @@
+/* The study page: one test's study guide, in one column that is read (see ../ui.css and DESIGN.md).
+   Sizes follow the long-form scale the privacy page uses: 16px body, 20px section headings, 14px small. */
+
+body {
+  padding: 40px 20px 72px;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+#app {
+  width: min(680px, 100%);
+  margin: 0 auto;
+  display: grid;
+  gap: 16px;
+}
+
+#app > * {
+  min-width: 0;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A heading that takes focus when the screen changes is not a control: no ring unless it was reached by keyboard. */
+[data-focus]:focus:not(:focus-visible) {
+  outline: none;
+}
+
+[data-focus]:focus-visible {
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* ---- the top of every screen ---- */
+
+.study-head {
+  margin-bottom: 8px;
+}
+
+.back {
+  margin-bottom: 24px;
+}
+
+.back .linklike {
+  font-size: 14px;
+}
+
+.study-head h1 {
+  font-size: clamp(28px, 5vw, 36px);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.study-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.study-meta .sep {
+  color: var(--ink-3);
+}
+
+.study-sample {
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+/* ---- cards ---- */
+
+.study-card {
+  padding: 20px;
+  display: grid;
+  gap: 12px;
+  overflow: visible;
+}
+
+.study-card > * {
+  min-width: 0;
+}
+
+.study-card h2 {
+  font-size: 20px;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.study-card h3 {
+  font-family: var(--body);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.45;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.study-card p {
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.study-small,
+.study-quiet {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+/* The line saying what is sent, with its link in the same size as the words around it. */
+.study-sent .linklike {
+  font-size: inherit;
+}
+
+/* Only there when a save has failed. */
+.run-unsaved:empty {
+  display: none;
+}
+
+/* The buttons that decide what happens next are 44px tall at every width, as on the blocked page. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.actions .btn {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+/* Something to know before going on. */
+.study-note {
+  padding: 12px 14px;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  font-size: 15px;
+}
+
+/* ---- the notes box, and a written answer ---- */
+
+.study-field {
+  gap: 6px;
+}
+
+.study-field label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.study-field .muted {
+  font-size: 13px;
+}
+
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 88px;
+  padding: 10px 12px;
+  /* A box you type in is found by its edge: 3:1 against the card, like the other text boxes. */
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+textarea:hover {
+  border-color: var(--ink-3);
+}
+
+/* ---- making: two steps ---- */
+
+.study-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+
+.study-step {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.step-mark {
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  display: grid;
+  place-items: center;
+}
+
+.study-step.is-now .step-mark {
+  border-color: var(--accent);
+}
+
+.study-step.is-now .step-mark::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.study-step.is-done .step-mark {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.step-mark .icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+
+.step-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+.step-name {
+  font-weight: 600;
+}
+
+.study-step.is-wait .step-name {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.step-state {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.study-bar {
+  margin-top: 0;
+}
+
+.step-text .study-bar {
+  margin-top: 8px;
+}
+
+/* The reply arrives in bursts; the bar eases between them instead of stepping. */
+#write-bar {
+  transition: transform 0.3s ease-out;
+}
+
+/* ---- the guide: plan, progress, what's on it ---- */
+
+.study-plan {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.study-plan li {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.study-plan li:last-child {
+  padding-bottom: 0;
+}
+
+.plan-day {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.plan-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+
+.plan-kind {
+  font-weight: 600;
+}
+
+.study-plan li.is-done .plan-kind {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.plan-count {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.plan-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.plan-state.is-done {
+  color: var(--ok);
+}
+
+.plan-state.is-now {
+  color: var(--accent);
+}
+
+.study-known {
+  color: var(--ink-2);
+}
+
+.study-known strong {
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.study-topics {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+
+.study-topics li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: baseline;
+  font-size: 14px;
+}
+
+.study-topics .study-bar {
+  grid-column: 1 / -1;
+}
+
+.topic-name {
+  overflow-wrap: anywhere;
+}
+
+.topic-count {
+  color: var(--ink-2);
+}
+
+/* A disclosure: its own arrow, a full-height row to press. */
+.study-more summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: max(28px, var(--tap));
+  list-style: none;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--ink-2);
+  border-radius: 4px;
+}
+
+.study-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.study-more summary::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px 0 2px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease-out;
+}
+
+.study-more[open] summary::before {
+  transform: rotate(45deg);
+}
+
+.study-more summary:hover {
+  color: var(--ink);
+}
+
+.study-more-body {
+  display: grid;
+  gap: 10px;
+  padding: 6px 0 4px;
+}
+
+/* "What's on it" is a card whose title is the thing you press. */
+.study-fold {
+  padding-block: 12px;
+}
+
+.study-fold summary {
+  color: var(--ink);
+}
+
+.study-fold summary span {
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.study-fold .study-more-body {
+  padding-bottom: 8px;
+}
+
+.study-list {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.study-terms,
+.study-sources {
+  margin: 0;
+}
+
+.study-terms > div {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.study-terms dt,
+.study-sources dt {
+  font-weight: 600;
+}
+
+.study-terms dd,
+.study-sources dd {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.study-sources {
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.study-foot {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.study-ask {
+  margin-top: 6px;
+  font-size: 14px;
+}
+
+.study-ask p {
+  margin-bottom: 8px;
+}
+
+.study-ask.actions,
+.study-ask .actions {
+  margin-left: -16px; /* the quiet buttons' words line up with the text above them */
+}
+
+.study-ask:not(.actions) .actions {
+  margin-left: 0;
+}
+
+/* ---- a session: one question at a time ---- */
+
+.run-card {
+  gap: 14px;
+}
+
+.run-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 16px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.run-count {
+  font-weight: 600;
+}
+
+.run-topic {
+  overflow-wrap: anywhere;
+}
+
+.run-prompt {
+  margin-top: 6px;
+  font-size: 22px;
+  line-height: 1.3;
+}
+
+/* A long question is read, not glanced at: the body face, a step smaller. */
+.run-prompt.is-long {
+  font-family: var(--body);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.run-options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.run-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+button.run-option {
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+
+button.run-option:hover {
+  background: var(--hover);
+  border-color: var(--ink-3);
+}
+
+button.run-option:active {
+  transform: translateY(0.5px);
+}
+
+/* Picked, in a practice test: the same mark as the picked colour theme in Settings. */
+button.run-option[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+}
+
+.option-key {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.option-key .icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+
+.option-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.option-says {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Status words on a tint are the status colour a step towards the ink, as on the status strip: 4.5:1 or better. */
+.run-option.is-right {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.run-option.is-right .option-key {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.run-option.is-right .option-says,
+.run-result.is-right .run-verdict {
+  color: color-mix(in oklab, var(--ok) 75%, var(--ink));
+}
+
+.run-option.is-wrong {
+  border-color: var(--late);
+  background: var(--late-soft);
+}
+
+.run-option.is-wrong .option-key {
+  border-color: var(--late);
+  color: var(--late);
+}
+
+.run-option.is-wrong .option-says,
+.run-result.is-wrong .run-verdict {
+  color: color-mix(in oklab, var(--late) 75%, var(--ink));
+}
+
+.run-result {
+  padding: 14px 16px;
+  display: grid;
+  gap: 6px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+.run-result.is-right {
+  background: var(--ok-soft);
+}
+
+.run-result.is-wrong {
+  background: var(--late-soft);
+}
+
+.run-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.run-verdict .icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  stroke-width: 2.5;
+}
+
+.run-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.run-answer {
+  font-weight: 600;
+}
+
+.run-typed {
+  padding-left: 12px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--ink-2);
+  white-space: pre-wrap;
+}
+
+.run-from {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.run-mine {
+  display: grid;
+  gap: 4px;
+}
+
+.run-sure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 14px;
+}
+
+.run-mark {
+  display: grid;
+  gap: 8px;
+}
+
+.run-mark .muted {
+  font-size: 14px;
+}
+
+.run-mark .btn {
+  padding-left: 10px;
+}
+
+.run-leave {
+  font-size: 14px;
+}
+
+.run-leave .linklike {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.run-leave.is-asking {
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+/* Written answers to mark, and what was missed in a practice test. */
+.study-review {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: review;
+}
+
+.study-review li {
+  counter-increment: review;
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+
+.study-review li:last-child {
+  padding-bottom: 4px;
+}
+
+.review-prompt {
+  font-weight: 600;
+}
+
+.review-prompt::before {
+  content: counter(review) '. ';
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.study-review .run-label {
+  margin-top: 6px;
+}
+
+.study-review .tabs {
+  margin-top: 8px;
+}
+
+/* ---- phone ---- */
+
+@media (max-width: 560px) {
+  body {
+    padding: 24px 16px 56px;
+  }
+
+  .back {
+    margin-bottom: 16px;
+  }
+
+  .study-card {
+    padding: 16px;
+  }
+
+  .study-fold {
+    padding-block: 8px;
+  }
+
+  .run-prompt {
+    font-size: 20px;
+  }
+
+  .study-plan li {
+    grid-template-columns: 92px minmax(0, 1fr) auto;
+    gap: 10px;
+  }
+
+  .plan-what {
+    flex-direction: column;
+  }
+
+  /* One button to a row where it is the only way on: easy to hit with a thumb. */
+  .run-card .actions .btn.primary,
+  .study-today .actions .btn.primary {
+    flex: 1 1 100%;
+  }
+}

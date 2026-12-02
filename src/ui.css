@@ -1434,3 +1434,53 @@ select {
     margin-top: -4px;
   }
 }
+
+/* ---- "Study guide" on a test's row ----
+   A small plain button, never the main one. With room it sits in the right-hand cluster, to the left
+   of the "Takes…" menu and the due pill. See DESIGN.md, "Study page". */
+.work li:has(> .study-link) {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+.work.ranked li:has(> .study-link) {
+  grid-template-columns: 18px auto minmax(0, 1fr) auto auto;
+}
+
+/* On a phone (and in the pop-up, which is as narrow) it goes on its own line under the title, the meta
+   line and "Tick when you've studied today", starting where the title starts, so the title keeps the row. */
+@media (max-width: 560px) {
+  .work li:has(> .study-link) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .work.ranked li:has(> .study-link) {
+    grid-template-columns: 18px auto minmax(0, 1fr) auto;
+  }
+
+  .work li:has(> .study-link):has(.estimate-pill) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .work.ranked li:has(> .study-link):has(.estimate-pill) {
+    grid-template-columns: 18px auto minmax(0, 1fr);
+  }
+
+  .work .study-link {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .work.ranked .study-link {
+    grid-column: 3;
+  }
+
+  /* Without the menu the due column stays on the right, beside the title. */
+  .work li:has(> .study-link):not(:has(.estimate-pill)) .due-col {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .work.ranked li:has(> .study-link):not(:has(.estimate-pill)) .due-col {
+    grid-column: 4;
+  }
+}

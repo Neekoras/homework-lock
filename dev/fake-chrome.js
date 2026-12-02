@@ -11,13 +11,29 @@
 //   &sky=day|dusk|night the sky to draw, whatever the time is
 //   &palette=ocean|forest|sunset|rose|grape and &theme=light|dark, as picked in Settings
 // e.g. src/dashboard/dashboard.html?state=focus&sky=night&palette=forest#focus
+//
+// For the study page (src/study/study.html?item=t1&state=...):
+//   ?state=study-nokey     no Anthropic key saved yet
+//   ?state=study-new       a key, no guide: "Make study guide" runs the whole flow with a canned guide (no request)
+//   ?state=study-making    the same, but reading Canvas never finishes, so the page stays on "Making"
+//   ?state=study-guide     a guide with the first session done and today's session ready
+//   ?state=study-thin      a guide written from the test's name alone (basis 'title'), nothing studied yet
+//   ?state=study-done      today's session already done, one still to come
+//   ?state=study-mock      two sessions done on earlier days, the practice test ready today
+//   ?state=study-finished  all three sessions done
+//   ?state=study-error     reading Canvas fails with "Canvas is busy"
+//   ?state=study-gone      the test is no longer in the list ({ error, kind: 'gone' })
+//   ?state=study-asleep    the worker never answers `study-get`: "Couldn't load this guide"
+//   ?state=study-nosave    the guide of study-guide, but saving progress fails
+//   ?state=demo            the sample data: &item=assignment-demo-9 or quiz-demo-6 has a ready-made guide and no key
+// &item= is the test's id: t1 (Unit 5 test) has the guides above; anything unknown is "not in your list".
 
 import { beginWait, dayKey, hasWaited, recordFocusHistory, startFocus, takeBreak, takePass, withDefaults } from '../src/lib/lock.js'
 import { viewOf } from '../src/lib/store.js'
 import { normalizeGroups, schemeRows } from '../src/lib/canvas.js'
 import { normalizeScheme } from '../src/lib/grades.js'
 import { sampleFor } from './sample-grades.js'
-import { demoGrades, demoRefresh, disconnectPatch, leaveDemo, startDemo } from '../src/lib/demo.js'
+import { demoGrades, demoRefresh, demoStudyGuide, disconnectPatch, leaveDemo, startDemo } from '../src/lib/demo.js'
 
 const now = Date.now()
 const due = (hours) => new Date(now + hours * 3_600_000).toISOString()
@@ -124,6 +140,158 @@ const state = {
 
 if (mode === 'demo') Object.assign(state, startDemo(structuredClone(state), new Date()))
 
+// ---- study guides -------------------------------------------------------------
+// Sample data for the study page. Nothing here is sent anywhere, and no key is real.
+
+const dayFromNow = (days) => dayKey(new Date(now + days * 86_400_000))
+const STUDY_TOPICS = ['Radians and degrees', 'The unit circle', 'Graphs of sine and cosine', 'Identities', 'Solving equations']
+const ask = (topic, kind, prompt, answer, explanation, options = [], basedOn = 'Unit 5 review sheet') => ({ topic: STUDY_TOPICS[topic], kind, prompt, options, answer, explanation, basedOn })
+const ANGLES = [
+  [30, 'π/6'],
+  [45, 'π/4'],
+  [60, 'π/3'],
+  [90, 'π/2'],
+  [120, '2π/3'],
+  [135, '3π/4'],
+  [150, '5π/6'],
+  [180, 'π'],
+  [210, '7π/6'],
+  [270, '3π/2'],
+]
+const STUDY_QUESTIONS = [
+  ask(0, 'choice', 'How many radians are in a full turn?', '2π', 'A full turn is the whole circumference of the unit circle, which is 2π.', ['π', '2π', '360', 'π/2']),
+  ask(1, 'choice', 'What is sin(π/6)?', '1/2', 'At π/6 (30°) the point on the unit circle is (√3/2, 1/2), and sine is the y value.', ['1/2', '√3/2', '√2/2', '1'], 'Notes: unit circle'),
+  ask(1, 'recall', 'On the unit circle, which coordinate is cosine?', 'The x coordinate.', 'A point on the unit circle is (cos θ, sin θ).', [], 'Notes: unit circle'),
+  ask(2, 'choice', 'What is the period of y = sin(2x)?', 'π', 'The period of sin(bx) is 2π / b, so 2π / 2 = π.', ['2π', 'π', '4π', 'π/2'], 'Section 5.4 homework'),
+  ask(2, 'why', 'Why does y = 3 sin(x) reach higher than y = sin(x), but cross the x axis at the same places?', 'The 3 multiplies every y value, so the peaks go from 1 to 3, but 3 times zero is still zero.', 'A number in front of the function changes the amplitude only. The zeros and the period stay where they were.', [], 'Section 5.4 homework'),
+  ask(3, 'recall', 'Write the Pythagorean identity.', 'sin²θ + cos²θ = 1', 'It is the equation of the unit circle, x² + y² = 1, with x = cos θ and y = sin θ.'),
+  ask(3, 'choice', 'Which of these is equal to tan θ?', 'sin θ / cos θ', 'Tangent is the slope of the line from the origin to the point, which is y over x.', ['cos θ / sin θ', 'sin θ / cos θ', '1 / sin θ']),
+  ask(4, 'worked', 'Solve 2 sin(x) − 1 = 0 for x between 0 and 2π.', 'x = π/6 and x = 5π/6', 'Add 1 and divide by 2: sin(x) = 1/2. Sine is 1/2 at π/6. Sine is also positive in the second quadrant, at π − π/6 = 5π/6.', [], 'Practice test B'),
+  ask(4, 'worked', 'A Ferris wheel has a radius of 20 m and its centre is 22 m above the ground. It turns once every 40 seconds, and a rider starts at the lowest point when t = 0. Write a function h(t) for the rider’s height in metres after t seconds, and use it to find the first time the rider is 32 m above the ground. Give that time to the nearest tenth of a second, and say how you know there is a second time in the same turn.', 'h(t) = 22 − 20 cos(πt/20). The rider first reaches 32 m at about t = 13.3 s.', 'The midline is 22 and the amplitude is 20. Starting at the lowest point means a negative cosine. The period is 40, so b = 2π/40 = π/20. Set 22 − 20 cos(πt/20) = 32, so cos(πt/20) = −1/2, πt/20 = 2π/3, t = 40/3 ≈ 13.3 s. The wheel is symmetric, so the rider passes 32 m again on the way down at 40 − 13.3 = 26.7 s.', [], 'Practice test B'),
+  ask(2, 'recall', 'What is the amplitude of y = −4 cos(x) + 1?', '4', 'Amplitude is the size of the number in front, without its sign. The + 1 moves the midline, not the height of the wave.', [], ''),
+  ask(1, 'choice', 'In which quadrant are sine and cosine both negative?', 'Quadrant III', 'Both x and y are negative only in the third quadrant.', ['Quadrant I', 'Quadrant II', 'Quadrant III', 'Quadrant IV'], 'Notes: unit circle'),
+  ask(3, 'why', 'Why is cos(−θ) equal to cos(θ)?', 'Going θ clockwise instead of anticlockwise lands on the mirror image across the x axis, which has the same x value.', 'Cosine is an even function: reflecting across the x axis changes y, not x.', [], ''),
+  ...ANGLES.map(([degrees, radians]) => ask(0, 'recall', `Convert ${degrees}° to radians.`, radians, `Multiply by π/180: ${degrees} × π/180 = ${radians}.`)),
+  ...ANGLES.slice(0, 8).map(([degrees, radians], i) =>
+    ask(i % 2 ? 4 : 1, 'choice', `Which angle in degrees is ${radians} radians?`, `${degrees}°`, `Multiply by 180/π: ${radians} × 180/π = ${degrees}°.`, [`${degrees}°`, `${degrees + 15}°`, `${degrees * 2}°`], i % 3 ? 'Unit 5 review sheet' : ''),
+  ),
+].map((question, i) => ({ id: `q${i + 1}`, ...question }))
+
+/** The canned guide the study page gets in place of a reply from Claude (see `study-fake-guide`). */
+export const fakeGuide = {
+  basis: 'material',
+  topics: STUDY_TOPICS,
+  terms: [
+    { term: 'Radian', meaning: 'The angle that cuts off an arc as long as the radius. A full turn is 2π radians.' },
+    { term: 'Unit circle', meaning: 'The circle of radius 1 centred on the origin. A point on it is (cos θ, sin θ).' },
+    { term: 'Amplitude', meaning: 'How far a wave goes above or below its midline.' },
+    { term: 'Period', meaning: 'How far along x a wave goes before it repeats.' },
+    { term: 'Midline', meaning: 'The horizontal line halfway between a wave’s highest and lowest points.' },
+    { term: 'Reference angle', meaning: 'The acute angle between the terminal side and the x axis.' },
+    { term: 'Pythagorean identity', meaning: 'sin²θ + cos²θ = 1, true for every angle.' },
+    { term: 'Even function', meaning: 'One where f(−x) = f(x). Cosine is even; sine is not.' },
+  ],
+  questions: STUDY_QUESTIONS,
+}
+
+const studyIds = (from, to) => STUDY_QUESTIONS.slice(from, to).map((question) => question.id)
+/** Answers as the page records them: the first `count` questions, with every fifth one missed and a few guessed. */
+const studyAnswers = (count, day) =>
+  Object.fromEntries(STUDY_QUESTIONS.slice(0, count).map((question, i) => [question.id, i % 5 === 3 ? { right: 0, wrong: 1, lastDay: day, sure: null } : { right: 1, wrong: 0, lastDay: day, sure: i % 4 === 1 ? 'guessed' : 'knew' }]))
+
+/** A stored guide for one of the study states. `days` are the three sessions' days, counted from today. */
+function studyEntry({ days, done = 0, answered = 0, thin = false }) {
+  const sessions = [
+    { day: dayFromNow(days[0]), kind: 'learn', questionIds: studyIds(0, 15) },
+    { day: dayFromNow(days[1]), kind: 'relearn', questionIds: studyIds(15, 30) },
+    { day: dayFromNow(days[2]), kind: 'mock', questionIds: studyIds(0, 30).filter((_, i) => i % 2 === 0) },
+  ]
+  return {
+    guide: { ...fakeGuide, basis: thin ? 'title' : 'material' },
+    sessions,
+    madeAt: new Date(now - 2 * 86_400_000).toISOString(),
+    model: 'claude-opus-5-5',
+    sources: thin
+      ? [{ kind: 'test', title: 'Unit 5 test' }]
+      : [
+          { kind: 'test', title: 'Unit 5 test' },
+          { kind: 'page', title: 'Unit 5 review sheet' },
+          { kind: 'page', title: 'Notes: unit circle' },
+          { kind: 'assignment', title: 'Section 5.4 homework' },
+          { kind: 'assignment', title: 'Practice test B' },
+          { kind: 'announcement', title: 'Test moved to Friday, bring a calculator' },
+        ],
+    skipped: thin ? ['modules', 'announcements'] : mode === 'study-guide' ? ['modules'] : [],
+    usedNotes: !thin,
+    progress: { answers: studyAnswers(answered, dayFromNow(days[Math.max(0, done - 1)])), sessionsDone: Object.fromEntries(sessions.slice(0, done).map((session, i) => [i, session.day])) },
+  }
+}
+
+const STUDY_STATES = {
+  'study-guide': { days: [-2, 0, 2], done: 1, answered: 15 },
+  'study-nosave': { days: [-2, 0, 2], done: 1, answered: 15 },
+  'study-thin': { days: [0, 2, 3], thin: true },
+  'study-done': { days: [-1, 0, 2], done: 2, answered: 30 },
+  'study-mock': { days: [-3, -1, 0], done: 2, answered: 30 },
+  'study-finished': { days: [-3, -1, 0], done: 3, answered: 30 },
+}
+if (STUDY_STATES[mode]) state.studyGuides = { t1: studyEntry(STUDY_STATES[mode]) }
+// A key only where the screen needs one. It is a placeholder: nothing in this file ever calls Anthropic.
+if (mode.startsWith('study-') && mode !== 'study-nokey') state.aiKey = 'placeholder-not-a-key'
+
+// The worker's study messages fail as `{ error, kind }`: login, busy, network, gone, sample or bad.
+const GONE = { error: 'That test isn’t on your list any more.', kind: 'gone' }
+const BAD = { error: 'That request couldn’t be read.', kind: 'bad' }
+
+/** The study messages, answered the way the worker answers them (see the contract in src/lib/study.js). */
+async function study(type, payload) {
+  const id = payload.itemId
+  const guides = state.studyGuides ?? {}
+  // Only this stand-in answers this message. The page asks for it in one place, in place of calling Claude.
+  if (type === 'study-fake-guide') return structuredClone(fakeGuide)
+  if (type !== 'ai-settings' && (typeof id !== 'string' || !id)) return BAD
+  const listed = mode === 'study-gone' ? null : ([...(state.items ?? []), ...(state.customTasks ?? [])].find((entry) => entry.id === id) ?? null)
+  if (type === 'study-get') {
+    if (mode === 'study-asleep') throw new Error('Could not establish connection. Receiving end does not exist.')
+    const found = listed
+    if (!found) return GONE
+    // Sample data: every test has a ready-made guide, with its sessions left for the page to plan.
+    const entry = guides[id] ?? (state.demo && found ? demoStudyGuide(id, new Date()) : null)
+    return { item: found, entry, aiKey: state.aiKey ?? '', model: state.aiModel ?? 'claude-opus-5-5', demo: Boolean(state.demo) }
+  }
+  if (type === 'study-material') {
+    if (mode === 'study-making') return new Promise(() => {}) // never answers: the page stays on "Reading Canvas"
+    await new Promise((done) => setTimeout(done, 900))
+    if (!listed) return GONE
+    if (mode === 'study-error') return { error: 'Canvas is busy right now. Homework Lock will try again in a few minutes.', kind: 'busy' }
+    return {
+      sources: [
+        { kind: 'test', title: 'Unit 5 test', date: due(96), text: 'Covers sections 5.1 to 5.5. Calculators allowed.' },
+        { kind: 'page', title: 'Unit 5 review sheet', date: null, text: 'Radians, the unit circle, graphs of sine and cosine, identities, solving equations.' },
+        { kind: 'assignment', title: 'Section 5.4 homework', date: due(-72), text: 'Graph each function and state its amplitude and period.' },
+      ],
+      skipped: ['modules'],
+    }
+  }
+  if (type === 'study-save') {
+    if (!payload.entry?.guide) return BAD
+    state.studyGuides = { ...guides, [id]: payload.entry }
+  } else if (type === 'study-progress') {
+    if (!payload.progress || typeof payload.progress !== 'object') return BAD
+    if (mode === 'study-nosave') return { error: 'That progress couldn’t be saved.', kind: 'busy' }
+    if (guides[id]) state.studyGuides = { ...guides, [id]: { ...guides[id], progress: payload.progress } }
+    if (payload.studiedToday) state.manualDone[id] = dayKey(new Date())
+  } else if (type === 'study-delete') {
+    const { [id]: _gone, ...rest } = guides
+    state.studyGuides = rest
+  } else if (type === 'ai-settings') {
+    if (payload.aiKey !== undefined) state.aiKey = payload.aiKey
+    if (payload.aiModel !== undefined) state.aiModel = payload.aiModel
+  }
+  queueMicrotask(changed)
+  return viewOf(state)
+}
+
 const listeners = []
 const changed = () => listeners.forEach((fn) => fn())
 
@@ -148,6 +316,7 @@ function clearDemo() {
 }
 
 export async function send(type, payload = {}) {
+  if (type.startsWith('study-') || type === 'ai-settings') return study(type, payload)
   if (type === 'mark-done') {
     if (payload.done) {
       state.manualDone[payload.id] = dayKey(new Date())

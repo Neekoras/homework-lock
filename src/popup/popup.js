@@ -81,7 +81,7 @@ async function render(view) {
   const toggle = async (item, done) => render(await send('mark-done', { id: item.id, done }))
   const del = async (item) => render(await send('delete-task', { id: item.id }))
   const homework = rankedList(view.items.filter((i) => !i.isTest), { view, onToggle: toggle, onDelete: del, limit: 5 })
-  const tests = workList(view.items.filter((i) => i.isTest && i.status !== 'done'), { view, onToggle: toggle, onDelete: del, limit: 3, groups: ['Today', 'Tomorrow', 'This week', 'Later'] })
+  const tests = workList(view.items.filter((i) => i.isTest && i.status !== 'done'), { view, onToggle: toggle, onDelete: del, study: 'tab', limit: 3, groups: ['Today', 'Tomorrow', 'This week', 'Later'] })
   const more = (list) =>
     list.total > list.shown ? el('div', { class: 'more' }, el('button', { class: 'linklike', onclick: () => openDashboard(), text: `See all ${list.total}` })) : null
 
@@ -187,7 +187,7 @@ async function render(view) {
                 el('span', { text: `Done today (${view.doneToday.length})` }),
                 el('span', { text: showDone ? 'Hide' : 'Show' }),
               ),
-              showDone ? doneList(view.doneToday, { view, onToggle: toggle, onDelete: del }) : null,
+              showDone ? doneList(view.doneToday, { view, onToggle: toggle, onDelete: del, study: 'tab' }) : null,
             )
           : null,
       ),

@@ -13,9 +13,10 @@ A Chrome extension for students on Canvas. It shows your assignments and tests, 
 - **Focus time.** Start a focus session (25 minutes by default) and your chosen sites are blocked until the timer ends, then you get a 5-minute break. Ending early takes a 10-second wait.
 - **Blocks distractions until you're done.** While something is due today and not submitted, the sites on your list are replaced by a page listing what's left. Submit the work in Canvas (or tick it off) and the block lifts on its own. This part is optional, and the list of sites is yours to edit in Settings.
 - **Reminds you.** A notification a day before and two hours before something is due, plus a daily summary. Clicking one opens the assignment.
+- **Study guides for tests.** Each upcoming test has a "Study guide" button. It reads what Canvas has for that unit and asks Claude to write a short outline and about 30 practice questions, then spreads them over up to three short sessions before the test. Optional, and it needs your own Anthropic key (see "Study guides" below).
 - **A pass when you need one.** With the hard block, a 10-minute pass is one click away, after a 20-second countdown you can cancel, and there are three a day by default.
 
-No account, no server, no AI. Everything runs in your browser. The only thing that can leave it is your settings, through Chrome sync, which you can turn off.
+No account with us and no server of ours. Everything runs in your browser. Two things can leave it: your settings, through Chrome sync, which you can turn off, and the material for one test, sent to Anthropic when you click "Make study guide" with your own key. Nothing else uses AI.
 
 ## Install
 
@@ -46,14 +47,32 @@ Sites are blocked while at least one of these is open:
 
 You can turn blocking off, limit it to certain hours, add blocked hours that apply whatever is due, change the list of sites, and change how long and how many passes you get. Ticking something off by hand covers work you hand in on paper.
 
+## Study guides
+
+A test row on the dashboard and in the popup has a **Study guide** button. It opens a page for that test (`src/study/study.html`) that:
+
+- reads what Canvas has for the unit (the test's description, assignment and page text, announcements, matching parts of the syllabus), plus any notes you paste in;
+- asks Claude to write a guide from it: 4 to 6 topics, the key terms, and about 30 questions, each with an explanation and the source it came from;
+- runs it quiz-first, one question per screen, in up to three sessions on separate days ending the day before the test. A question you miss comes back later in the same session until you get it right once;
+- says what the guide was built from, and says so when Canvas had almost nothing and the guide was written from the test's name alone.
+
+To turn it on:
+
+1. Get an API key at [console.anthropic.com](https://console.anthropic.com/). Anthropic bills your account for what you use, usually a few cents per guide.
+2. In Settings, under **Study guides**, paste the key and click **Save**. Chrome asks for access to `api.anthropic.com`: click **Allow**. This is a new optional permission, asked for only at this point, and never if you don't use study guides.
+3. Pick a model if you want (the most careful one is the default), then click **Study guide** on any test.
+
+The key is kept in `chrome.storage.local` on this device, is never synced, and is sent only to Anthropic. Requests go straight from the study page to Anthropic through the official Anthropic SDK, which is vendored at `src/vendor/anthropic-sdk.js` so nothing is loaded from the network and there is still no build step. The sample data includes ready-made guides, so you can try the study page without a key.
+
 ## Privacy
 
 The full plain-words version is in [PRIVACY.md](PRIVACY.md), and inside the extension under Settings, "Canvas & sync".
 
 - It reads your name, classes, work (titles, due dates, points, whether it's handed in), and your scores and grades from Canvas. It only reads: it never submits or changes anything.
-- Your data stays in the extension's local storage in this browser. There is no account, no server and no analytics.
+- Your data stays in the extension's local storage in this browser. There is no account with us, no server of ours and no analytics.
+- One exception, and only when you ask: clicking "Make study guide" sends that test's title, due date, class name, the Canvas text for its unit and any notes you paste to Anthropic, with your own key. Your name, grades, scores, other classes, browsing and blocked-site list are not sent, and neither are the answers you type while practising.
 - Your settings (including your blocked sites and the names of classes you've hidden) sync through Chrome sync unless you turn that off. Nothing else is synced.
-- "Delete all my data" in Settings removes everything, including the synced settings.
+- "Delete all my data" in Settings removes everything, including the synced settings, your study guides and your Anthropic key.
 
 ## Permissions
 
@@ -64,11 +83,11 @@ The full plain-words version is in [PRIVACY.md](PRIVACY.md), and inside the exte
 | `notifications` | Reminders, and news of new work or a moved due date. |
 | `declarativeNetRequestWithHostAccess` | Redirects the sites on your list to the blocked page. Only works on sites you've allowed. |
 | `activeTab` | Lets the popup offer to block the site you're on when you click the toolbar button. |
-| Optional site access (`optional_host_permissions`) | Asked for one site at a time: your Canvas site when you connect ("Read and change your data on..."), and each site you add to the blocked list. Nothing is granted at install. |
+| Optional site access (`optional_host_permissions`) | Asked for one site at a time: your Canvas site when you connect ("Read and change your data on..."), each site you add to the blocked list, and `api.anthropic.com` when you save an Anthropic key for study guides. Nothing is granted at install. |
 
 ## How it's built
 
-Plain JavaScript modules, no build step, no dependencies in the extension itself.
+Plain JavaScript modules, no build step. The one outside library is the Anthropic SDK, vendored as a single file for study guides.
 
 ```
 src/lib/canvas.js    Canvas API: session auth, pagination, turning planner items into work
@@ -79,6 +98,10 @@ src/popup            The toolbar popup
 src/dashboard        Full list, connecting, settings
 src/blocked          The page a blocked site turns into
 src/privacy          The plain-words privacy page
+src/study            The study page for one test: makes the guide and runs the sessions
+src/lib/study.js     Pure rules: the prompt, checking a guide, planning sessions, scoring
+src/lib/claude.js    The call to Anthropic, from the study page
+src/vendor           anthropic-sdk.js, the official SDK bundle
 ```
 
 A few decisions worth knowing:

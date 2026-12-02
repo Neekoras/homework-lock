@@ -99,6 +99,11 @@ while it is off.
 - **Rows on a phone (under 560px):** a list row that carries a "Takes…" menu (Upcoming, the blocked page) puts the menu, the
   date and the delete cross on their own line under the title and the meta line, starting where the title starts, so the title
   has the full row width. Rows without the menu (To do, the pop-up, the focus list) keep the due column on the right.
+- **"Study guide" on a test's row:** a `.btn.small` link, never primary, on every test that is still to come and not handed in
+  (the dashboard and the pop-up; not the blocked page, the focus list or the Notification Center). From 561px it sits in the
+  right-hand cluster, to the left of the "Takes…" menu and the due pill. Under 560px, and in the pop-up, it goes on its own line
+  under the title, the meta line and "Tick when you've studied today", starting where the title starts; the due column stays
+  where that list already puts it. On the Tonight card it is the Next test tile's button, placed like "Start focus".
 - **Tabs on a phone (under 560px):** the five dashboard tabs share the bar equally at 12.5px and all show; the bar never scrolls.
 - **No sideways scrolling:** at 375px no page is wider than the screen. Flex rows wrap and grid children get `min-width: 0`.
 
@@ -178,6 +183,17 @@ A full-screen view inside the dashboard page (`src/dashboard/focus-mode.js`, sty
   entrance and no drift, and the sun moves in steps.
 - **Screen readers:** the scene is `aria-hidden`; the timer is `role="timer"` with `aria-live="off"`; one polite status line says
   when a session starts, when 5 minutes are left and when it is done.
+
+## Study page
+
+One test's study guide (`src/study/`), opened from the "Study guide" button on a test's row. It is a page of its own, not a tab.
+
+- **Quiz-first:** practice questions are the page. The outline (4 to 6 topics, the key terms) is short and sits behind the questions; there is no long summary to reread.
+- **One question per screen:** the prompt, the answer control and one primary button. After answering, the explanation and what it was based on take the same place.
+- **The session plan:** up to three sessions on separate days, ending the day before the test (learn, relearn, mock). The page opens on today's session and says when the next one is. A missed question comes back later in the same session until it is answered right once.
+- **Honest about sources:** "Built from" lists what Canvas gave, and the page says so when the guide was written from the test's name alone.
+- **No game mechanics:** no streaks, lives, timers or locked content.
+- **Follows this file:** the same tokens, cards, hairlines, type roles, buttons, 44px tap areas and motion rules as the dashboard. Nothing new is defined for it here.
 
 ## Do not use
 
