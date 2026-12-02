@@ -176,7 +176,7 @@ export function withinHours(hours, now) {
  * A focus session comes first: it blocks no matter what is due, and the break
  * after it unblocks no matter what is due. Otherwise the due-work rules apply.
  *
- * @returns {{ locked: boolean, reason: 'focus'|'rest'|'off'|'clear'|'outside-hours'|'break'|'locked'|'pass', blocking: object[], breakUntil: number|null, focusUntil: number|null, restUntil: number|null, passUntil: number|null, focusTask: string|null }}
+ * @returns {{ locked: boolean, reason: 'focus'|'rest'|'off'|'clear'|'outside-hours'|'break'|'locked'|'pass', blocking: object[], breakUntil: number|null, focusUntil: number|null, restUntil: number|null, passUntil: number|null, focusTask: string|null, focusTaskId: string|null }}
  */
 /**
  * When the focus hours that are running now end, as a timestamp, or null if they aren't running.
@@ -253,6 +253,8 @@ export function lockState({ items, settings, manualDone, breakState, focus, pass
     // How long the running session is in all, so its progress bar is measured against itself.
     focusTotalMs: focusUntil ? focusLength(focus) : null,
     focusTask: focusUntil ? focus?.taskTitle ?? null : null,
+    // Which item that is, so a page can open exactly it and not another with the same title.
+    focusTaskId: focusUntil ? focus?.taskId ?? null : null,
   }
 }
 
@@ -383,19 +385,23 @@ export function importance(item, now) {
   return 500 / (1 + hours / 24) + worth
 }
 
-/** The short reason shown next to a ranked item. */
+/**
+ * The short reason shown next to a ranked item. A test says "Test" where homework says "Due", which
+ * is why it sits higher than homework due the same day. Days are counted on the calendar, the way
+ * `groupOf` does, so "tomorrow" is only ever tomorrow's date.
+ */
 export function whyImportant(item, now) {
   if (!item.dueAt) return item.points >= 50 ? `Worth ${item.points} pts` : 'No due date'
+  const lead = item.isTest ? 'Test' : 'Due'
   const hours = (new Date(item.dueAt).getTime() - now.getTime()) / 3_600_000
-  if (hours < 0) return 'Overdue'
-  if (hours < 1) return `Due in ${Math.max(1, Math.round(hours * 60))} min`
-  if (hours < 12) return `Due in ${Math.round(hours)} h`
-  const sameDay = new Date(item.dueAt).getDate() === now.getDate() && hours < 24
-  if (sameDay) return 'Due today'
-  if (hours < 48 && item.points >= 50) return `Tomorrow · ${item.points} pts`
-  if (hours < 48) return 'Due tomorrow'
+  const group = groupOf(item, now)
+  if (hours < 0 || group === 'Overdue') return 'Overdue'
+  if (hours < 1) return `${lead} in ${Math.max(1, Math.round(hours * 60))} min`
+  if (hours < 12) return `${lead} in ${Math.round(hours)} h`
+  if (group === 'Today') return `${lead} today`
+  if (group === 'Tomorrow') return item.points >= 50 ? `${item.isTest ? 'Test tomorrow' : 'Tomorrow'} · ${item.points} pts` : `${lead} tomorrow`
   if (item.points >= 50) return `Worth ${item.points} pts`
-  return `In ${Math.round(hours / 24)} days`
+  return `${item.isTest ? 'Test in' : 'In'} ${daysAway(item.dueAt, now)} days`
 }
 
 /** A test or quiz whose time has passed. Unlike late homework, it can't be done any more. */
@@ -546,13 +552,19 @@ export function returnUrl(raw, site) {
   return url.href
 }
 
+/** How many calendar days from today a time falls on, by the local date: 0 today, 1 tomorrow, -1 yesterday. */
+export function daysAway(when, now) {
+  const due = new Date(when)
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  return Math.round((midnight(due) - midnight(now)) / 86_400_000) // rounded: a day is 23 or 25 hours when the clocks change
+}
+
 /** Group items for display: Overdue, Today, Tomorrow, This week, Later, No date. */
 export function groupOf(item, now) {
   if (!item.dueAt) return 'No due date'
   const due = new Date(item.dueAt)
   if (item.status === 'missing' || (item.status === 'todo' && due < now)) return 'Overdue'
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  const days = Math.floor((due.getTime() - startOfToday) / 86_400_000)
+  const days = daysAway(due, now)
   if (days <= 0) return 'Today'
   if (days === 1) return 'Tomorrow'
   if (days < 7) return 'This week'

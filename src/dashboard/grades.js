@@ -2,7 +2,7 @@
 // needed on the work that's left to finish on a chosen letter.
 
 import { send } from '../lib/bridge.js'
-import { LEVELS, STANDARD_SCHEME, calculateGrade, countsToward, gpa, letterFor, letterPoints, outlook, parseTarget, roundDown1, roundUp1, soloChoices, solveOne, solveTarget, targetChoices } from '../lib/grades.js'
+import { LEVELS, STANDARD_SCHEME, calculateGrade, countsToward, gpa, gradeText, letterFor, letterPoints, outlook, parseTarget, percentText, roundDown1, roundUp1, soloChoices, solveOne, solveTarget, targetChoices } from '../lib/grades.js'
 import { courseColor, el } from '../lib/render.js'
 
 let picked = null // course id shown on the left
@@ -11,10 +11,10 @@ const loaded = new Map() // course id -> { data } | { error } | { loading: true 
 const openGroups = new Set() // categories the student has opened, kept across redraws
 
 const round1 = (n) => Math.round(n * 10) / 10
-const pct = (n) => `${round1(n)}%`
+const pct = percentText
 const pts = (n) => String(round1(n))
 // What's needed is rounded up, so scoring the number shown is always enough.
-const pctUp = (n) => `${roundUp1(n)}%`
+const pctUp = (n) => percentText(roundUp1(n))
 const ptsUp = (need) => String(Math.min(roundUp1(need.score), need.points))
 const HIDDEN_NOTE = 'Your school doesn’t show grade totals for this class, so Homework Lock doesn’t either. Your scores are still listed below.'
 const WHAT_IFS = ['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'D-', 'F']
@@ -62,7 +62,7 @@ function courseCard(view, course, courses, { rerender, savePref, pick }) {
     el(
       'label',
       { class: 'gr-course' },
-      el('span', { class: 'course-dot', style: `background:${courseColor(course.name)}` }),
+      el('span', { class: 'course-dot', style: `background:${courseColor(course.name, view)}` }),
       el(
         'select',
         { 'aria-label': 'Class', onchange: (e) => pick(Number(e.target.value)) },
@@ -240,7 +240,7 @@ function needs(grade, target, cutoffs, pref, rerender, view, saveLeft, canvasGap
       : anyOver
         ? look.full == null
           ? `Canvas can’t work out a grade for this class yet (its categories carry no weight), so there’s no target to aim for.`
-          : `${goal} is out of reach. Full marks on ${everything} gets you to ${roundDown1(look.full)}%.`
+          : `${goal} is out of reach. Full marks on ${everything} gets you to ${percentText(roundDown1(look.full))}.`
         : `You need ${pctUp(look.rate)} on ${everything} to finish with ${goal}.`
 
   const choices = soloChoices(grade)
@@ -308,7 +308,7 @@ function breakdown(grade, target, hidden = false) {
   return el(
     'div',
     { class: 'gr-groups' },
-    el('h3', { class: 'gr-label', text: 'Categories' }),
+    el('h2', { class: 'gr-label', text: 'Categories' }),
     grade.groups
       .filter((g) => g.assignments.length)
       .map((group) => {
@@ -398,8 +398,8 @@ function gpaCard(view, courses, { savePref, pick }) {
           el(
             'div',
             { class: 'gpa-line' },
-            el('button', { type: 'button', class: 'gpa-name', title: 'Show this class', onclick: () => pick(row.id) }, el('span', { class: 'course-dot', style: `background:${courseColor(row.name)}` }), row.name),
-            el('span', { class: 'gpa-grade mono', text: row.letter ? `${row.letter}${row.score != null && !row.whatIf ? ` · ${pct(row.score)}` : ''}` : row.hideTotals ? 'Hidden by school' : 'No grade' }),
+            el('button', { type: 'button', class: 'gpa-name', title: 'Show this class', onclick: () => pick(row.id) }, el('span', { class: 'course-dot', style: `background:${courseColor(row.name, view)}` }), row.name),
+            el('span', { class: 'gpa-grade mono', text: row.letter ? gradeText(row.letter, row.whatIf ? null : row.score) : row.hideTotals ? 'Hidden by school' : 'No grade' }),
           ),
           row.points === null
             ? null

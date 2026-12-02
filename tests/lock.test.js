@@ -10,6 +10,7 @@ import {
   nextOccurrence,
   rollTask,
   urgency,
+  daysAway,
 } from '../src/lib/lock.js'
 
 const NOW = new Date(2026, 10, 18, 15, 0) // Wed 18 Nov 2026, 3:00 pm local
@@ -270,6 +271,48 @@ test('homework is ranked most important first, with a reason', () => {
   assert.equal(whyImportant(item('y', at(1, 9), { points: 80 }), NOW), 'Tomorrow · 80 pts')
   assert.equal(whyImportant(items[1], NOW), 'Worth 100 pts')
   assert.equal(whyImportant(items[5], NOW), 'In 8 days')
+})
+
+test('the words on a row count calendar days, the way the Upcoming tab groups them', () => {
+  // Friday 9 am is 42 hours after Wednesday 3 pm: inside 48 hours, but not tomorrow.
+  const friday = item('fri', at(2, 9))
+  assert.equal(groupOf(friday, NOW), 'This week')
+  assert.equal(whyImportant(friday, NOW), 'In 2 days')
+  assert.equal(daysAway(at(2, 9), NOW), 2)
+  // Late tomorrow night is more than a day off but still tomorrow's date.
+  assert.equal(whyImportant(item('thu', at(1, 23)), NOW), 'Due tomorrow')
+  assert.equal(whyImportant(item('tonight', at(0, 23)), new Date(2026, 10, 18, 8, 0)), 'Due today')
+  // Every row says the day its group says.
+  for (const [offset, hour] of [[1, 0], [1, 9], [1, 23], [2, 0], [2, 14], [3, 9], [6, 23]]) {
+    const row = item('x', at(offset, hour))
+    const words = whyImportant(row, NOW)
+    if (/^Due in \d+ h$/.test(words)) continue // within twelve hours it counts hours instead
+    assert.equal(words === 'Due tomorrow', groupOf(row, NOW) === 'Tomorrow', `${offset} days, ${hour}:00`)
+    if (offset > 1) assert.equal(words, `In ${offset} days`)
+  }
+})
+
+test('a test says it is a test, which is why it sits above homework due sooner', () => {
+  const quiz = (id, due, extra = {}) => item(id, due, { isTest: true, ...extra })
+  assert.equal(whyImportant(quiz('q4', at(4, 9)), NOW), 'Test in 4 days')
+  assert.equal(whyImportant(quiz('q1', at(1, 9)), NOW), 'Test tomorrow')
+  assert.equal(whyImportant(quiz('q1b', at(1, 9), { points: 80 }), NOW), 'Test tomorrow · 80 pts')
+  assert.equal(whyImportant(quiz('q0', at(0, 23)), new Date(2026, 10, 18, 8, 0)), 'Test today')
+  assert.equal(whyImportant(quiz('qh', at(0, 21)), NOW), 'Test in 6 h')
+  assert.equal(whyImportant(quiz('qm', at(0, 15)), new Date(NOW.getTime() - 30 * 60_000)), 'Test in 30 min')
+  // The test four days off outranks the homework two days off; the words now say why.
+  assert.ok(urgency(quiz('q4', at(4, 9)), NOW) >= urgency(item('hw', at(2, 9)), NOW))
+})
+
+test('the view says which task a focus session is about, by id', () => {
+  const focus = startFocus(settings, NOW, 25, { id: 'c1', title: 'Read' })
+  const state = (f) => lockState({ items: [], settings, manualDone: {}, breakState: null, focus: f, pass: null, now: NOW })
+  assert.equal(state(focus).focusTaskId, 'c1')
+  assert.equal(state(focus).focusTask, 'Read')
+  assert.equal(state(startFocus(settings, NOW, 25)).focusTaskId, null, 'a session with no task')
+  assert.equal(state(null).focusTaskId, null)
+  // Once the session is over there is no task any more.
+  assert.equal(lockState({ items: [], settings, manualDone: {}, breakState: null, focus, pass: null, now: new Date(focus.until + 1000) }).focusTaskId, null)
 })
 
 test('spots newly posted work and moved due dates, but not on the first load', () => {

@@ -3,7 +3,8 @@
 //   data-tick="key"    a number that counts to its new value
 //   data-slide="key"   an element that glides from where it sat last time
 //   data-appear="key"  an element that eases in the first time it shows up
-// plus the pill behind the selected tab. All of it is skipped under "reduce motion".
+// plus the pill behind the selected tab, and `positions` / `flip` for rows that close up a gap.
+// All of it is skipped under "reduce motion".
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 const OUT = 'cubic-bezier(0.16, 1, 0.3, 1)'
@@ -79,14 +80,43 @@ function appear(root, enter) {
   present = next
 }
 
+const keyOf = (node) => node.dataset.key ?? node.className
+const topOf = (node) => node.getBoundingClientRect().top + scrollY
+
+/** Where each of these is on the page now, by its data-key. Take it before a redraw that removes something. */
+export function positions(root, selector) {
+  const at = new Map()
+  for (const node of root.querySelectorAll(selector)) at.set(keyOf(node), topOf(node))
+  return at
+}
+
+/**
+ * After the redraw: whatever moved up or down glides from where it was to where it is (first, last,
+ * invert, play), with `transform` alone. Under "reduce motion" it is simply where it now belongs.
+ */
+export function flip(root, selector, before) {
+  if (calm.matches) return
+  for (const node of root.querySelectorAll(selector)) {
+    const was = before.get(keyOf(node))
+    if (was === undefined) continue
+    const moved = was - topOf(node)
+    if (Math.abs(moved) < 0.5) continue
+    node.animate([{ transform: `translateY(${moved}px)` }, { transform: 'none' }], { duration: 200, easing: OUT })
+  }
+}
+
+// The one that's on: a selected tab, or the pressed button of a two-way switch.
+const ON = '[aria-selected="true"], [aria-pressed="true"]'
+
 /** A pill sits behind the selected tab, so `slide` can carry it from the last tab to this one. */
 function pill(root) {
   for (const tabs of root.querySelectorAll('.tabs')) {
-    const selected = tabs.querySelector('[aria-selected="true"]')
+    const selected = tabs.querySelector(ON)
     if (!selected) continue
     const mark = document.createElement('span')
     mark.className = 'tab-pill'
-    mark.dataset.slide = 'tab-pill'
+    // Each bar's pill has its own name, so one bar's pill never glides in from another bar's.
+    mark.dataset.slide = `tab-pill:${tabs.getAttribute('aria-label') ?? ''}`
     mark.setAttribute('aria-hidden', 'true')
     tabs.prepend(mark)
     tabs.classList.add('has-pill')
@@ -95,7 +125,7 @@ function pill(root) {
 }
 
 function place(tabs) {
-  const selected = tabs.querySelector('[aria-selected="true"]')
+  const selected = tabs.querySelector(ON)
   const mark = tabs.querySelector('.tab-pill')
   if (!selected || !mark) return
   Object.assign(mark.style, { left: `${selected.offsetLeft}px`, top: `${selected.offsetTop}px`, width: `${selected.offsetWidth}px`, height: `${selected.offsetHeight}px` })

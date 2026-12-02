@@ -8,7 +8,13 @@ body {
 main {
   width: min(640px, 100%);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+}
+
+/* Nothing inside may push the page wider than the screen. */
+main > * {
+  min-width: 0;
 }
 
 /* The top row is quiet: a plain label on the left, the way to the dashboard on the right. */
@@ -16,7 +22,8 @@ main {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   min-height: 28px;
 }
 
@@ -87,6 +94,11 @@ main:has(.site em):not(:has(.focus-clock)) .site-badge {
   margin-top: 8px;
 }
 
+/* The buttons that decide what happens next are 44px tall at every width. */
+.actions .btn {
+  min-height: 44px;
+}
+
 .actions + .break-note {
   margin-top: -6px;
 }
@@ -143,13 +155,42 @@ main:has(.site em):not(:has(.focus-clock)) .site-badge {
 
 .pass-pair {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 0 6px;
+  max-width: 100%;
+}
+
+/* On a phone the Continue button keeps its own line and the slider sits whole on the line under it,
+   instead of the pair breaking wherever it runs out of room. */
+@media (max-width: 560px) {
+  .pass-pair {
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  /* A long site name wraps inside the button instead of being cut off at both ends. */
+  .pass-pair #continue {
+    grid-column: 1 / -1;
+    max-width: 100%;
+    height: auto;
+    padding-block: 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+
+  .pass-pair .pass-label {
+    margin-left: 0;
+  }
 }
 
 .pass-length {
   width: 120px;
   height: 32px;
+  min-height: var(--tap);
   padding: 0;
   border: 0;
   background: none;
@@ -182,6 +223,14 @@ main:has(.site em):not(:has(.focus-clock)) .site-badge {
   transition: transform 0.25s linear;
 }
 
+/* While it counts down the button can't be pressed, but its words ("Continue to … in 4s") have to be
+   read, so it is not faded: plain muted ink on the sunken fill, with the wait filling in behind. */
+#continue:disabled {
+  opacity: 1;
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+
 #continue:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent-ink);
@@ -191,10 +240,12 @@ main:has(.site em):not(:has(.focus-clock)) .site-badge {
   background: var(--accent);
 }
 
+/* The same face and figures as focus mode's timer. */
 .focus-clock {
-  font-family: var(--mono);
+  font-family: var(--display);
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   font-size: 1.1em;
+  letter-spacing: -0.02em;
   color: var(--accent);
 }

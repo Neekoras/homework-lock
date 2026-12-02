@@ -94,3 +94,41 @@ test('without a key, a lone deleting button and ordinary lookalikes behave as be
   const boxes = [node('INPUT', { type: 'checkbox' }), node('INPUT', { type: 'checkbox' })]
   assert.equal(match(locate(boxes[1], boxes), boxes), boxes[1])
 })
+
+// A control that carries its own key, like the "Done today" toggle.
+const keyed = (key, tagName, attrs = {}, textContent = '') => node(tagName, { ...attrs, 'data-key': key }, textContent)
+
+test('a keyed control is found again when only its words changed', () => {
+  const before = [node('BUTTON', {}, 'Got it'), keyed('done-today', 'BUTTON', { 'aria-expanded': 'false' }, 'Done today (2)Show')]
+  const after = [keyed('done-today', 'BUTTON', { 'aria-expanded': 'true' }, 'Done today (3)Hide'), node('BUTTON', {}, 'Got it')]
+  assert.equal(match(locate(before[1], before), after), after[0])
+  assert.equal(match(locate(before[1], before), [node('BUTTON', {}, 'Done today (3)Hide')]), null, 'not one with no key')
+  assert.equal(match(locate(before[1], before), [keyed('done-today', 'A', {}, 'Done today (3)Hide')]), null, 'nor another kind of element')
+  assert.equal(match(locate(before[1], before), [keyed('other', 'BUTTON', {}, 'Done today (3)Hide')]), null, 'nor another key')
+})
+
+test('a reworded keyed control is only matched when it is the only one of its kind in its row', () => {
+  const before = [inRow('n1', 'BUTTON', {}, 'Mark done'), inRow('n1', 'BUTTON', {}, 'Later')]
+  assert.equal(match(locate(before[0], before), [inRow('n1', 'BUTTON', {}, 'Open')]), null, 'two before: the one left may be the other button')
+  const lone = [inRow('n1', 'BUTTON', {}, 'Show more')]
+  assert.equal(match(locate(lone[0], lone), [inRow('n1', 'BUTTON', {}, 'Show less'), inRow('n1', 'BUTTON', {}, 'Open')]), null, 'two after: no telling which')
+  const mixed = [inRow('n1', 'BUTTON', {}, 'Show less'), inRow('n1', 'INPUT', { type: 'checkbox' })]
+  assert.equal(match(locate(lone[0], lone), mixed), mixed[0], 'a tick box in the same row is another kind of control')
+})
+
+test('a reworded keyed control is never matched to or from one that deletes', () => {
+  const kept = [inRow('t1', 'BUTTON', {}, 'Keep')]
+  assert.equal(match(locate(kept[0], kept), [del('t1')]), null, 'focus never lands on a delete button it was not on')
+  const gone = [del('t1', 'Read')]
+  assert.equal(match(locate(gone[0], gone), [del('t1', 'Read chapter 2')]), null, 'a delete button whose name changed is not followed')
+  assert.equal(match(locate(gone[0], gone), [inRow('t1', 'BUTTON', {}, 'Undo')]), null)
+})
+
+test('a switch keeps its place when it flips, because being checked is not part of its description', () => {
+  const flip = (key, name, checked) => inRow(key, 'INPUT', { type: 'checkbox', 'aria-label': `Show ${name} in my list`, ...(checked ? { checked: '' } : {}) })
+  const before = [flip('c1', 'Biology', true), flip('c2', 'Homeroom', true), flip('c3', 'Band', false)]
+  const after = [flip('c1', 'Biology', true), flip('c2', 'Homeroom', false), flip('c3', 'Band', false)]
+  assert.ok(same(describe(before[1]), describe(after[1])))
+  assert.equal(match(locate(before[1], before), after), after[1])
+  assert.equal(match(locate(before[2], before), after), after[2])
+})

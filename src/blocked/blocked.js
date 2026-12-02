@@ -1,7 +1,7 @@
 import { onChange, openDashboard, send } from '../lib/bridge.js'
 import { cleanSite, ranked, returnUrl, PASS_MIN_MINUTES as PASS_MIN, PASS_MAX_MINUTES as PASS_MAX } from '../lib/lock.js'
 import { pickQuote } from './quotes.js'
-import { applyTheme, el, minutesLabel, rankedList, slowButton, startTicker, timeLeft, workList } from '../lib/render.js'
+import { applyTheme, el, focusItem, minutesLabel, rankedList, slowButton, startTicker, timeLeft, workList } from '../lib/render.js'
 import { holdFocus } from '../lib/focus.js'
 
 const app = document.getElementById('app')
@@ -23,12 +23,20 @@ let latestSound = true
 const quote = pickQuote()
 const pauseLeft = () => Math.max(0, Math.ceil((pauseEndsAt - Date.now()) / 1000))
 
-function topMeta(label) {
+// With no site in the address there is nothing to name, so the badge is left out.
+const siteBadge = site === 'this site' ? null : site
+
+/**
+ * The row across the top: a badge saying which site (or which focus session) this is, and the way to
+ * the dashboard. Either can be left out; with neither there is no row.
+ */
+function topMeta(label, { dashboard = true } = {}) {
+  if (!label && !dashboard) return ''
   return el(
     'div',
     { class: 'blocked-top' },
-    el('span', { class: 'site-badge', text: label }),
-    el('button', { class: 'btn ghost small', onclick: () => openDashboard(), text: 'Open Dashboard' }),
+    label ? el('span', { class: 'site-badge', text: label }) : null,
+    dashboard ? el('button', { class: 'btn ghost small', onclick: () => openDashboard(), text: 'Open Dashboard' }) : null,
   )
 }
 
@@ -52,8 +60,8 @@ function wayOut(blocking) {
   const tests = blocking.filter((item) => item.isTest).length
   const ending = 'and this page goes away on its own.'
   if (!tests) return `Finish ${n === 1 ? 'it' : 'them'} ${ending}`
-  if (tests === n) return `Tick ${n === 1 ? 'it' : 'each'} as “I studied today” ${ending}`
-  return `Finish the homework, tick the ${tests === 1 ? 'test' : 'tests'} as “I studied today”, ${ending}`
+  if (tests === n) return `Tick ${n === 1 ? 'the test' : 'each test'} when you’ve studied today, ${ending}`
+  return `Finish the homework, tick the ${tests === 1 ? 'test' : 'tests'} when you’ve studied today, ${ending}`
 }
 
 /**
@@ -66,7 +74,26 @@ function startLink(view) {
   return view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Open Canvas' }) : null
 }
 
+/**
+ * The main button during a focus session. A session with a task opens that task, never another one,
+ * and only by the link already on it; a task with no link (a personal one) gets no button at all.
+ * A session with no task keeps the usual "Start" button.
+ */
+function focusLink(view) {
+  if (!view.lock.focusTask) return startLink(view)
+  const item = focusItem(view)
+  if (!/^https?:\/\//.test(item?.url ?? '')) return null
+  return el('a', { class: 'btn primary start-link', href: item.url, title: item.title }, 'Open: ', el('span', { class: 'start-title', text: item.title }))
+}
+
+/** Draw the page, then see to the clocks: a redraw may have added a countdown, or ended the wait. */
 async function render(view) {
+  await draw(view)
+  wakeTicker()
+  watchPause()
+}
+
+async function draw(view) {
   view ??= await send('get-state')
   applyTheme(view.settings)
   latestSound = view.settings?.focusSound !== false
@@ -85,7 +112,7 @@ async function render(view) {
     refused = false
   }
   const heading = el('h1', { class: 'site' })
-  heading.append(el('em', { text: site }), ' can wait.')
+  heading.append(el('em', { text: siteBadge ?? 'This site' }), ' can wait.')
 
   if (view.lock.reason === 'focus') {
     // Focus time: blocked whatever is due. Show the clock and what to work on.
@@ -96,11 +123,12 @@ async function render(view) {
         heading,
         canvasNotice(view) || null,
         el('p', { class: 'lede' }, 'Focus time. ', el('strong', { class: 'focus-clock', 'data-until': view.lock.focusUntil, text: timeLeft(view.lock.focusUntil) }), ' left, then you get a break.'),
-        next.shown ? el('div', { class: 'card' }, el('h2', { class: 'section-title', text: 'Work on this' }), next.node) : null,
+        // A named region, so that when a ticked row goes, keyboard focus has somewhere to stay (see focus.js).
+        next.shown ? el('section', { class: 'card', 'aria-label': 'Work on this' }, el('h2', { class: 'section-title', text: 'Work on this' }), next.node) : null,
         el(
           'div',
           { class: 'actions' },
-          startLink(view),
+          focusLink(view),
           slowButton('End focus early', 10, async () => render(await send('end-focus'))),
         ),
       ].filter(Boolean),
@@ -112,7 +140,8 @@ async function render(view) {
     const resting = ['break', 'rest', 'pass'].includes(view.lock.reason)
     const until = view.lock.restUntil ?? view.lock.breakUntil ?? view.lock.passUntil
     app.append(
-      topMeta(site),
+      // The button below already opens the dashboard, so the one in the top corner is left out here.
+      topMeta(siteBadge, { dashboard: false }),
       el('h1', { class: 'site', text: ['pass', 'break'].includes(view.lock.reason) ? 'Go ahead.' : resting ? 'Break time.' : 'You’re clear.' }),
       resting
         ? el('p', { class: 'lede' }, el('strong', { class: 'mono', 'data-until': until, text: timeLeft(until) }), ' left, then back to it.')
@@ -121,7 +150,7 @@ async function render(view) {
         'div',
         { class: 'actions' },
         siteUrl ? el('a', { class: 'btn primary', href: siteUrl, text: `Go to ${site}` }) : null,
-        el('button', { class: 'btn', onclick: () => openDashboard(), text: 'Dashboard' }),
+        el('button', { class: siteUrl ? 'btn' : 'btn primary', onclick: () => openDashboard(), text: 'Dashboard' }),
       ),
     )
     return
@@ -161,13 +190,12 @@ async function render(view) {
       },
     })
     app.append(
-      topMeta(site),
+      topMeta(siteBadge),
       heading,
       el('p', { class: 'lede', text: scheduled ? `Blocked hours until ${until}.${n ? ` ${due}` : ''}` : `Take a breath. ${due}` }),
       canvasNotice(view),
-      n ? el('div', { class: 'card' }, list.node) : '', // append() would print a null
+      n ? el('section', { class: 'card', 'aria-label': 'Due first' }, list.node) : '', // append() would print a null
       n ? tickNote() : '',
-      el('figure', { class: 'quote' }, el('blockquote', { text: quote.text }), quote.by ? el('figcaption', { text: quote.by }) : null),
       el(
         'div',
         { class: 'actions' },
@@ -205,17 +233,19 @@ async function render(view) {
         class: 'break-note',
         text: `${opened ? `You’ve taken ${opened} pass${opened === 1 ? '' : 'es'} today.` : 'No passes taken today.'} The wait doubles each time.`,
       }),
+      // Last, under the buttons: something to read while the wait runs, not something between the work and the way to start it.
+      el('figure', { class: 'quote' }, el('blockquote', { text: quote.text }), quote.by ? el('figcaption', { text: quote.by }) : null),
     )
     paintPause(view)
     return
   }
 
   app.append(
-    topMeta(site),
+    topMeta(siteBadge),
     heading,
     el('p', { class: 'lede', text: `${n} thing${n === 1 ? ' is' : 's are'} due first. ${wayOut(view.lock.blocking)}` }),
     canvasNotice(view),
-    el('div', { class: 'card' }, list.node),
+    el('section', { class: 'card', 'aria-label': 'Due first' }, list.node),
     tickNote(),
     el(
       'div',
@@ -242,12 +272,12 @@ async function render(view) {
   )
 }
 
-/** The "continue" button counts down, then unlocks. */
+/** The "continue" button counts down, then unlocks. Returns whether there is anything still to count. */
 let lastView = null
 function paintPause(view = lastView) {
   lastView = view
   const go = document.getElementById('continue')
-  if (!go || !view) return
+  if (!go || !view || pauseEndsAt === null) return false
   const left = pauseLeft()
   if (left === 0 && refused) {
     // The new wait is over, so the note about the refused click has done its job.
@@ -257,13 +287,27 @@ function paintPause(view = lastView) {
   go.disabled = left > 0
   go.style.setProperty('--waited', String(Math.min(1, 1 - (pauseEndsAt - Date.now()) / pauseTotal)))
   go.textContent = left > 0 ? `Continue to ${site} in ${left}s` : `Continue to ${site}`
+  return left > 0
 }
-setInterval(paintPause, 250)
+
+// The wait is painted four times a second, but only while it is running and the tab is in view.
+// Once the button has unlocked, or on any screen without one, there is nothing to paint and the clock stops.
+let pauseClock = null
+function watchPause() {
+  const counting = !document.hidden && paintPause()
+  if (counting) pauseClock ??= setInterval(watchPause, 250)
+  else {
+    clearInterval(pauseClock)
+    pauseClock = null
+  }
+}
+// Hidden: stop. Back in view: paint where the wait has got to straight away, and carry on if it isn't over.
+document.addEventListener('visibilitychange', watchPause)
 
 // Don't redraw while a countdown ("End early in 8s") is running, or it would reset; nor under a slider being dragged.
 const busy = () => Boolean(document.querySelector('.slow strong')) || document.activeElement?.id === 'pass-length'
 onChange(() => busy() || render())
-startTicker(() => render(), { playSoundOnFinish: () => latestSound })
+const wakeTicker = startTicker(() => render(), { playSoundOnFinish: () => latestSound })
 render()
 // Work handed in a moment ago should count straight away, so ask Canvas again when this page opens.
 send('refresh-if-stale').then((view) => busy() || render(view))

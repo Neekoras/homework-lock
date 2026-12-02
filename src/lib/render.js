@@ -27,13 +27,31 @@ export function applyTheme(settings) {
   else root.removeAttribute('data-palette')
 }
 
-/** Subtle deterministic course dot color. */
-const COURSE_PALETTE = ['#2563eb', '#0d9488', '#7c3aed', '#d97706', '#db2777', '#059669', '#4f46e5']
-export function courseColor(name) {
-  if (!name) return '#71717a'
-  let hash = 0
-  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0
-  return COURSE_PALETTE[hash % COURSE_PALETTE.length]
+// The colours themselves are tokens in ui.css (--c1 to --c7, light and dark), each at least 3:1 against
+// what it sits on. They are only ever used where var() works: an inline `background` or `stroke` style.
+const COURSE_PALETTE = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)', 'var(--c7)']
+const NO_COURSE = 'var(--c-none)'
+const orders = new WeakMap() // view -> its course names in order, worked out once per redraw
+
+/**
+ * The student's courses by name, A to Z: the classes from Canvas (hidden ones too, so hiding one
+ * doesn't recolour the rest) and the categories of their own tasks.
+ */
+export function courseOrder(view) {
+  if (orders.has(view)) return orders.get(view)
+  const names = [...(view.courses ?? []).map((c) => c.name), ...(view.items ?? []).map((i) => i.course || 'Personal')]
+  const order = [...new Set(names)].sort((a, b) => a.localeCompare(b))
+  orders.set(view, order)
+  return order
+}
+
+/**
+ * A course's colour, by its place in that list. The same courses always get the same colours, and no
+ * two share one until there are more courses than colours.
+ */
+export function courseColor(name, view) {
+  const place = name && view ? courseOrder(view).indexOf(name) : -1
+  return place < 0 ? NO_COURSE : COURSE_PALETTE[place % COURSE_PALETTE.length]
 }
 
 /** Soft two-note chime via Web Audio when a focus timer finishes. */
@@ -72,14 +90,14 @@ export function dueLabel(item, group, now = new Date()) {
   return `${day} ${time}`
 }
 
-function metaNode(item, extra = []) {
+function metaNode(item, view, extra = []) {
   const parts = []
   if (item.course) {
     parts.push(
       el(
         'span',
         { class: 'course-chip' },
-        el('span', { class: 'course-dot', style: `background:${courseColor(item.course)}` }),
+        el('span', { class: 'course-dot', style: `background:${courseColor(item.course, view)}` }),
         item.course,
       ),
     )
@@ -130,7 +148,7 @@ export function workList(items, { view, onToggle, onDelete, onEstimate, limit = 
           'li',
           { class: [group === 'Overdue' && !done ? 'overdue' : '', done ? 'done' : '', blocking.has(item.id) ? 'counts' : ''].join(' ').trim(), 'data-key': item.id },
           checkbox(item, view, done, onToggle),
-          el('span', {}, title, metaNode(item)),
+          el('span', {}, title, metaNode(item, view)),
           el(
             'span',
             { class: 'due-col' },
@@ -164,7 +182,7 @@ function titleOf(item, view, chip = null) {
 
 /**
  * The tick box. For homework it means "done" (Canvas ticks it itself when work is handed in);
- * for a test it means "I studied today", and says so under the title (placed there by CSS) rather than in a hover tip.
+ * for a test it means "studied today", and says so under the title (placed there by CSS) rather than in a hover tip.
  */
 function checkbox(item, view, done, onToggle) {
   const box = el('input', {
@@ -178,7 +196,7 @@ function checkbox(item, view, done, onToggle) {
     'label',
     { class: 'studied-chip' },
     box,
-    el('span', { class: 'studied-text', 'aria-hidden': 'true', text: 'I studied today' }),
+    el('span', { class: 'studied-text', 'aria-hidden': 'true', text: 'Tick when you’ve studied today' }),
   )
 }
 
@@ -223,7 +241,7 @@ export function rankedList(items, { view, onToggle, onDelete, onEstimate, limit 
         'li',
         { class: [why === 'Overdue' ? 'overdue' : '', blocking.has(item.id) ? 'counts' : ''].join(' ').trim(), 'data-key': item.id },
         checkbox(item, view, false, onToggle),
-        el('span', {}, titleOf(item, view, blocksChip(item, view, blocking)), metaNode(item)),
+        el('span', {}, titleOf(item, view, blocksChip(item, view, blocking)), metaNode(item, view)),
         el(
           'span',
           { class: 'due-col' },
@@ -258,7 +276,7 @@ export function todoList(items, { view, onToggle, onDelete, limit = Infinity }) 
         'li',
         { 'data-urgency': level, title: URGENCY_WORDS[level], class: blocking.has(item.id) ? 'counts' : null, 'data-key': item.id },
         checkbox(item, view, false, onToggle),
-        el('span', {}, titleOf(item, view, blocksChip(item, view, blocking)), metaNode(item)),
+        el('span', {}, titleOf(item, view, blocksChip(item, view, blocking)), metaNode(item, view)),
         el(
           'span',
           { class: 'due-col' },
@@ -282,7 +300,7 @@ export function doneList(items, { view, onToggle, onDelete }) {
         'li',
         { class: 'done', 'data-key': item.id },
         checkbox(item, view, true, onToggle),
-        el('span', {}, titleOf(item, view), metaNode(item, [item.status === 'done' ? 'Submitted in Canvas' : item.isTest ? 'Studied today' : 'Done outside Canvas'])),
+        el('span', {}, titleOf(item, view), metaNode(item, view, [item.status === 'done' ? 'Submitted in Canvas' : item.isTest ? 'Studied today' : 'Done outside Canvas'])),
         el(
           'span',
           { class: 'due-col' },
@@ -296,32 +314,72 @@ export function doneList(items, { view, onToggle, onDelete }) {
   return list
 }
 
-/** mm:ss until a time. */
-/** How far through a countdown we are, as a CSS width. The ticker and the first paint share this so the bar never jumps. */
-function progressWidth(until, totalMs) {
-  return `${progressPercent(until, totalMs, Date.now()).toFixed(1)}%`
+/**
+ * How far through a countdown we are, as a CSS transform: the bar is full width and scaled from its left edge.
+ * The ticker and the first paint share this so the bar never jumps.
+ */
+function progressScale(until, totalMs) {
+  return `scaleX(${(progressPercent(until, totalMs, Date.now()) / 100).toFixed(3)})`
 }
 
+/** mm:ss until a time. */
 export function timeLeft(until) {
   const seconds = Math.max(0, Math.round((until - Date.now()) / 1000))
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
-/** Keep every [data-until] on the page counting down. Call once per page. */
+/**
+ * Keep every [data-until] on the page counting down. Call once per page; it returns a function to call
+ * after each redraw, since a redraw may have added a countdown.
+ *
+ * The clock only runs while there is something to count and someone to see it. With no countdown left
+ * it stops. In a hidden tab it stops too, apart from one wake-up at the moment the next countdown ends,
+ * so the chime and the change of state still come on time; back in view it catches up at once.
+ */
 export function startTicker(onFinish, { playSoundOnFinish = () => false } = {}) {
-  setInterval(() => {
+  let every = null // the once-a-second clock, while the tab is in view
+  let atEnd = null // the single wake-up, while it is hidden
+  const stop = () => {
+    clearInterval(every)
+    clearTimeout(atEnd)
+    every = atEnd = null
+  }
+  /** Paint every countdown once. Returns when the next one ends, or null when none is still running. */
+  const tick = () => {
+    const now = Date.now()
+    let next = null
     for (const node of document.querySelectorAll('[data-until]')) {
       const until = Number(node.dataset.until)
       node.textContent = timeLeft(until)
       const progress = node.dataset.progressId ? document.getElementById(node.dataset.progressId) : null
-      if (progress && node.dataset.totalMs) progress.style.width = progressWidth(until, Number(node.dataset.totalMs))
-      if (until <= Date.now() && !node.dataset.fired) {
+      if (progress && node.dataset.totalMs) progress.style.transform = progressScale(until, Number(node.dataset.totalMs))
+      if (until > now) next = Math.min(next ?? until, until)
+      else if (!node.dataset.fired) {
         node.dataset.fired = '1'
         if (playSoundOnFinish()) playChime()
         setTimeout(onFinish, 600) // let the background worker switch state first
       }
     }
-  }, 1000)
+    return next
+  }
+  const wake = () => {
+    const next = tick()
+    if (next === null) return stop()
+    if (document.hidden) {
+      clearInterval(every)
+      clearTimeout(atEnd)
+      every = null
+      atEnd = setTimeout(wake, next - Date.now())
+    } else {
+      clearTimeout(atEnd)
+      atEnd = null
+      // Each tick paints, and stops the clock once the last countdown has run out.
+      every ??= setInterval(() => tick() === null && stop(), 1000)
+    }
+  }
+  document.addEventListener('visibilitychange', wake)
+  wake()
+  return wake
 }
 
 /** A button that only acts after a visible countdown, which can be cancelled. For "off switches". */
@@ -372,7 +430,7 @@ export function focusControl(view, { send, rerender, compact = false }) {
         { style: 'min-width:0;flex:1' },
         el('div', { class: 'focus-label', text: lock.focusTask ? `Focusing · ${lock.focusTask}` : 'Focus session' }),
         el('div', { class: 'timer', 'data-until': lock.focusUntil, 'data-total-ms': totalMs, 'data-progress-id': 'focus-bar', text: timeLeft(lock.focusUntil) }),
-        el('div', { class: 'focus-progress' }, el('span', { id: 'focus-bar', style: `width:${progressWidth(lock.focusUntil, totalMs)}` })),
+        el('div', { class: 'focus-progress' }, el('span', { id: 'focus-bar', style: `transform:${progressScale(lock.focusUntil, totalMs)}` })),
       ),
       slowButton('End early', 10, () => go('end-focus'), 'btn small'),
     )
@@ -409,7 +467,8 @@ export function focusControl(view, { send, rerender, compact = false }) {
       { class: 'focus-start' },
       pick,
       el('button', {
-        class: 'btn primary',
+        // On sample data the banner's Connect Canvas is the one main button.
+        class: view.demo ? 'btn' : 'btn primary',
         text: 'Start focus',
         onclick: () => {
           const selected = taskPick?.value ? openTasks.find((t) => t.id === taskPick.value) : null
@@ -418,6 +477,20 @@ export function focusControl(view, { send, rerender, compact = false }) {
       }),
     ),
   )
+}
+
+/**
+ * The item a focus session is about, or null. By its id when the view carries one, otherwise by its
+ * title, and then only when exactly one item has that title: a guess between two is worse than none.
+ */
+export function focusItem(view) {
+  const title = view.lock?.focusTask
+  if (!title) return null
+  const items = view.items ?? []
+  const id = view.lock.focusTaskId
+  if (id != null) return items.find((item) => item.id === id) ?? null
+  const named = items.filter((item) => item.title === title)
+  return named.length === 1 ? named[0] : null
 }
 
 /** The sentence on the lock strip. */
@@ -434,6 +507,8 @@ export function lockSentence(view) {
       return { cls: 'focusing', main: 'Blocked hours', sub: `sites blocked until ${until}` }
     }
     case 'locked':
+      // Sample data blocks nothing, so the strip says what would happen rather than what is happening.
+      if (view.demo) return { cls: 'locked', main: 'Preview', sub: `sites would be blocked · ${things} to finish first` }
       return { cls: 'locked', main: 'Sites blocked', sub: `${things} to finish first` }
     case 'pass': {
       const mins = Math.max(1, Math.ceil((view.lock.passUntil - Date.now()) / 60_000))

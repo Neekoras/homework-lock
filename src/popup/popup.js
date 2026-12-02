@@ -120,22 +120,7 @@ async function render(view) {
           el('button', { class: 'btn small', onclick: () => openDashboard(), text: 'Dashboard' }),
         ),
       ),
-      el(
-        'div',
-        { class: 'status-row' },
-        strip(view),
-        canBlockCurrent
-          ? el('button', {
-              class: 'btn small',
-              title: `Add ${currentSite} to blocked sites`,
-              text: `Block ${currentSite}`,
-              onclick: async () => {
-                if (!(await requestOrigins(siteOrigins([currentSite])))) return
-                render(await send('save-settings', { settings: { ...view.settings, sites: [...view.settings.sites, currentSite] } }))
-              },
-            })
-          : null,
-      ),
+      el('div', { class: 'status-row' }, strip(view)),
       view.demo
         ? el(
             'div',
@@ -174,7 +159,7 @@ async function render(view) {
             )
           : null,
         el('h2', { class: 'section-title', text: 'Homework, most important first' }),
-        el('p', { class: 'muted', style: 'font-size:11.5px;margin:0;padding:0 14px 6px', text: 'Tick work you finished outside Canvas. Work submitted in Canvas ticks itself.' }),
+        el('p', { class: 'muted list-hint', text: 'Tick work you finished outside Canvas. Work submitted in Canvas ticks itself.' }),
         homework.shown
           ? homework.node
           : neverLoaded
@@ -192,6 +177,7 @@ async function render(view) {
                 'button',
                 {
                   class: 'done-toggle',
+                  'data-key': 'done-today', // its words change when pressed; the key is how focus finds it again
                   'aria-expanded': String(showDone),
                   onclick: () => {
                     showDone = !showDone
@@ -211,14 +197,32 @@ async function render(view) {
         view.lastError
           ? el('span', { class: 'error', text: view.lastError.message })
           : el('span', { class: 'muted', text: view.fetchedAt ? `Updated ${ago(view.fetchedAt)}` : 'Checking Canvas…' }),
-        el('button', {
-          class: 'linklike',
-          text: 'Refresh',
-          onclick: refresh,
-        }),
+        el(
+          'span',
+          { class: 'foot-actions' },
+          // Blocking the site you're on is an occasional thing, so it sits down here as a link, out of the status line's way.
+          canBlockCurrent
+            ? el('button', {
+                class: 'linklike block-site',
+                type: 'button',
+                title: `Add ${currentSite} to blocked sites`,
+                text: `Block ${currentSite}`,
+                onclick: async () => {
+                  if (!(await requestOrigins(siteOrigins([currentSite])))) return
+                  render(await send('save-settings', { settings: { ...view.settings, sites: [...view.settings.sites, currentSite] } }))
+                },
+              })
+            : null,
+          el('button', {
+            class: 'linklike',
+            text: 'Refresh',
+            onclick: refresh,
+          }),
+        ),
       ),
     ].filter(Boolean),
   )
+  wakeTicker() // a countdown may have just been drawn
 }
 
 function quickAddForm(view) {
@@ -250,7 +254,7 @@ function quickAddForm(view) {
 // Don't redraw while a countdown ("End early in 8s") is running, or it would reset.
 const busy = () => Boolean(document.querySelector('.slow strong'))
 onChange(() => busy() || render())
-startTicker(() => render(), { playSoundOnFinish: () => latestSound })
+const wakeTicker = startTicker(() => render(), { playSoundOnFinish: () => latestSound })
 render()
 // Check Canvas again when the popup opens, so work just handed in is already ticked.
 send('refresh-if-stale').then((view) => busy() || render(view))

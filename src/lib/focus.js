@@ -42,7 +42,18 @@ export function same(a, b) {
 export function locate(node, peers) {
   const what = describe(node)
   const twins = peers.filter((peer) => same(describe(peer), what))
-  return { ...what, index: Math.max(0, twins.indexOf(node)), count: twins.length }
+  return { ...what, index: Math.max(0, twins.indexOf(node)), count: twins.length, kin: kinOf(what, peers).length }
+}
+
+// What stays the same about a keyed control when only its words change.
+const STEADY = ['tag', 'type', 'id', 'name', 'role', 'key']
+
+/** Every element in `peers` that shares `what`'s key, tag and type, whatever it says. */
+function kinOf(what, peers) {
+  return peers.filter((peer) => {
+    const other = describe(peer)
+    return STEADY.every((key) => other[key] === what[key])
+  })
 }
 
 /**
@@ -52,13 +63,25 @@ export function locate(node, peers) {
  * the answer is null, not the next row's lookalike. Without a key, lookalikes are told apart by their
  * place in the page, which is a guess once a row has been removed; that guess is never made for a
  * button that deletes something.
+ *
+ * A keyed control whose words changed in the redraw (a "Show" that now says "Hide") is still the same
+ * control: it is found by its key, tag and type, as long as there was one such control before and
+ * there is one now, and neither the old nor the new one deletes anything.
  */
 export function match(where, peers) {
   const twins = peers.filter((peer) => same(describe(peer), where))
   const found = twins[where.index] ?? null
-  if (!found || where.key) return found
+  if (where.key) return found ?? reworded(where, peers)
+  if (!found) return null
   if (risky(where) && (where.count > 1 || twins.length > 1)) return null
   return found
+}
+
+/** The one control with `where`'s key, tag and type, whatever it says now. Null when there were, or are, none or several. */
+function reworded(where, peers) {
+  if (risky(where) || where.kin !== 1) return null
+  const kin = kinOf(where, peers)
+  return kin.length === 1 && !risky(describe(kin[0])) ? kin[0] : null
 }
 
 const peersOf = (root, tag) => [...root.getElementsByTagName(tag)]
@@ -114,15 +137,18 @@ function nearestPlace(root, places) {
  * scroll of any list inside `root`, and keyboard focus with its caret.
  *
  * Focus only moves when it was inside `root` before, the same element exists again, and
- * nothing else has taken focus since. When the focused control sat in a keyed row (`data-key`)
- * and that row is gone, focus goes to the list or card the row was in, never to another row. A dialog that opened in between keeps focus unless
+ * nothing else has taken focus since. When the focused control is gone (its row was ticked off, or
+ * another button took its place), focus goes to the nearest list or named region it was in that is
+ * still there, never to another row or control. A dialog that opened in between keeps focus unless
  * the element being returned to is inside that dialog.
  */
 export function holdFocus(root) {
   const active = document.activeElement
   const held = active && active !== root && root.contains(active) ? active : null
   const where = held && locate(held, peersOf(root, held.tagName))
-  const places = where?.key ? surroundings(root, held) : []
+  // Noted for every control, keyed or not: a button that is replaced by another one ("Start focus"
+  // becomes "End early") leaves focus on the card it sat in.
+  const places = held ? surroundings(root, held) : []
   // A list that focus was parked on (below) has to be made focusable again in the new page.
   const parked = held?.getAttribute('tabindex') === '-1'
   const caret = held && caretOf(held)

@@ -78,6 +78,12 @@ export const roundUp1 = (n) => Math.ceil(n * 10 - 1e-6) / 10
 /** Rounded down to one decimal, so a grade that falls short never reads as reaching. */
 export const roundDown1 = (n) => Math.floor(n * 10 + 1e-6) / 10
 
+/** A grade percent, written the same way everywhere: one decimal, "95.0%". */
+export const percentText = (n) => `${(Math.round(n * 10) / 10).toFixed(1)}%`
+
+/** A grade in words: the letter first, then the percent ("A- · 92.4%"). Either can be missing; '' with neither. */
+export const gradeText = (letter, percent) => [letter || null, percent == null ? null : percentText(percent)].filter(Boolean).join(' · ')
+
 // ---- GPA ------------------------------------------------------------------------
 
 export const LEVELS = { regular: { name: 'Regular', bonus: 0 }, honors: { name: 'Honors', bonus: 0.5 }, ap: { name: 'AP / IB', bonus: 1 } }
