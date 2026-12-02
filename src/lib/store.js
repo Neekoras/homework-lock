@@ -23,6 +23,10 @@
 //   beforeDemo    a copy of everything as it was before the sample data, put back exactly on leaving
 //   gradePrefs    { [courseName]: { level, credits, skip, whatIf, target } }  the student's Grades tab choices
 //   inbox         [{ id, kind, itemId, title, message, url, at }]  the notification center's list, newest first
+//   aiKey         the student's own Anthropic key, used by the study page. Only ever here: never synced, never logged
+//   aiModel       which Claude model writes study guides (see MODELS in study.js)
+//   studyGuides   { [itemId]: { guide, sessions, madeAt, model, sources, skipped, usedNotes, progress, item } }
+//                 a study guide per test; `item` is the test as it was when the guide was saved
 
 import {
   activeItems,
@@ -108,3 +112,26 @@ export function viewOf(state, now = new Date()) {
 /** Host-permission patterns: the Canvas site, and each blocked site with its subdomains. */
 export const canvasOrigin = (baseUrl) => `${baseUrl}/*`
 export const siteOrigins = (sites) => sites.map((site) => `*://*.${site}/*`)
+
+// A study guide is kept for two weeks after its test, then dropped.
+const GUIDE_DAYS = 14
+
+/**
+ * The study guides worth keeping: every one except those whose test was more than two weeks ago.
+ * The date comes from the work as it is listed now, or (once Canvas stops listing it) from the copy saved with the guide.
+ * A guide with no date at all goes two weeks after its test leaves the list, counted from when it was made.
+ * Returns the same object when nothing is dropped, so the caller can tell there is nothing to write.
+ */
+export function pruneGuides(guides, items, now = new Date()) {
+  const cutoff = now.getTime() - GUIDE_DAYS * 86_400_000
+  const listed = new Map((items ?? []).map((item) => [item.id, item]))
+  const keep = ([id, entry]) => {
+    const item = listed.get(id)
+    const dueAt = (item ?? entry?.item)?.dueAt
+    if (dueAt) return new Date(dueAt).getTime() >= cutoff
+    return Boolean(item) || !(new Date(entry?.madeAt ?? 0).getTime() < cutoff)
+  }
+  const all = Object.entries(guides ?? {})
+  const kept = all.filter(keep)
+  return kept.length === all.length ? (guides ?? {}) : Object.fromEntries(kept)
+}

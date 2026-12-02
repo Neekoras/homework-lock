@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { courseColor, courseOrder, focusItem, lockSentence } from '../src/lib/render.js'
+import { courseColor, courseOrder, focusItem, lockSentence, showsStudyGuide, studyGuideHref, studyLink } from '../src/lib/render.js'
 
 const lock = (reason, n = 3) => ({ reason, blocking: Array.from({ length: n }, (_, i) => ({ id: `b${i}` })) })
 
@@ -83,4 +83,64 @@ test('every course colour is at least 3:1 against the page, the card and the sun
     for (const surface of surfaces.light) assert.ok(contrast(day, surface) >= 3, `${name} ${day} on ${surface}: ${contrast(day, surface).toFixed(2)}`)
     for (const surface of surfaces.dark) assert.ok(contrast(night[0], surface) >= 3, `${name} ${night[0]} on ${surface}: ${contrast(night[0], surface).toFixed(2)}`)
   }
+})
+
+// ---- "Study guide" on a test's row ----
+
+const at = new Date('2026-03-02T16:00:00Z')
+const soon = '2026-03-05T14:00:00Z'
+const exam = { id: 'assignment-41', title: 'Unit 4 test', isTest: true, dueAt: soon, status: 'open' }
+
+test('only a test that is still to come gets a study guide', () => {
+  assert.equal(showsStudyGuide(exam, at), true)
+  assert.equal(showsStudyGuide({ ...exam, dueAt: null }, at), true, 'a test with no date yet')
+  assert.equal(showsStudyGuide({ ...exam, isTest: false }, at), false, 'homework')
+  assert.equal(showsStudyGuide({ ...exam, dueAt: '2026-03-01T14:00:00Z' }, at), false, 'a test that has passed')
+  assert.equal(showsStudyGuide({ ...exam, status: 'done' }, at), false, 'a quiz already handed in on Canvas')
+})
+
+test('the study page is one folder over, with the item id made safe for an address', () => {
+  assert.equal(studyGuideHref(exam), '../study/study.html?item=assignment-41')
+  assert.equal(studyGuideHref({ id: 'quiz 7&x=1/é' }), '../study/study.html?item=quiz%207%26x%3D1%2F%C3%A9')
+})
+
+/** Just enough of a page for el() to build one element and let its attributes be read back. */
+function withPage(run) {
+  const before = globalThis.document
+  globalThis.document = {
+    createElement: (tag) => ({
+      tag,
+      attrs: {},
+      children: [],
+      setAttribute(name, value) {
+        this.attrs[name] = String(value)
+      },
+      append(...nodes) {
+        this.children.push(...nodes)
+      },
+    }),
+  }
+  try {
+    return run()
+  } finally {
+    globalThis.document = before
+  }
+}
+
+test('the row button says "Study guide", names its test for a screen reader, and opens in this tab', () => {
+  const link = withPage(() => studyLink(exam, 'here', at))
+  assert.equal(link.tag, 'a')
+  assert.equal(link.textContent, 'Study guide')
+  assert.equal(link.attrs.href, '../study/study.html?item=assignment-41')
+  assert.equal(link.attrs['aria-label'], 'Study guide for Unit 4 test')
+  assert.equal(link.attrs.target, undefined)
+  assert.match(link.className, /\bbtn\b/)
+  assert.doesNotMatch(link.className, /primary/, 'never the main button')
+})
+
+test('from the pop-up it opens a new tab, and a list that does not ask for it gets none', () => {
+  const link = withPage(() => studyLink(exam, 'tab', at))
+  assert.equal(link.attrs.target, '_blank')
+  assert.equal(withPage(() => studyLink(exam, null, at)), null)
+  assert.equal(withPage(() => studyLink({ ...exam, isTest: false }, 'here', at)), null, 'homework rows have no button')
 })

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEMO_CANVAS, DEMO_COURSE_NAMES, demoCourses, demoGrades, demoItems, demoRefresh, disconnectPatch, enterDemo, leaveDemo, startDemo } from '../src/lib/demo.js'
+import { DEMO_CANVAS, DEMO_COURSE_NAMES, demoCourses, demoGrades, demoItems, demoRefresh, demoStudyGuide, demoStudyMaterial, disconnectPatch, enterDemo, leaveDemo, startDemo } from '../src/lib/demo.js'
+import { DEFAULT_MODEL, checkGuide, planSessions } from '../src/lib/study.js'
 import { calculateGrade, finalWith, gpa, letterFor, solveTarget } from '../src/lib/grades.js'
 import { groupOf } from '../src/lib/lock.js'
 import { viewOf } from '../src/lib/store.js'
@@ -23,7 +24,7 @@ test('sample work: unique ids, the shape Canvas work has, and no links to open',
   assert.ok(items.length >= 10 && items.length <= 14)
   assert.equal(new Set(items.map((i) => i.id)).size, items.length)
   for (const item of items) {
-    assert.deepEqual(Object.keys(item).sort(), ['course', 'dueAt', 'id', 'isTest', 'points', 'status', 'title', 'type', 'typeLabel', 'url'])
+    assert.deepEqual(Object.keys(item).sort(), ['course', 'courseId', 'dueAt', 'id', 'isTest', 'plannableId', 'points', 'status', 'title', 'type', 'typeLabel', 'url'])
     assert.equal(item.url, null)
     assert.ok(DEMO_COURSE_NAMES.includes(item.course), item.course)
     assert.ok(!Number.isNaN(Date.parse(item.dueAt)))
@@ -227,4 +228,72 @@ test('disconnecting leaves a focus session on the student’s own task alone, an
 test('leaving is harmless when the sample was never on', () => {
   assert.deepEqual(leaveDemo({}), { remove: [], set: {} })
   assert.deepEqual(leaveDemo(undefined), { remove: [], set: {} })
+})
+
+// ---- study guides -------------------------------------------------------------------
+
+test('every sample test comes with a ready-made guide and the material it was built from', () => {
+  const tests = demoItems(NOW).filter((item) => item.isTest)
+  assert.equal(tests.length, 2)
+  for (const item of tests) {
+    assert.ok(item.courseId < 0, 'a sample class is never mistaken for a real one')
+    const entry = demoStudyGuide(item.id, NOW)
+    const material = demoStudyMaterial(item.id, NOW)
+    assert.deepEqual(Object.keys(entry).sort(), ['guide', 'madeAt', 'model', 'progress', 'sessions', 'skipped', 'sources', 'usedNotes'])
+    assert.deepEqual(entry.sessions, []) // the study page plans them
+    assert.deepEqual(entry.progress, { answers: {}, sessionsDone: {} })
+    assert.equal(entry.model, DEFAULT_MODEL)
+    assert.deepEqual(material.skipped, [])
+    assert.equal(material.sources[0].kind, 'test')
+    assert.equal(material.sources[0].title, item.title)
+    assert.equal(material.sources[0].date, item.dueAt)
+    assert.deepEqual(entry.sources, material.sources.map(({ kind, title }) => ({ kind, title })))
+    for (const source of material.sources) assert.ok(source.text && source.title, source.title)
+
+    const { guide } = entry
+    // The guide passes the same check a guide from Claude has to, untouched.
+    assert.deepEqual(checkGuide(structuredClone(guide)), guide)
+    assert.equal(guide.basis, 'material')
+    assert.equal(guide.topics.length, 4)
+    assert.equal(guide.terms.length, 8)
+    assert.equal(guide.questions.length, 12)
+    assert.deepEqual([...new Set(guide.questions.map((q) => q.kind))].sort(), ['choice', 'recall', 'why', 'worked'])
+    assert.deepEqual([...new Set(guide.questions.map((q) => q.topic))], guide.topics)
+    const titles = new Set(material.sources.map((s) => s.title))
+    for (const q of guide.questions) {
+      assert.ok(q.basedOn === '' || titles.has(q.basedOn), q.basedOn)
+      if (q.kind === 'choice') assert.ok(q.options.length >= 3 && q.options.length <= 4 && q.options.includes(q.answer), q.id)
+      else assert.deepEqual(q.options, [])
+    }
+    // The right answer isn't always the first one.
+    assert.ok(new Set(guide.questions.filter((q) => q.kind === 'choice').map((q) => q.options.indexOf(q.answer))).size > 1)
+    assert.ok(planSessions(guide, item.dueAt, NOW).length >= 1)
+  }
+  // Each call gives its own copy: answering in the sample can't change the ready-made guide.
+  demoStudyGuide(tests[0].id, NOW).guide.questions.length = 0
+  assert.equal(demoStudyGuide(tests[0].id, NOW).guide.questions.length, 12)
+  assert.equal(demoStudyGuide('assignment-demo-2', NOW), null)
+  assert.equal(demoStudyMaterial('assignment-5', NOW), null)
+})
+
+test('the student’s own study guides and key are put aside by the sample and put back exactly', () => {
+  const guides = { 'assignment-5': { guide: { topics: ['Cells'] }, progress: { answers: { q1: { right: 1, wrong: 0 } }, sessionsDone: {} } } }
+  const real = { ...structuredClone(REAL), studyGuides: guides, aiKey: 'not-a-real-key', aiModel: 'claude-sonnet-5-5' }
+  const inSample = started(structuredClone(real))
+  assert.deepEqual(inSample.studyGuides, {}) // theirs can't be seen or changed from the sample
+  assert.deepEqual(inSample.beforeDemo.studyGuides, guides)
+  // Progress on a sample guide, and one "made" in the sample, both go on leaving.
+  const sampleTest = demoItems(NOW).find((item) => item.isTest).id
+  const used = { ...inSample, studyGuides: { [sampleTest]: { ...demoStudyGuide(sampleTest, NOW), progress: { answers: { q1: { right: 1 } }, sessionsDone: { 0: '2026-11-18' } } } } }
+  const left = applyLeave(used)
+  assert.deepEqual(left, real)
+  // With no guides before, none are left behind.
+  assert.deepEqual(applyLeave({ ...started({}), studyGuides: used.studyGuides }), {})
+  // Pressing "Try it" again keeps the copy from before.
+  assert.deepEqual(applyLeave(started(used)), real)
+})
+
+test('disconnecting removes study guides and keeps the student’s key', () => {
+  const raw = { canvas: { baseUrl: 'https://x.example' }, studyGuides: { 'assignment-5': {} }, aiKey: 'not-a-real-key', aiModel: 'claude-haiku-5-5' }
+  assert.deepEqual(applyPatch(raw, disconnectPatch(raw)), { aiKey: 'not-a-real-key', aiModel: 'claude-haiku-5-5' })
 })

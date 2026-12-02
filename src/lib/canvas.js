@@ -5,6 +5,7 @@
 // "while(1);" on cookie-authenticated requests; that prefix is stripped here.
 
 import { normalizeScheme } from './grades.js'
+import { htmlToText, trimSources } from './study.js'
 
 export class CanvasError extends Error {
   /** @param {string} message @param {'login'|'address'|'network'|'server'|'busy'|'unavailable'} kind */
@@ -52,14 +53,34 @@ export function parseCanvasJson(text) {
   return JSON.parse(text.replace(/^while\(1\);/, ''))
 }
 
-/** The URL of the next page from a Link header, if there is one. */
-export function nextPage(linkHeader) {
-  const match = (linkHeader ?? '').split(',').find((part) => /rel="next"/.test(part))
+/** The URL a Link header gives for `rel` ("next", "prev", "last"), if there is one. */
+export function pageLink(linkHeader, rel) {
+  const match = (linkHeader ?? '').split(',').find((part) => part.includes(`rel="${rel}"`))
   return match ? match.match(/<([^>]+)>/)?.[1] ?? null : null
 }
 
+/** The URL of the next page from a Link header, if there is one. */
+export const nextPage = (linkHeader) => pageLink(linkHeader, 'next')
+
 export function isTest(type, title) {
   return type === 'quiz' || TEST_WORDS.test(title ?? '')
+}
+
+const isId = (value) => /^\d+$/.test(String(value ?? ''))
+/** The course number in a Canvas link, like /courses/12/assignments/5. */
+const courseInUrl = (url) => Number(String(url ?? '').match(/\/courses\/(\d+)(?:[/?#]|$)/)?.[1]) || null
+
+/**
+ * The course a piece of work belongs to and its own number in Canvas, for reading what to study.
+ * Work stored before these were kept gets them from its link and its id.
+ */
+export function studyIds(item) {
+  const type = item?.type ?? ''
+  const id = String(item?.id ?? '')
+  return {
+    courseId: item?.courseId ?? courseInUrl(item?.url),
+    plannableId: item?.plannableId ?? (type && id.startsWith(`${type}-`) ? id.slice(type.length + 1) : null),
+  }
 }
 
 /** One planner item -> one piece of work, or null for things that aren't work (announcements, pages). */
@@ -87,6 +108,9 @@ export function normalizeItem(item, baseUrl) {
     // Only ever link back to the Canvas site itself.
     url: url.startsWith(baseUrl + '/') ? url : null,
     status: done ? 'done' : submission.missing ? 'missing' : 'todo',
+    // Where to look in Canvas for what a test covers (see `studyMaterial`).
+    courseId: item.course_id ?? plannable.course_id ?? courseInUrl(item.html_url),
+    plannableId: item.plannable_id ?? null,
   }
 }
 
@@ -146,6 +170,108 @@ export function pickEnrollment(enrollments) {
   )
 }
 
+// ---- what to study for a test -----------------------------------------------------
+//
+// Everything below reads what Canvas already shows the student about a test and the lessons before it.
+// It never reads quiz questions.
+
+// A problem with one part (a hidden Modules tab, a locked page) only leaves that part out.
+// These mean nothing at all can be read, so they are passed on instead.
+const STOPS_EVERYTHING = new Set(['login', 'busy', 'network'])
+const WONT_SHARE = { refused: "Canvas won't share that part of this class." }
+const DAY_MS = 86_400_000
+const MOST_LESSONS = 8
+const MOST_ANNOUNCEMENTS = 5
+
+const source = (kind, title, date, text) => ({ kind, title: String(title ?? '').trim() || 'Untitled', date: date ?? null, text: String(text ?? '').trim() })
+/** Things that have a name but no words to read (a PDF, an assignment with no description), so the guide still knows they exist. */
+const nameList = (title, names) => (names.length ? source('page', title, null, names.map((name) => `- ${name}`).join('\n')) : null)
+
+/** The test's own description, rubric and (for a classic quiz) its length. */
+function testSource(item, assignment, quiz) {
+  const description = htmlToText(assignment?.description ?? '')
+  const quizDescription = htmlToText(quiz?.description ?? '')
+  const rubric = (Array.isArray(assignment?.rubric) ? assignment.rubric : [])
+    .map((row) => [row?.description, htmlToText(row?.long_description ?? '')].filter(Boolean).join(': '))
+    .filter(Boolean)
+  const facts = [
+    quiz?.question_count > 0 ? `${quiz.question_count} questions.` : '',
+    quiz?.time_limit > 0 ? `Time limit: ${quiz.time_limit} minutes.` : '',
+  ].filter(Boolean)
+  const text = [
+    description,
+    // A graded quiz and its assignment usually carry the same description.
+    quizDescription && quizDescription !== description ? quizDescription : '',
+    rubric.length ? `Rubric:\n${rubric.map((line) => `- ${line}`).join('\n')}` : '',
+    facts.join(' '),
+  ].filter(Boolean).join('\n\n')
+  return source('test', item.title, item.dueAt, text)
+}
+
+/** Whether a module entry is graded work that looks like a test. A page called "Test review" is study material, not a test. */
+const isGradedTest = (entry) => entry?.type === 'Quiz' || (['Assignment', 'ExternalTool'].includes(entry?.type) && isTest('', entry.title))
+
+function isTheTest(entry, ids, title) {
+  if (entry?.type === 'Assignment' && ids.assignment) return String(entry.content_id) === ids.assignment
+  if (entry?.type === 'Quiz' && ids.quiz) return String(entry.content_id) === ids.quiz
+  const same = String(entry?.title ?? '').trim().toLowerCase() === String(title ?? '').trim().toLowerCase()
+  return same && ['Assignment', 'Quiz', 'ExternalTool'].includes(entry?.type)
+}
+
+/**
+ * The entries of one module that lead up to the test, nearest first, back to the test before it.
+ * Null when the test isn't in this module.
+ */
+export function unitBefore(entries, ids, title) {
+  if (!Array.isArray(entries)) return null
+  const inOrder = [...entries].sort((a, b) => (a?.position ?? 0) - (b?.position ?? 0))
+  const at = inOrder.findIndex((entry) => isTheTest(entry, ids, title))
+  if (at < 0) return null
+  const before = []
+  for (let i = at - 1; i >= 0 && !isGradedTest(inOrder[i]); i--) before.push(inOrder[i])
+  return before
+}
+
+/**
+ * Homework from the stretch a test covers, newest first: what was due since the test before it,
+ * or in the three weeks before this one when there was no earlier test (or nothing since it).
+ */
+export function pastWork(assignments, item, ids, now) {
+  const end = item.dueAt ? new Date(item.dueAt).getTime() : now.getTime()
+  const due = (a) => new Date(a.due_at).getTime()
+  const earlier = (Array.isArray(assignments) ? assignments : [])
+    .filter((a) => a && a.due_at && due(a) < end)
+    .filter((a) => String(a.id) !== ids.assignment && !(ids.quiz && String(a.quiz_id) === ids.quiz))
+  const looksLikeTest = (a) => isTest(a.quiz_id ? 'quiz' : '', a.name)
+  const lastTest = Math.max(0, ...earlier.filter(looksLikeTest).map(due))
+  const homework = earlier.filter((a) => !looksLikeTest(a)).sort((a, b) => due(b) - due(a))
+  const sinceTest = lastTest ? homework.filter((a) => due(a) > lastTest) : []
+  return (sinceTest.length ? sinceTest : homework.filter((a) => due(a) > end - 21 * DAY_MS)).slice(0, MOST_LESSONS)
+}
+
+// Words that say nothing about the subject of a test.
+const COMMON_WORDS = new Set('the and for with from that this your you are our all one two unit chapter module week lesson section part review practice study guide day'.split(' '))
+const NUMBERED = /\b(unit|chapter|module|week|lesson|section|part)\s*(\d+)\b/gi
+
+/** A pattern for the words in a test's title that name its subject ("Unit 5", "constitution"), or null when there are none. */
+export function subjectPattern(title) {
+  const text = String(title ?? '').toLowerCase()
+  const numbered = [...text.matchAll(NUMBERED)].map((match) => `${match[1]}\\s*${match[2]}`)
+  const words = (text.match(/[a-zÀ-ɏ]{3,}/g) ?? []).filter((word) => !COMMON_WORDS.has(word) && !TEST_WORDS.test(word))
+  const all = [...new Set([...numbered, ...words])]
+  return all.length ? new RegExp(`(?<![a-z0-9])(?:${all.join('|')})(?![a-z0-9])`, 'i') : null
+}
+
+/** The paragraphs of a syllabus that mention the test's subject. A whole syllabus is mostly rules and dates. */
+export function syllabusParts(html, pattern) {
+  return String(html ?? '')
+    .split(/<\/(?:p|li|tr|h[1-6]|div|ul|ol|table)>|<br\s*\/?>\s*<br\s*\/?>/i)
+    .map((part) => htmlToText(part).trim())
+    .filter((part) => part && pattern.test(part))
+    .slice(0, 6)
+    .join('\n\n')
+}
+
 /**
  * @param {string} baseUrl
  * @param {{ fetch?: typeof fetch, token?: string }} [options] A token is only for schools where the browser session can't be used.
@@ -187,7 +313,101 @@ export function canvasClient(baseUrl, { fetch: fetchFn = fetch, token } = {}) {
     } catch {
       throw new CanvasError("That address doesn't look like a Canvas site.", 'address')
     }
-    return { data, next: nextPage(response.headers.get('Link')) }
+    const links = response.headers.get('Link')
+    return { data, next: nextPage(links), prev: pageLink(links, 'prev'), last: pageLink(links, 'last') }
+  }
+
+  /** A page link Canvas sent, if it stays on the same Canvas site; otherwise null. */
+  const sameSite = (url) => (url && url.startsWith(baseUrl + '/') ? url : null)
+
+  /** Every page of a list. Pagination is only followed within the same Canvas site. */
+  async function getAll(path, options, pages = 5) {
+    const rows = []
+    let page = path
+    for (let i = 0; page && i < pages; i++) {
+      const { data, next } = await get(page, options)
+      if (Array.isArray(data)) rows.push(...data)
+      page = sameSite(next)
+    }
+    return rows
+  }
+
+  /**
+   * The newest end of a list Canvas can only give oldest first (assignments sort by due date, with no
+   * newest-first option): the first page, then the last page and the one before it, found from the
+   * rel="last" and rel="prev" links. Three requests at most, however long the list is.
+   */
+  async function getNewest(path, options) {
+    const first = await get(path, options)
+    const rows = Array.isArray(first.data) ? [...first.data] : []
+    const next = sameSite(first.next)
+    if (!next) return rows // it all fitted on one page
+    const last = sameSite(first.last)
+    // Canvas leaves rel="last" out when counting the list would be slow: read on in order as far as the budget goes.
+    if (!last) return [...rows, ...(await getAll(next, options, 2))]
+    const end = await get(last, options)
+    // With two pages in all, the one before the last is the first, which is already here.
+    const before = last === next ? null : sameSite(end.prev)
+    const middle = before ? (await get(before, options)).data : []
+    return [...rows, ...(Array.isArray(middle) ? middle : []), ...(Array.isArray(end.data) ? end.data : [])]
+  }
+
+  /** Run one part of the reading. If Canvas won't share it, note its name in `skipped` and carry on with null. */
+  const softly = (skipped) => async (name, read) => {
+    try {
+      return await read()
+    } catch (error) {
+      if (!(error instanceof CanvasError) || STOPS_EVERYTHING.has(error.kind)) throw error
+      if (!skipped.includes(name)) skipped.push(name)
+      return null
+    }
+  }
+
+  /** The module entries leading up to the test, or null when no module holds it. */
+  async function readUnit(course, ids, title) {
+    const modules = await getAll(`${course}/modules?include[]=items&include[]=content_details&per_page=50`, WONT_SHARE, 3)
+    for (const module of modules) {
+      const before = unitBefore(module?.items, ids, title)
+      if (before) return before
+    }
+    // Canvas leaves `items` out of a module that holds a lot of them. An upcoming test is most likely in the newest ones, so ask those.
+    const bare = modules.filter((module) => !Array.isArray(module?.items) && isId(module?.id)).slice(-3).reverse()
+    for (const module of bare) {
+      const before = unitBefore(await getAll(`${course}/modules/${module.id}/items?include[]=content_details&per_page=100`, WONT_SHARE, 2), ids, title)
+      if (before) return before
+    }
+    return null
+  }
+
+  /** The words of one module entry: a page's body, or the description of an assignment or discussion. */
+  async function readLesson(course, entry) {
+    if (entry.type === 'Page') {
+      const { data } = await get(`${course}/pages/${encodeURIComponent(entry.page_url)}`, WONT_SHARE)
+      return source('page', data?.title ?? entry.title, data?.updated_at, htmlToText(data?.body ?? ''))
+    }
+    if (entry.type === 'Assignment') {
+      const { data } = await get(`${course}/assignments/${entry.content_id}`, WONT_SHARE)
+      return source('assignment', data?.name ?? entry.title, data?.due_at, htmlToText(data?.description ?? ''))
+    }
+    const { data } = await get(`${course}/discussion_topics/${entry.content_id}`, WONT_SHARE)
+    return source('discussion', data?.title ?? entry.title, data?.posted_at, htmlToText(data?.message ?? ''))
+  }
+
+  async function readAnnouncements(courseId, now) {
+    const since = new Date(now.getTime() - 21 * DAY_MS).toISOString()
+    const { data } = await get(`/api/v1/announcements?context_codes[]=course_${courseId}&start_date=${encodeURIComponent(since)}&per_page=10`, WONT_SHARE)
+    return (Array.isArray(data) ? data : [])
+      .filter(Boolean)
+      .sort((a, b) => String(b.posted_at ?? '').localeCompare(String(a.posted_at ?? '')))
+      .slice(0, MOST_ANNOUNCEMENTS)
+      .map((a) => source('announcement', a.title, a.posted_at, htmlToText(a.message ?? '')))
+  }
+
+  async function readSyllabus(course, title) {
+    const pattern = subjectPattern(title)
+    if (!pattern) return null // nothing in the title to look for, so nothing is asked
+    const { data } = await get(`${course}?include[]=syllabus_body`, WONT_SHARE)
+    return source('syllabus', 'Syllabus', null, syllabusParts(data?.syllabus_body, pattern))
   }
 
   return {
@@ -239,14 +459,11 @@ export function canvasClient(baseUrl, { fetch: fetchFn = fetch, token } = {}) {
       if (!/^\d+$/.test(String(courseId))) throw new CanvasError('That course can’t be read from Canvas.', 'server')
       // With a grading period, Canvas only lists the work that falls in it for this student.
       const period = /^\d+$/.test(String(gradingPeriodId ?? '')) ? `&grading_period_id=${gradingPeriodId}&scope_assignments_to_student=true` : ''
-      let page = `/api/v1/courses/${courseId}/assignment_groups?include[]=assignments&include[]=submission&include[]=score_statistics${period}&per_page=100`
-      const raw = []
-      for (let i = 0; page && i < 5; i++) {
-        // A finished or restricted class answers 403 or 404 here.
-        const { data, next } = await get(page, { refused: "Canvas won't share this class's grades." })
-        if (Array.isArray(data)) raw.push(...data)
-        page = next && next.startsWith(baseUrl + '/') ? next : null
-      }
+      // A finished or restricted class answers 403 or 404 here.
+      const raw = await getAll(
+        `/api/v1/courses/${courseId}/assignment_groups?include[]=assignments&include[]=submission&include[]=score_statistics${period}&per_page=100`,
+        { refused: "Canvas won't share this class's grades." },
+      )
       // The course's settings are a nicety: without them, assume points and the usual letters.
       const course = await get(`/api/v1/courses/${courseId}?include[]=grading_scheme`).then((r) => r.data, () => null)
       return {
@@ -258,18 +475,73 @@ export function canvasClient(baseUrl, { fetch: fetchFn = fetch, token } = {}) {
       }
     },
 
+    /**
+     * What Canvas has about a test and the lessons leading up to it, most useful first, for writing a study guide:
+     * the test's own description, the pages and homework before it in its module (or, with no module, the homework
+     * due since the last test), recent announcements, and the parts of the syllabus that mention it.
+     * About a dozen requests. A part Canvas won't share is named in `skipped`; a logged-out or busy Canvas is thrown.
+     * @returns {Promise<{ sources: { kind: string, title: string, date: string|null, text: string }[], skipped: string[] }>}
+     */
+    async studyMaterial(courseId, item, now = new Date()) {
+      if (!isId(courseId)) throw new CanvasError('That course can’t be read from Canvas.', 'server')
+      const course = `/api/v1/courses/${courseId}`
+      const skipped = []
+      const part = softly(skipped)
+      const { plannableId } = studyIds(item)
+      // A quiz is listed under its quiz number, everything else under its assignment number.
+      const ids = { assignment: item.type === 'assignment' && isId(plannableId) ? String(plannableId) : null, quiz: item.type === 'quiz' && isId(plannableId) ? String(plannableId) : null }
+
+      const assignment = ids.assignment ? await part('test', () => get(`${course}/assignments/${ids.assignment}`, WONT_SHARE).then((r) => r.data)) : null
+      if (isId(assignment?.quiz_id)) ids.quiz = String(assignment.quiz_id)
+      // The quiz's description and length only: its questions are never asked for.
+      const quiz = ids.quiz ? await part('test', () => get(`${course}/quizzes/${ids.quiz}`, WONT_SHARE).then((r) => r.data)) : null
+      if (!ids.assignment && isId(quiz?.assignment_id)) ids.assignment = String(quiz.assignment_id)
+
+      const [unit, news, syllabus] = await Promise.all([
+        part('modules', () => readUnit(course, ids, item.title)),
+        part('announcements', () => readAnnouncements(courseId, now)),
+        part('syllabus', () => readSyllabus(course, item.title)),
+      ])
+
+      const entries = unit ?? []
+      const readable = entries
+        .filter((entry) => (entry?.type === 'Page' && entry.page_url) || (['Assignment', 'Discussion'].includes(entry?.type) && isId(entry.content_id)))
+        .slice(0, MOST_LESSONS)
+      const lessons = []
+      // Three at a time, so Canvas isn't asked for everything at once.
+      for (let i = 0; i < readable.length; i += 3) {
+        lessons.push(...(await Promise.all(readable.slice(i, i + 3).map((entry) => part('pages', () => readLesson(course, entry))))))
+      }
+      const read = lessons.filter(Boolean)
+      // Files (PDFs, slides) aren't downloaded: their names alone say what the unit covered.
+      const files = entries.filter((entry) => entry?.type === 'File' && entry.title).map((entry) => entry.title)
+
+      // No module holds the test, or nothing readable comes before it: use the homework from the same stretch instead.
+      // A year-long class has more past work than a few pages hold, and the stretch before the test is at the end of it.
+      const homework = read.length
+        ? []
+        : ((await part('assignments', async () => pastWork(await getNewest(`${course}/assignments?order_by=due_at&bucket=past&per_page=50`, WONT_SHARE), item, ids, now))) ?? []).map((a) =>
+            source('assignment', a.name, a.due_at, htmlToText(a.description ?? '')),
+          )
+
+      const wordless = [...read, ...homework].filter((s) => !s.text).map((s) => s.title)
+      const sources = [
+        testSource(item, assignment, quiz),
+        ...read,
+        nameList('Files in this unit', files),
+        ...homework,
+        nameList('Other work in this unit', wordless),
+        ...(news ?? []),
+        syllabus,
+      ].filter((s) => s && s.text)
+      return { sources: trimSources(sources), skipped }
+    },
+
     /** Work due from two weeks ago (to catch missing work) to four weeks ahead. */
     async items(now = new Date()) {
       const start = new Date(now.getTime() - 14 * 86_400_000).toISOString()
       const end = new Date(now.getTime() + 28 * 86_400_000).toISOString()
-      let page = `/api/v1/planner/items?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}&per_page=100`
-      const raw = []
-      for (let i = 0; page && i < 5; i++) {
-        const { data, next } = await get(page)
-        if (Array.isArray(data)) raw.push(...data)
-        // Follow pagination only within the same Canvas site.
-        page = next && next.startsWith(baseUrl + '/') ? next : null
-      }
+      const raw = await getAll(`/api/v1/planner/items?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}&per_page=100`)
       const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()
       return raw
         .map((item) => normalizeItem(item, baseUrl))

@@ -1,7 +1,7 @@
 // Shared UI builders for the popup, dashboard, and blocked page.
 // All text from Canvas goes in with textContent, never as HTML.
 
-import { ESTIMATE_CHOICES, GROUPS, repeatLabel, byUrgency, estimate, groupOf, isDone, progressPercent, ranked, showsBlocksChip, urgency, whyImportant } from './lock.js'
+import { ESTIMATE_CHOICES, GROUPS, repeatLabel, byUrgency, estimate, groupOf, hasPassed, isDone, progressPercent, ranked, showsBlocksChip, urgency, whyImportant } from './lock.js'
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag)
@@ -109,6 +109,34 @@ function metaNode(item, view, extra = []) {
   return el('span', { class: 'meta-row' }, parts)
 }
 
+/** Whether an item gets the way into a study guide: a test that is still to come and isn't already handed in. */
+export function showsStudyGuide(item, now = new Date()) {
+  return Boolean(item?.isTest && item.status !== 'done' && !hasPassed(item, now))
+}
+
+/** The study page for a test, from any page that sits one folder down in `src/` (dashboard, pop-up). */
+export function studyGuideHref(item) {
+  return `../study/study.html?item=${encodeURIComponent(item.id)}`
+}
+
+export const studyGuideLabel = (item) => `Study guide for ${item.title}`
+
+/**
+ * The "Study guide" button on a test's row. `study` is how the page opens it: 'here' (this tab), 'tab'
+ * (a new one, for the pop-up, which can't hold a page), or nothing for a list that doesn't offer it.
+ * It has no key of its own: the row's `data-key` is how a redraw finds it again.
+ */
+export function studyLink(item, study, now = new Date(), cls = 'btn small study-link') {
+  if (!study || !showsStudyGuide(item, now)) return null
+  return el('a', {
+    class: cls,
+    href: studyGuideHref(item),
+    'aria-label': studyGuideLabel(item),
+    text: 'Study guide',
+    ...(study === 'tab' ? { target: '_blank', rel: 'noopener' } : {}),
+  })
+}
+
 function estimateSelect(item, view, onEstimate) {
   if (!onEstimate) return null
   const current = estimate(item, view.estimates)
@@ -128,7 +156,7 @@ function estimateSelect(item, view, onEstimate) {
  * A list of work grouped by when it's due.
  * @param {object[]} items
  */
-export function workList(items, { view, onToggle, onDelete, onEstimate, limit = Infinity, groups = GROUPS }) {
+export function workList(items, { view, onToggle, onDelete, onEstimate, study = null, limit = Infinity, groups = GROUPS }) {
   const now = new Date()
   const blocking = new Set(view.lock.blocking.map((i) => i.id))
   const frag = document.createDocumentFragment()
@@ -149,6 +177,7 @@ export function workList(items, { view, onToggle, onDelete, onEstimate, limit = 
           { class: [group === 'Overdue' && !done ? 'overdue' : '', done ? 'done' : '', blocking.has(item.id) ? 'counts' : ''].join(' ').trim(), 'data-key': item.id },
           checkbox(item, view, done, onToggle),
           el('span', {}, title, metaNode(item, view)),
+          studyLink(item, study, now),
           el(
             'span',
             { class: 'due-col' },
@@ -228,7 +257,7 @@ function dueWords(item, now) {
  * Open items in one list, most important first, each with the reason it's where it is.
  * @param {object[]} items
  */
-export function rankedList(items, { view, onToggle, onDelete, onEstimate, limit = Infinity, planIds = null }) {
+export function rankedList(items, { view, onToggle, onDelete, onEstimate, study = null, limit = Infinity, planIds = null }) {
   const now = new Date()
   const order = ranked(items, view.manualDone, now)
   const blocking = new Set(view.lock.blocking.map((i) => i.id))
@@ -242,6 +271,7 @@ export function rankedList(items, { view, onToggle, onDelete, onEstimate, limit 
         { class: [why === 'Overdue' ? 'overdue' : '', blocking.has(item.id) ? 'counts' : ''].join(' ').trim(), 'data-key': item.id },
         checkbox(item, view, false, onToggle),
         el('span', {}, titleOf(item, view, blocksChip(item, view, blocking)), metaNode(item, view)),
+        studyLink(item, study, now),
         el(
           'span',
           { class: 'due-col' },
@@ -264,7 +294,7 @@ const URGENCY_WORDS = ['Plenty of time', 'This week', 'Coming up', 'Soon', 'Now'
  * time) to red (due now); the words on the row say the same thing, so colour is never the only cue.
  * @param {object[]} items
  */
-export function todoList(items, { view, onToggle, onDelete, limit = Infinity }) {
+export function todoList(items, { view, onToggle, onDelete, study = null, limit = Infinity }) {
   const now = new Date()
   const order = byUrgency(items, view.manualDone, now)
   const blocking = new Set(view.lock.blocking.map((i) => i.id))
@@ -277,6 +307,7 @@ export function todoList(items, { view, onToggle, onDelete, limit = Infinity }) 
         { 'data-urgency': level, title: URGENCY_WORDS[level], class: blocking.has(item.id) ? 'counts' : null, 'data-key': item.id },
         checkbox(item, view, false, onToggle),
         el('span', {}, titleOf(item, view, blocksChip(item, view, blocking)), metaNode(item, view)),
+        studyLink(item, study, now),
         el(
           'span',
           { class: 'due-col' },
@@ -292,7 +323,8 @@ export function todoList(items, { view, onToggle, onDelete, limit = Infinity }) 
 }
 
 /** Compact list of items completed today (or already submitted in Canvas). */
-export function doneList(items, { view, onToggle, onDelete }) {
+export function doneList(items, { view, onToggle, onDelete, study = null }) {
+  const now = new Date()
   const list = el('ul', { class: 'work' })
   for (const item of items) {
     list.append(
@@ -301,6 +333,7 @@ export function doneList(items, { view, onToggle, onDelete }) {
         { class: 'done', 'data-key': item.id },
         checkbox(item, view, true, onToggle),
         el('span', {}, titleOf(item, view), metaNode(item, view, [item.status === 'done' ? 'Submitted in Canvas' : item.isTest ? 'Studied today' : 'Done outside Canvas'])),
+        studyLink(item, study, now),
         el(
           'span',
           { class: 'due-col' },

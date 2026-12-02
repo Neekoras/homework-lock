@@ -1,0 +1,351 @@
+// The worker's side of study guides, run against a stand-in for Chrome and the fake Canvas from dev/.
+
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { startMockCanvas } from '../dev/mock-canvas.mjs'
+import { canvasClient } from '../src/lib/canvas.js'
+import { demoItems } from '../src/lib/demo.js'
+import { dayKey } from '../src/lib/lock.js'
+import { pruneGuides } from '../src/lib/store.js'
+import { DEFAULT_MODEL } from '../src/lib/study.js'
+
+const DAY = 86_400_000
+const PORT = 19417
+const CANVAS = `http://localhost:${PORT}`
+
+// ---- a stand-in for the parts of Chrome the worker uses --------------------------------
+
+let stored = {}
+const copy = (value) => structuredClone(value)
+const pick = (keys) => {
+  if (keys == null) return copy(stored)
+  const wanted = typeof keys === 'string' ? [keys] : keys
+  return copy(Object.fromEntries(wanted.filter((key) => key in stored).map((key) => [key, stored[key]])))
+}
+const listener = () => ({ addListener() {} })
+let onMessage
+const logged = []
+for (const level of ['log', 'info', 'warn', 'error', 'debug']) console[level] = (...args) => logged.push(args.map(String).join(' '))
+
+globalThis.chrome = {
+  runtime: { onInstalled: listener(), onStartup: listener(), onMessage: { addListener: (fn) => (onMessage = fn) }, getURL: (path) => `chrome-extension://test/${path}`, openOptionsPage() {} },
+  storage: {
+    local: {
+      get: async (keys) => pick(keys),
+      set: async (patch) => void Object.assign(stored, copy(patch)),
+      remove: async (keys) => void [keys].flat().forEach((key) => delete stored[key]),
+      clear: async () => void (stored = {}),
+    },
+    sync: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+    onChanged: listener(),
+  },
+  alarms: { get: async () => null, create() {}, clear: async () => true, clearAll: async () => true, onAlarm: listener() },
+  notifications: { create: async () => {}, clear() {}, getAll: async () => ({}), getPermissionLevel: async () => 'granted', onClicked: listener() },
+  declarativeNetRequest: { getDynamicRules: async () => [], updateDynamicRules: async () => {} },
+  action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
+  tabs: { query: async () => [], update() {}, create() {} },
+  permissions: { getAll: async () => ({ origins: [] }), remove: async () => true },
+}
+
+// The fake Canvas wants its session cookie, as a browser would send it.
+const realFetch = globalThis.fetch
+const withSession = (url, init = {}) => realFetch(url, { ...init, headers: { ...init.headers, Cookie: 'canvas_session=1' } })
+globalThis.fetch = withSession
+
+const mock = await startMockCanvas(PORT)
+after(() => mock.close())
+await import('../src/background.js')
+
+/** Send the worker a message, as a page does. */
+const send = (type, payload = {}) => new Promise((resolve) => onMessage({ type, ...payload }, {}, resolve))
+
+const KEY = 'not-a-real-key-0000'
+const guide = () => ({ basis: 'material', topics: ['Trig'], terms: [], questions: [{ id: 'q1', topic: 'Trig', kind: 'recall', prompt: 'p', options: [], answer: 'a', explanation: 'e', basedOn: '' }] })
+const entryOf = (extra = {}) => ({
+  guide: guide(), sessions: [], madeAt: new Date().toISOString(), model: DEFAULT_MODEL,
+  sources: [{ kind: 'test', title: 'Unit 5 test', text: 'the text is not kept' }], skipped: [], usedNotes: false, progress: { answers: {}, sessionsDone: {} }, ...extra,
+})
+
+/** A student connected to the fake Canvas, with its work fetched. */
+async function connected() {
+  stored = {}
+  await send('connect', { url: CANVAS })
+  assert.equal(stored.lastError, null)
+  return stored.items.find((item) => item.title === 'Unit 5 test')
+}
+
+// ---- reading the fake Canvas ------------------------------------------------------------
+
+test('the fake Canvas answers what a study guide asks: the test, its module, an announcement and the syllabus', async () => {
+  const item = { id: 'assignment-6', type: 'assignment', title: 'Unit 5 test', dueAt: new Date(Date.now() + 4 * DAY).toISOString(), courseId: 11, plannableId: 6 }
+  const { sources, skipped } = await canvasClient(CANVAS, { fetch: withSession }).studyMaterial(11, item)
+  assert.deepEqual(skipped, [])
+  assert.deepEqual(sources.map((s) => [s.kind, s.title]), [
+    ['test', 'Unit 5 test'],
+    ['assignment', 'Problem set 6: Trig identities'],
+    ['page', '5.2 Graphing sine and cosine'],
+    ['page', '5.1 The unit circle'],
+    ['page', 'Files in this unit'],
+    ['announcement', 'Unit 5 test: what to review'],
+    ['syllabus', 'Syllabus'],
+  ])
+  assert.match(sources[0].text, /^Covers sections 5\.1 to 5\.4/)
+  assert.match(sources[3].text, /π\/6: \(√3\/2, 1\/2\)/)
+  assert.equal(sources.at(-1).text, 'Unit 5: Trigonometric functions. The unit circle, graphs of sine and cosine, identities, equations.')
+  // A quiz the fake Canvas knows nothing more about: not an error, just nothing to go on but the news and syllabus.
+  const quiz = { id: 'quiz-2', type: 'quiz', title: 'Quiz 3: Neural network structure', dueAt: item.dueAt, courseId: 11, plannableId: 2 }
+  const thin = await canvasClient(CANVAS, { fetch: withSession }).studyMaterial(11, quiz)
+  assert.deepEqual(thin.skipped, ['test'])
+  // Logged out, it says so.
+  await assert.rejects(canvasClient(CANVAS, { fetch: realFetch }).studyMaterial(11, item), (e) => e.kind === 'login')
+})
+
+// ---- the worker's messages ----------------------------------------------------------------
+
+test('study-get: the test with its ids, no guide yet, the key and the model', async () => {
+  const item = await connected()
+  assert.equal(item.courseId, 11)
+  assert.equal(item.plannableId, 6)
+  assert.deepEqual(await send('study-get', { itemId: item.id }), { item, entry: null, aiKey: '', model: DEFAULT_MODEL, demo: false })
+  assert.deepEqual(await send('study-get', { itemId: 'assignment-nope' }), { item: null, entry: null, aiKey: '', model: DEFAULT_MODEL, demo: false })
+
+  // Work stored before the ids were kept gets them from its link; the student's own tasks can be tests too.
+  const { courseId, plannableId, ...old } = item
+  stored.items = stored.items.map((i) => (i.id === item.id ? old : i))
+  stored.customTasks = [{ id: 'custom-1', title: 'Study for the SAT', type: 'custom', isTest: true, isCustom: true, course: 'Personal', dueAt: null, url: null, status: 'todo' }]
+  assert.deepEqual((await send('study-get', { itemId: item.id })).item, { ...old, courseId: 11, plannableId: '6' })
+  assert.equal((await send('study-get', { itemId: 'custom-1' })).item.courseId, null)
+  // Nothing in Canvas to read about the student's own task, and Canvas isn't asked.
+  assert.deepEqual(await send('study-material', { itemId: 'custom-1' }), { sources: [], skipped: [] })
+})
+
+test('study-material reads Canvas, and reports problems the way course-grades does', async () => {
+  const item = await connected()
+  const { sources, skipped } = await send('study-material', { itemId: item.id })
+  assert.deepEqual(skipped, [])
+  assert.deepEqual(sources.slice(0, 2).map((s) => s.title), ['Unit 5 test', 'Problem set 6: Trig identities'])
+  assert.deepEqual(await send('study-material', { itemId: 'assignment-nope' }), { error: 'That test isn’t on your list any more.', kind: 'gone' })
+  // Logged out of Canvas.
+  globalThis.fetch = realFetch
+  const failed = await send('study-material', { itemId: item.id })
+  globalThis.fetch = withSession
+  assert.equal(failed.kind, 'login')
+  assert.match(failed.error, /logged in/)
+  stored = {}
+  assert.deepEqual(await send('study-material', { itemId: item.id }), { error: 'That test isn’t on your list any more.', kind: 'gone' })
+})
+
+test('every study failure says what kind it is, so the page never tells a student to wait for something waiting won’t fix', async () => {
+  const item = await connected()
+  // Malformed messages.
+  for (const [type, payload] of [
+    ['study-material', {}],
+    ['study-material', { itemId: 6 }],
+    ['study-save', { itemId: item.id, entry: {} }],
+    ['study-save', { itemId: '', entry: entryOf() }],
+    ['study-progress', { itemId: item.id }],
+    ['study-progress', { itemId: item.id, progress: 'half' }],
+    ['study-progress', { progress: { answers: {}, sessionsDone: {} } }],
+    ['study-delete', {}],
+  ]) {
+    const answer = await send(type, payload)
+    assert.equal(answer.kind, 'bad', `${type} ${JSON.stringify(payload)}`)
+    assert.equal(typeof answer.error, 'string')
+  }
+  assert.deepEqual(stored.studyGuides ?? {}, {})
+  // A test that isn't on the list, with no saved guide to fall back on.
+  assert.equal((await send('study-material', { itemId: 'assignment-nope' })).kind, 'gone')
+  // Canvas work on the list but Canvas no longer connected: the student has to connect, not wait.
+  delete stored.canvas
+  assert.deepEqual(await send('study-material', { itemId: item.id }), { error: 'Connect Canvas first.', kind: 'login' })
+  // The student's own task needs no Canvas at all.
+  stored.customTasks = [{ id: 'custom-1', title: 'Study for the SAT', type: 'custom', isTest: true, isCustom: true, course: 'Personal', dueAt: null, url: null, status: 'todo' }]
+  assert.deepEqual(await send('study-material', { itemId: 'custom-1' }), { sources: [], skipped: [] })
+})
+
+test('a test Canvas has stopped listing can still have its guide remade, from the copy saved with the guide', async () => {
+  const item = await connected()
+  await send('study-save', { itemId: item.id, entry: entryOf() })
+  stored.items = stored.items.filter((i) => i.id !== item.id)
+  assert.deepEqual((await send('study-get', { itemId: item.id })).item, item)
+  const { sources, skipped, error } = await send('study-material', { itemId: item.id })
+  assert.equal(error, undefined)
+  assert.deepEqual(skipped, [])
+  assert.deepEqual(sources.slice(0, 2).map((s) => s.title), ['Unit 5 test', 'Problem set 6: Trig identities'])
+  // The remade guide replaces the old one and keeps the copy of the test, so it can be opened and remade again.
+  assert.deepEqual(await send('study-save', { itemId: item.id, entry: entryOf({ usedNotes: true }) }), { ok: true })
+  assert.equal(stored.studyGuides[item.id].usedNotes, true)
+  assert.deepEqual(stored.studyGuides[item.id].item, item)
+  assert.equal((await send('study-material', { itemId: item.id })).error, undefined)
+  // Once the guide is deleted there is nothing left to go on.
+  await send('study-delete', { itemId: item.id })
+  assert.equal((await send('study-material', { itemId: item.id })).kind, 'gone')
+})
+
+test('saving a guide, its progress and "studied today", then deleting it', async () => {
+  const item = await connected()
+  assert.deepEqual(await send('study-save', { itemId: item.id, entry: entryOf() }), { ok: true })
+  const { entry } = await send('study-get', { itemId: item.id })
+  assert.deepEqual(entry.sources, [{ kind: 'test', title: 'Unit 5 test' }]) // what it was built from, never the text
+  assert.deepEqual(entry.item, item)
+  assert.deepEqual(entry.guide, guide())
+
+  const progress = { answers: { q1: { right: 1, wrong: 0, lastDay: dayKey(new Date()), sure: 'knew' } }, sessionsDone: {} }
+  assert.deepEqual(await send('study-progress', { itemId: item.id, progress }), { ok: true })
+  assert.deepEqual(stored.studyGuides[item.id].progress, progress)
+  assert.equal(stored.manualDone?.[item.id], undefined)
+  // Finishing a session ticks the test as studied today, exactly as its box does.
+  const done = { ...progress, sessionsDone: { 0: dayKey(new Date()) } }
+  await send('study-progress', { itemId: item.id, progress: done, studiedToday: true })
+  assert.equal(stored.manualDone[item.id], dayKey(new Date()))
+  const ticked = copy({ manualDone: stored.manualDone, doneAt: stored.doneAt })
+  stored.manualDone = {}
+  stored.doneAt = {}
+  await send('mark-done', { id: item.id, done: true })
+  assert.deepEqual(Object.keys(stored.manualDone), Object.keys(ticked.manualDone))
+  assert.equal(stored.manualDone[item.id], ticked.manualDone[item.id])
+  // Progress for a guide that doesn't exist is not kept.
+  await send('study-progress', { itemId: 'assignment-nope', progress })
+  assert.deepEqual(Object.keys(stored.studyGuides), [item.id])
+  assert.equal((await send('study-save', { itemId: item.id, entry: {} })).ok, undefined)
+
+  // A new guide for the same test replaces the old one, progress and all.
+  await send('study-save', { itemId: item.id, entry: entryOf({ usedNotes: true }) })
+  assert.deepEqual(stored.studyGuides[item.id].progress, { answers: {}, sessionsDone: {} })
+  assert.equal(stored.studyGuides[item.id].usedNotes, true)
+  assert.deepEqual(await send('study-delete', { itemId: item.id }), { ok: true })
+  assert.deepEqual(stored.studyGuides, {})
+})
+
+test('a repeating task of the student’s own is not moved on by studying for it', async () => {
+  await connected()
+  const dueAt = new Date(Date.now() + 2 * DAY).toISOString()
+  stored.customTasks = [{ id: 'custom-9', title: 'Vocab test', type: 'custom', isTest: true, isCustom: true, course: 'Personal', dueAt, repeat: 'weekly', repeatDays: null, url: null, status: 'todo' }]
+  await send('study-save', { itemId: 'custom-9', entry: entryOf() })
+  await send('study-progress', { itemId: 'custom-9', progress: { answers: {}, sessionsDone: {} }, studiedToday: true })
+  assert.equal(stored.customTasks[0].dueAt, dueAt)
+})
+
+test('answers saved at the same moment for two tests both land', async () => {
+  const item = await connected()
+  await send('study-save', { itemId: item.id, entry: entryOf() })
+  await Promise.all([
+    send('study-save', { itemId: 'quiz-2', entry: entryOf() }),
+    send('study-progress', { itemId: item.id, progress: { answers: { q1: { right: 1 } }, sessionsDone: {} } }),
+    send('refresh'),
+  ])
+  assert.deepEqual(Object.keys(stored.studyGuides).sort(), [item.id, 'quiz-2'].sort())
+  assert.deepEqual(stored.studyGuides[item.id].progress.answers, { q1: { right: 1 } })
+})
+
+test('ai-settings keeps the key in this browser only, and never logs it', async () => {
+  await connected()
+  assert.deepEqual(await send('ai-settings', { aiKey: `  ${KEY} `, aiModel: 'claude-sonnet-5-5' }), { ok: true, hasKey: true, model: 'claude-sonnet-5-5' })
+  assert.equal(stored.aiKey, KEY)
+  const got = await send('study-get', { itemId: 'x' })
+  assert.equal(got.aiKey, KEY)
+  assert.equal(got.model, 'claude-sonnet-5-5')
+  // Only one of them given: the other is left alone. A model that isn't on the list is ignored.
+  assert.deepEqual(await send('ai-settings', { aiModel: 'made-up-model' }), { ok: true, hasKey: true, model: 'claude-sonnet-5-5' })
+  assert.deepEqual(await send('ai-settings', { aiModel: 'claude-haiku-5-5' }), { ok: true, hasKey: true, model: 'claude-haiku-5-5' })
+  assert.equal(stored.aiKey, KEY)
+  // The view every page gets never carries the key.
+  assert.ok(!JSON.stringify(await send('get-state')).includes(KEY))
+  // An empty key removes it.
+  assert.deepEqual(await send('ai-settings', { aiKey: '' }), { ok: true, hasKey: false, model: 'claude-haiku-5-5' })
+  assert.ok(!('aiKey' in stored))
+  assert.ok(!logged.some((line) => line.includes(KEY)))
+})
+
+test('disconnect removes the guides and keeps the key; delete all my data removes both', async () => {
+  const item = await connected()
+  await send('ai-settings', { aiKey: KEY, aiModel: 'claude-sonnet-5-5' })
+  await send('study-save', { itemId: item.id, entry: entryOf() })
+  await send('disconnect')
+  assert.ok(!('studyGuides' in stored))
+  assert.equal(stored.aiKey, KEY)
+  assert.equal(stored.aiModel, 'claude-sonnet-5-5')
+
+  await connected()
+  await send('ai-settings', { aiKey: KEY, aiModel: 'claude-sonnet-5-5' })
+  await send('study-save', { itemId: item.id, entry: entryOf() })
+  await send('erase-all')
+  for (const key of ['aiKey', 'aiModel', 'studyGuides']) assert.ok(!(key in stored), key)
+})
+
+test('the sample: ready-made guides, no Canvas and no key needed, and the student’s own guides put back on leaving', async () => {
+  const item = await connected()
+  await send('ai-settings', { aiKey: KEY })
+  await send('study-save', { itemId: item.id, entry: entryOf() })
+  const mine = copy(stored.studyGuides)
+  await send('disconnect') // the sample never replaces a real connection
+  stored.studyGuides = copy(mine)
+
+  await send('start-demo')
+  assert.deepEqual(stored.studyGuides, {})
+  let asked = 0
+  globalThis.fetch = () => (asked++, Promise.reject(new Error('no requests in the sample')))
+  const sampleTest = demoItems(new Date()).find((i) => i.title === 'Unit 5 test')
+  const got = await send('study-get', { itemId: sampleTest.id })
+  assert.equal(got.demo, true)
+  assert.equal(got.item.title, 'Unit 5 test')
+  assert.equal(got.entry.guide.questions.length, 12)
+  assert.deepEqual(got.entry.sessions, [])
+  assert.equal((await send('study-get', { itemId: 'assignment-demo-2' })).entry, null) // homework has no guide
+  const material = await send('study-material', { itemId: sampleTest.id })
+  assert.equal(material.sources[0].kind, 'test')
+  assert.deepEqual(await send('study-material', { itemId: 'assignment-demo-2' }), { error: 'That test isn’t in the sample data.', kind: 'sample' })
+  assert.equal((await send('study-material', { itemId: 'assignment-nope' })).kind, 'sample')
+  // The student's own test has no Canvas course in the sample either: nothing to read, and no error.
+  stored.customTasks = [...(stored.customTasks ?? []), { id: 'custom-7', title: 'Study for the SAT', type: 'custom', isTest: true, isCustom: true, course: 'Personal', dueAt: null, url: null, status: 'todo' }]
+  assert.deepEqual(await send('study-material', { itemId: 'custom-7' }), { sources: [], skipped: [] })
+  stored.customTasks = stored.customTasks.filter((task) => task.id !== 'custom-7')
+  // Progress on the ready-made guide is kept while the sample is on.
+  const progress = { answers: { q1: { right: 1, wrong: 0, lastDay: dayKey(new Date()), sure: 'knew' } }, sessionsDone: { 0: dayKey(new Date()) } }
+  assert.deepEqual(await send('study-progress', { itemId: sampleTest.id, progress, studiedToday: true }), { ok: true })
+  assert.deepEqual((await send('study-get', { itemId: sampleTest.id })).entry.progress, progress)
+  assert.equal(stored.manualDone[sampleTest.id], dayKey(new Date()))
+  await send('refresh')
+  assert.deepEqual(Object.keys(stored.studyGuides), [sampleTest.id])
+  // A key changed while looking at the sample is the student's own, so it is still theirs afterwards.
+  await send('ai-settings', { aiKey: `${KEY}-new`, aiModel: 'claude-haiku-5-5' })
+  assert.equal(asked, 0)
+  globalThis.fetch = withSession
+
+  await send('leave-demo')
+  assert.deepEqual(stored.studyGuides, mine)
+  assert.equal(stored.aiKey, `${KEY}-new`)
+  assert.equal(stored.aiModel, 'claude-haiku-5-5')
+  assert.ok(!stored.manualDone?.[sampleTest.id])
+  assert.ok(!logged.some((line) => line.includes(KEY)))
+})
+
+// ---- tidying up -------------------------------------------------------------------------------
+
+test('guides are dropped two weeks after their test, whether or not Canvas still lists it', () => {
+  const now = new Date(2026, 10, 18, 15, 0)
+  const ago = (days) => new Date(now.getTime() - days * DAY).toISOString()
+  const guides = {
+    upcoming: { madeAt: ago(1) },
+    recent: { madeAt: ago(20), item: { dueAt: ago(13) } },
+    old: { madeAt: ago(30), item: { dueAt: ago(15) } },
+    moved: { madeAt: ago(30), item: { dueAt: ago(20) } }, // the teacher moved the test: the date listed now counts
+    undatedListed: { madeAt: ago(60) },
+    undatedGone: { madeAt: ago(15) },
+    undatedNew: { madeAt: ago(2) },
+  }
+  const items = [{ id: 'upcoming', dueAt: ago(-3) }, { id: 'moved', dueAt: ago(-2) }, { id: 'undatedListed', dueAt: null }]
+  assert.deepEqual(Object.keys(pruneGuides(guides, items, now)), ['upcoming', 'recent', 'moved', 'undatedListed', 'undatedNew'])
+  // Nothing to drop: the very same object comes back, so nothing is written.
+  const fresh = { upcoming: guides.upcoming }
+  assert.equal(pruneGuides(fresh, items, now), fresh)
+  assert.deepEqual(pruneGuides(undefined, items, now), {})
+})
+
+test('a refresh tidies old guides away and leaves the rest', async () => {
+  const item = await connected()
+  await send('study-save', { itemId: item.id, entry: entryOf() })
+  stored.studyGuides['assignment-777'] = { ...entryOf(), item: { id: 'assignment-777', dueAt: new Date(Date.now() - 15 * DAY).toISOString() } }
+  await send('refresh')
+  assert.deepEqual(Object.keys(stored.studyGuides), [item.id])
+})

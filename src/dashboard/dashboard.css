@@ -453,6 +453,29 @@
   gap: 8px;
 }
 
+/* Study guides: the key box with Show beside it, then Save and Remove key. */
+.key-form {
+  display: grid;
+  gap: 12px;
+}
+
+.key-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.key-row input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+/* The status line takes no room until it says something. */
+.key-form [role='status']:empty {
+  display: none;
+}
+
 .presets {
   display: flex;
   flex-wrap: wrap;
@@ -2131,7 +2154,9 @@ details .field {
 
 /* ---- the way in: a button on the Focused today tile, a link on the Focus card ---- */
 
-.fact-focus {
+/* The Next test tile carries "Study guide" the same way. */
+.fact-focus,
+.fact-study {
   container-type: inline-size;
 }
 
@@ -2142,14 +2167,13 @@ details .field {
 
 /* With room to spare the button sits beside the figure instead of under it. */
 @container (min-width: 264px) {
-  .fact-focus dd {
+  :is(.fact-focus, .fact-study) dd {
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 12px;
     align-items: center;
   }
 
-  .fact-focus dd strong,
-  .fact-focus dd span {
+  :is(.fact-focus, .fact-study) dd :is(strong, span) {
     grid-column: 1;
   }
 

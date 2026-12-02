@@ -8,6 +8,7 @@
 
 import { normalizeGroups, normalizeItem, schemeRows } from './canvas.js'
 import { calculateGrade, letterFor, normalizeScheme } from './grades.js'
+import { DEFAULT_MODEL } from './study.js'
 
 /** The pretend school. The address is never opened: sample work carries no links. */
 export const DEMO_CANVAS = { baseUrl: 'https://sample-school.example', name: 'Sam', shortName: 'Sam', avatarUrl: null }
@@ -124,6 +125,7 @@ export function demoCourses(now = new Date()) {
 const planned = (id, type, course, title, due, points, submissions = false) => ({
   plannable_type: type,
   plannable_id: `demo-${id}`,
+  course_id: CLASSES.find((c) => c.name === course).id,
   context_name: course,
   html_url: '', // no link: there is no real page to open
   plannable_date: due,
@@ -159,6 +161,130 @@ export function demoItems(now = new Date()) {
 
 const itemId = (n) => `assignment-demo-${n}`
 
+// ---- study guides for the sample tests ----------------------------------------------
+//
+// In the sample nothing is asked of Canvas or of Claude: each sample test comes with what its class
+// "posted" and a short guide already written from it.
+
+const question = (id, topic, kind, prompt, answer, explanation, basedOn, options = []) => ({ id, topic, kind, prompt, options, answer, explanation, basedOn })
+
+const TRIG = {
+  unitCircle: '5.1 The unit circle',
+  graphs: '5.2 Graphing sine and cosine',
+  identities: 'Problem set 6: Trig identities',
+  test: 'Unit 5 test',
+}
+const FOUNDING = {
+  notes: 'Chapter 7 notes: From the Articles to the Constitution',
+  branches: 'The three branches',
+  discussion: 'Discussion: Federalists and Anti-Federalists',
+}
+
+const STUDY = {
+  // Precalculus, Unit 5 test
+  [itemId(9)]: {
+    sources: (now) => [
+      { kind: 'test', title: TRIG.test, date: at(now, 3, 9, 0), text: 'Covers sections 5.1 to 5.4: the unit circle, graphs of sine and cosine, the basic identities, and solving trig equations.\nPart 1 is without a calculator. Show your work on every problem.' },
+      { kind: 'assignment', title: TRIG.identities, date: at(now, 0), text: 'Simplify each expression using the Pythagorean, quotient and reciprocal identities.\nThen solve each equation for 0 ≤ x < 2π.' },
+      { kind: 'page', title: TRIG.graphs, date: at(now, -6), text: 'For y = a sin(bx) + d: the amplitude is |a|, the period is 2π ÷ |b|, and the midline is y = d.\nA negative a flips the graph over its midline.' },
+      { kind: 'page', title: TRIG.unitCircle, date: at(now, -13), text: 'A point on the unit circle at angle θ is (cos θ, sin θ).\nKnow the points at π/6, π/4 and π/3, and use reference angles and the sign of each quadrant for the rest.' },
+      { kind: 'announcement', title: 'Unit 5 test: what to review', date: at(now, -1, 15, 0), text: 'The test covers everything since the unit 4 test. Redo problem sets 4 to 6 and know the unit circle by heart.' },
+      { kind: 'syllabus', title: 'Syllabus', date: null, text: 'Unit 5: Trigonometric functions. The unit circle, graphs of sine and cosine, identities, equations.' },
+    ],
+    guide: {
+      basis: 'material',
+      topics: ['Unit circle', 'Graphing sine and cosine', 'Trig identities', 'Solving trig equations'],
+      terms: [
+        { term: 'Unit circle', meaning: 'The circle of radius 1 centred on the origin. The point at angle θ is (cos θ, sin θ).' },
+        { term: 'Radian', meaning: 'A way to measure angles: 2π radians is one full turn, so π radians is 180°.' },
+        { term: 'Reference angle', meaning: 'The acute angle between an angle’s terminal side and the x-axis.' },
+        { term: 'Amplitude', meaning: 'Half the distance between a wave’s highest and lowest points: |a| in y = a sin(bx) + d.' },
+        { term: 'Period', meaning: 'The length of one full cycle: 2π ÷ |b| for y = a sin(bx) + d.' },
+        { term: 'Midline', meaning: 'The horizontal line halfway between a wave’s highest and lowest points: y = d.' },
+        { term: 'Pythagorean identity', meaning: 'sin²θ + cos²θ = 1, true for every angle.' },
+        { term: 'Secant', meaning: 'The reciprocal of cosine: sec θ = 1 / cos θ.' },
+      ],
+      questions: [
+        question('q1', 'Unit circle', 'choice', 'What is sin(π/6)?', '1/2', 'At π/6 the point on the unit circle is (√3/2, 1/2), and sine is the y-coordinate.', TRIG.unitCircle, ['1/2', '√2/2', '√3/2', '1']),
+        question('q2', 'Unit circle', 'recall', 'What are the coordinates of the point on the unit circle at π/4?', '(√2/2, √2/2)', 'At π/4 the x- and y-coordinates are equal, and x² + y² = 1 makes each of them √2/2.', TRIG.unitCircle),
+        question('q3', 'Unit circle', 'why', 'Why is cos θ negative in the second quadrant?', 'Cosine is the x-coordinate of the point on the unit circle, and every point in the second quadrant is left of the y-axis.', 'The sign of sine and cosine in each quadrant comes straight from the signs of y and x there.', TRIG.unitCircle),
+        question('q4', 'Graphing sine and cosine', 'choice', 'What is the period of y = sin(2x)?', 'π', 'The period is 2π ÷ |b|. Here b = 2, so the period is 2π ÷ 2 = π.', TRIG.graphs, ['π/2', 'π', '2π', '4π']),
+        question('q5', 'Graphing sine and cosine', 'recall', 'What is the amplitude of y = −3 cos x?', '3', 'Amplitude is |a|, so it is never negative. The minus sign flips the graph over its midline.', TRIG.graphs),
+        question('q6', 'Graphing sine and cosine', 'worked', 'Give the amplitude, period and midline of y = 2 sin(x/2) + 1.', 'Amplitude 2, period 4π, midline y = 1.', 'Amplitude is |a| = 2. Here b = 1/2, so the period is 2π ÷ (1/2) = 4π. The + 1 moves the whole graph up, so the midline is y = 1.', TRIG.graphs),
+        question('q7', 'Trig identities', 'recall', 'State the Pythagorean identity.', 'sin²θ + cos²θ = 1', 'The point (cos θ, sin θ) is on the unit circle, where x² + y² = 1.', TRIG.identities),
+        question('q8', 'Trig identities', 'choice', 'Which expression equals tan θ?', 'sin θ / cos θ', 'Tangent is sine over cosine. cos θ / sin θ is cotangent, 1 / sin θ is cosecant and 1 / cos θ is secant.', TRIG.identities, ['cos θ / sin θ', '1 / sin θ', 'sin θ / cos θ', '1 / cos θ']),
+        question('q9', 'Trig identities', 'worked', 'Simplify (1 − cos²θ) / sin θ.', 'sin θ', 'By the Pythagorean identity, 1 − cos²θ = sin²θ. Then sin²θ ÷ sin θ = sin θ.', TRIG.identities),
+        question('q10', 'Trig identities', 'why', 'Why does 1 + tan²θ = sec²θ follow from sin²θ + cos²θ = 1?', 'Divide every term of sin²θ + cos²θ = 1 by cos²θ. That gives tan²θ + 1 = sec²θ.', 'sin²θ ÷ cos²θ is tan²θ, cos²θ ÷ cos²θ is 1, and 1 ÷ cos²θ is sec²θ.', TRIG.identities),
+        question('q11', 'Solving trig equations', 'worked', 'Solve 2 sin x − 1 = 0 for 0 ≤ x < 2π.', 'x = π/6 and x = 5π/6', 'Add 1 and divide by 2: sin x = 1/2. Sine is 1/2 at π/6, and again in the second quadrant at π − π/6 = 5π/6.', TRIG.identities),
+        question('q12', 'Solving trig equations', 'why', 'Why does cos x = 2 have no solution?', 'Cosine is the x-coordinate of a point on the unit circle, so it is always between −1 and 1.', 'Check the range before solving: sine and cosine never go above 1 or below −1.', ''),
+      ],
+    },
+  },
+  // US History, Quiz: The Constitution
+  'quiz-demo-6': {
+    sources: (now) => [
+      { kind: 'test', title: 'Quiz: The Constitution', date: at(now, 1, 10, 0), text: 'Covers chapter 7: the Articles of Confederation, the Constitutional Convention, the three branches, and ratification.\n20 questions. Time limit: 25 minutes.' },
+      { kind: 'discussion', title: FOUNDING.discussion, date: at(now, -2), text: 'Federalists wanted a stronger national government and argued for the Constitution in the Federalist Papers. Anti-Federalists feared it would threaten liberty and wanted a bill of rights. Which side would you have taken, and why?' },
+      { kind: 'page', title: FOUNDING.branches, date: at(now, -5), text: 'Legislative: Congress makes the laws. Executive: the president carries them out and can veto a bill. Judicial: the courts interpret the laws.\nEach branch can check the other two. Congress can override a veto with two thirds of both houses.' },
+      { kind: 'page', title: FOUNDING.notes, date: at(now, -9), text: 'Under the Articles, Congress could not tax and every change needed all thirteen states. Shays’ Rebellion showed how weak that was.\nPhiladelphia, 1787: the Virginia Plan, the New Jersey Plan, the Great Compromise and the Three-Fifths Compromise.' },
+      { kind: 'announcement', title: 'Constitution quiz: what to expect', date: at(now, -1, 14, 0), text: 'Multiple choice and two short answers. Chapter 7 only. Your notes on the three branches will help the most.' },
+    ],
+    guide: {
+      basis: 'material',
+      topics: ['Articles of Confederation', 'The Constitutional Convention', 'Three branches', 'Ratification'],
+      terms: [
+        { term: 'Articles of Confederation', meaning: 'The first national government of the United States, with a weak Congress and no president or national courts.' },
+        { term: 'Shays’ Rebellion', meaning: 'An uprising of Massachusetts farmers in 1786 and 1787 that showed how weak the national government was.' },
+        { term: 'Great Compromise', meaning: 'The agreement to have a Senate with two seats per state and a House with seats based on population.' },
+        { term: 'Three-Fifths Compromise', meaning: 'The agreement to count three fifths of a state’s enslaved people towards its population for seats in the House and for taxes.' },
+        { term: 'Separation of powers', meaning: 'Dividing government into legislative, executive and judicial branches.' },
+        { term: 'Checks and balances', meaning: 'Each branch’s ways of limiting the other two, such as the veto.' },
+        { term: 'Federalism', meaning: 'Sharing power between the national government and the states.' },
+        { term: 'Bill of Rights', meaning: 'The first ten amendments to the Constitution, ratified in 1791.' },
+      ],
+      questions: [
+        question('q1', 'Articles of Confederation', 'choice', 'Under the Articles of Confederation, which power did Congress lack?', 'The power to tax', 'Congress could only ask the states for money. It could still declare war and make treaties.', FOUNDING.notes, ['The power to declare war', 'The power to tax', 'The power to make treaties']),
+        question('q2', 'Articles of Confederation', 'recall', 'Which uprising of Massachusetts farmers convinced many leaders that the Articles were too weak?', 'Shays’ Rebellion', 'Congress had no money and no army to respond, which alarmed leaders across the states.', FOUNDING.notes),
+        question('q3', 'Articles of Confederation', 'why', 'Why was it so hard to fix the Articles of Confederation?', 'Changing them needed all thirteen states to agree, so one state could block any change.', 'This is why the delegates ended up writing a new constitution instead of amending the Articles.', FOUNDING.notes),
+        question('q4', 'The Constitutional Convention', 'choice', 'Where and when did the Constitutional Convention meet?', 'Philadelphia, 1787', 'Delegates met in Philadelphia in the summer of 1787, first meaning only to revise the Articles.', FOUNDING.notes, ['Boston, 1776', 'Philadelphia, 1787', 'New York, 1789', 'Washington, 1791']),
+        question('q5', 'The Constitutional Convention', 'recall', 'What did the Great Compromise decide?', 'Congress would have two houses: a Senate with two seats for every state, and a House of Representatives with seats based on population.', 'It combined the New Jersey Plan (equal votes for states) with the Virginia Plan (votes by population).', FOUNDING.notes),
+        question('q6', 'The Constitutional Convention', 'why', 'Why did small states oppose the Virginia Plan?', 'It based seats in both houses on population, so the large states would always outvote them.', 'The small states answered with the New Jersey Plan, which gave every state one vote.', FOUNDING.notes),
+        question('q7', 'Three branches', 'choice', 'Which branch decides whether a law is constitutional?', 'Judicial', 'The courts interpret the laws. The Supreme Court claimed this power, called judicial review, in Marbury v. Madison in 1803.', FOUNDING.branches, ['Legislative', 'Executive', 'Judicial']),
+        question('q8', 'Three branches', 'recall', 'How can Congress override a president’s veto?', 'With a two-thirds vote in both the House and the Senate.', 'The veto is a check on Congress, and the override is Congress’s check on the president.', FOUNDING.branches),
+        question('q9', 'Three branches', 'worked', 'A bill passes Congress and the president vetoes it. Walk through how it can still become law.', 'It goes back to Congress, and it becomes law if two thirds of the House and two thirds of the Senate vote to override the veto.', 'Step 1: both houses pass the bill. Step 2: the president vetoes it and sends it back. Step 3: each house votes again, and two thirds of each must agree. If either house falls short, the bill dies.', FOUNDING.branches),
+        question('q10', 'Three branches', 'why', 'Why did the framers split power among three branches?', 'So that no one person or group could hold all the power: each branch can check the other two.', 'They had just fought a war against a king, and did not want power gathered in one place again.', FOUNDING.branches),
+        question('q11', 'Ratification', 'choice', 'Who wrote the Federalist Papers?', 'Hamilton, Madison and Jay', 'Alexander Hamilton, James Madison and John Jay wrote them to persuade New York to ratify the Constitution.', FOUNDING.discussion, ['Jefferson, Adams and Franklin', 'Washington, Henry and Mason', 'Hamilton, Madison and Jay']),
+        question('q12', 'Ratification', 'recall', 'What did Anti-Federalists want added to the Constitution?', 'A bill of rights protecting individual liberties.', 'The promise of one helped win ratification, and the first ten amendments were ratified in 1791.', FOUNDING.discussion),
+      ],
+    },
+  },
+}
+
+/** What "Canvas" has about a sample test, in the shape `canvasClient().studyMaterial()` gives. Null for anything that isn't a sample test. */
+export function demoStudyMaterial(id, now = new Date()) {
+  const sample = STUDY[id]
+  return sample ? { sources: sample.sources(now), skipped: [] } : null
+}
+
+/**
+ * The ready-made guide for a sample test, as a stored study guide. Null for anything that isn't a sample test.
+ * `sessions` is left empty: the study page plans them from the test's date.
+ */
+export function demoStudyGuide(id, now = new Date()) {
+  const sample = STUDY[id]
+  if (!sample) return null
+  return {
+    guide: structuredClone(sample.guide),
+    sessions: [],
+    madeAt: now.toISOString(),
+    model: DEFAULT_MODEL,
+    sources: sample.sources(now).map(({ kind, title }) => ({ kind, title })),
+    skipped: [],
+    usedNotes: false,
+    progress: { answers: {}, sessionsDone: {} },
+  }
+}
+
 // ---- storage: entering, refreshing, leaving ---------------------------------------
 
 /** What a refresh writes while the sample is on: the same work and grades, with dates counted from now. */
@@ -175,6 +301,8 @@ export function enterDemo(now = new Date()) {
     demo: true,
     canvas: DEMO_CANVAS,
     ...demoRefresh(now),
+    // The student's own study guides are in `beforeDemo`; the sample starts with none saved, so theirs can't be changed from here.
+    studyGuides: {},
     // A couple of "New" tags and notifications, so those parts of the page have something in them.
     fresh: { [itemId(12)]: { kind: 'new', at: t }, 'discussion_topic-demo-8': { kind: 'new', at: t } },
     inbox: [
@@ -210,8 +338,8 @@ function settingsAfterDemo(before, during) {
 /**
  * How to leave the sample without any of it following the student into their real account:
  * storage goes back to exactly what it held before the sample (`beforeDemo`), and every other key is removed.
- * Ticks, time guesses, grade targets, focus time, passes, breaks, hidden classes and blocking settings
- * from the sample all go; only a change of theme or colours is kept.
+ * Ticks, time guesses, grade targets, focus time, passes, breaks, hidden classes, blocking settings
+ * and study progress from the sample all go; only a change of theme or colours is kept.
  * Write `set` first, then remove: the `demo` flag goes last, so a leave that is cut short can be done again.
  * @param {Record<string, any>} raw  everything in storage
  * @returns {{ remove: string[], set: Record<string, any> }}
@@ -229,14 +357,15 @@ export function leaveDemo(raw = {}) {
 // ---- disconnecting from Canvas -----------------------------------------------------
 
 // Keys that hold only what came from Canvas, or what was built on top of it.
-const CANVAS_KEYS = ['canvas', 'items', 'courses', 'fetchedAt', 'lastError', 'sent', 'notifUrls', 'known', 'fresh', 'inbox', 'gradeData']
+// Study guides are written from what Canvas shows, so they go too. The student's Anthropic key is their own and stays.
+const CANVAS_KEYS = ['canvas', 'items', 'courses', 'fetchedAt', 'lastError', 'sent', 'notifUrls', 'known', 'fresh', 'inbox', 'gradeData', 'studyGuides']
 
 /** The entries of `map` that belong to the student's own tasks. */
 const ownOnly = (map, ownIds) => Object.fromEntries(Object.entries(map).filter(([id]) => ownIds.has(id)))
 
 /**
  * What "Disconnect" does to storage. Everything that came from Canvas goes: the work, classes, scores and
- * notifications, ticks and time guesses on Canvas work, the names of hidden Canvas classes, and the title
+ * notifications, study guides, ticks and time guesses on Canvas work, the names of hidden Canvas classes, and the title
  * of the assignment a focus session was for. The student's own tasks stay, with their ticks and time guesses;
  * so do focus totals (minutes only), passes and breaks used, the other settings, and the Grades tab choices
  * (`gradePrefs`, kept by class name in case the student reconnects).

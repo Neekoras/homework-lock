@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { chromium } from 'playwright'
 import { ITEMS, item, startMockCanvas } from './mock-canvas.mjs'
+import { demoStudyGuide } from '../src/lib/demo.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const work = path.join(root, '.e2e')
@@ -43,6 +44,64 @@ async function visit(tab) {
       if (attempt >= 3 || !/interrupted by another navigation/.test(String(error.message))) throw error
       await new Promise((r) => setTimeout(r, 500))
     }
+  }
+}
+
+// ---- a stand-in for Claude --------------------------------------------------------------
+// The study page calls api.anthropic.com itself. Nothing here leaves the machine: every request to
+// that address is answered below, and kept so the steps can check what would have been sent.
+const KEY = 'test-key-not-real'
+const RAW_ERROR = 'RAW-ERROR-TEXT-7731' // only ever in an error reply: it must never reach the page
+const GUIDE = demoStudyGuide('assignment-demo-9').guide // a valid 12-question guide on the mock test's own unit
+const claude = { mode: 'guide', calls: [], seen: 0 }
+
+/** A Messages stream as the API sends it (the same events as `sse()` in tests/claude.test.js). */
+function sse(text) {
+  const half = Math.ceil(text.length / 2)
+  const events = [
+    ['message_start', { type: 'message_start', message: { id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } }],
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig' } }],
+    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+    ['content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }],
+    ['ping', { type: 'ping' }],
+    ['content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: text.slice(0, half) } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: text.slice(half) } }],
+    ['content_block_stop', { type: 'content_block_stop', index: 1 }],
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 50 } }],
+    ['message_stop', { type: 'message_stop' }],
+  ]
+  return events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join('')
+}
+
+await context.route('https://api.anthropic.com/**', async (route) => {
+  const request = route.request()
+  claude.seen++
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-expose-headers': '*' }
+  if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+  let body = null
+  try {
+    body = request.postDataJSON()
+  } catch {
+    // not JSON: kept as text only
+  }
+  claude.calls.push({ method: request.method(), url: request.url(), headers: await request.allHeaders().catch(() => request.headers()), raw: request.postData() ?? '', body })
+  if (claude.mode === 'guide') return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: sse(JSON.stringify(GUIDE)) })
+  const type = claude.mode === 401 ? 'authentication_error' : 'overloaded_error'
+  return route.fulfill({ status: claude.mode, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify({ type: 'error', error: { type, message: `${RAW_ERROR} ${type}` } }) })
+})
+
+const pad = (n) => String(n).padStart(2, '0')
+/** Today as the extension writes a day: local time, YYYY-MM-DD. */
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+/** Read something until it is as wanted (answers are saved a moment after the click). */
+async function until(read, ok, what, ms = 5000) {
+  let value
+  for (const end = Date.now() + ms; ; ) {
+    value = await read()
+    if (ok(value)) return value
+    if (Date.now() > end) assert.fail(`${what}: last saw ${JSON.stringify(value)}`)
+    await new Promise((r) => setTimeout(r, 100))
   }
 }
 
@@ -593,8 +652,210 @@ try {
     await row.waitFor({ state: 'detached' })
   })
 
+  // ---- study guides ----
+  const TEST = { id: 'assignment-6', title: 'Unit 5 test' } // the one test the fake Canvas has material for
+  const studyUrl = `${page('study')}?item=${TEST.id}`
+  const posts = () => claude.calls.filter((call) => call.method === 'POST' && new URL(call.url).pathname === '/v1/messages')
+  const guideOf = async (itemId) => (await state()).studyGuides?.[itemId]
+
+  /**
+   * Answer the question on screen, right or wrong, the way a student would: pick an option, or for a
+   * written one "Show answer" then "Got it". Leaves a choice question on its answer (press Next after).
+   */
+  async function answerQuestion(study, guide, how) {
+    const prompt = await study.locator('#prompt').textContent()
+    const q = guide.questions.find((one) => one.prompt === prompt)
+    assert.ok(q, `the question on screen is from the guide: ${prompt}`)
+    if (q.kind === 'choice') {
+      const pick = how === 'wrong' ? q.options.find((option) => option !== q.answer) : q.answer
+      await study.getByRole('group', { name: 'Answers' }).getByRole('button', { name: pick, exact: true }).click()
+      await study.locator('#verdict').getByText(how === 'wrong' ? `Not quite. The answer is: ${q.answer}` : 'Right', { exact: true }).waitFor()
+    } else {
+      await study.getByRole('button', { name: 'Show answer' }).click()
+      assert.equal(await study.locator('.run-answer').textContent(), q.answer)
+      await study.getByRole('button', { name: how === 'wrong' ? 'Missed it' : 'Got it' }).click() // moves on by itself
+    }
+    return q
+  }
+  const nextQuestion = (study) => study.getByRole('button', { name: /^(Next|Finish session)$/ }).click()
+
+  await step('a test gets a study guide made from Canvas and the student’s notes, and a session can be worked through', async () => {
+    const MARKER = 'zebrafinch4417'
+    const today = dayKey()
+    await dash.goto(page('dashboard'))
+    const link = dash.getByRole('link', { name: `Study guide for ${TEST.title}`, exact: true })
+    await link.first().waitFor()
+    assert.equal((await state()).manualDone?.[TEST.id], undefined) // not ticked as studied yet
+    await link.first().click()
+    await dash.waitForURL((url) => String(url) === studyUrl)
+    await dash.getByRole('heading', { name: TEST.title, level: 1 }).waitFor()
+
+    // No key yet: it says so and points at Settings.
+    await dash.getByRole('heading', { name: 'Add a key to make study guides' }).waitFor()
+    assert.equal(await dash.getByRole('button', { name: 'Make study guide' }).count(), 0)
+    await dash.waitForTimeout(800)
+    await dash.screenshot({ path: path.join(shots, '19-study-no-key.png'), fullPage: true })
+    await dash.getByRole('link', { name: 'Add a key in Settings' }).click()
+    await dash.waitForURL(/dashboard\.html#settings$/)
+    const panel = dash.getByRole('region', { name: 'Study guides' })
+    await panel.locator('#ai-key').fill(KEY)
+    await panel.getByRole('button', { name: 'Save', exact: true }).click()
+    await panel.getByText('Key saved on this device.').waitFor()
+    await panel.getByRole('button', { name: 'Remove key' }).waitFor()
+    assert.equal((await state()).aiKey, KEY)
+    const synced = await worker.evaluate(() => chrome.storage.sync.get(null))
+    assert.ok(!JSON.stringify(synced).includes(KEY), 'the key is not in chrome.storage.sync')
+    assert.equal(synced.aiKey, undefined)
+    assert.equal(claude.seen, 0, 'saving a key asks Anthropic nothing')
+
+    // Back on the study page, with notes.
+    await dash.getByRole('tab', { name: 'To do' }).click()
+    await link.first().click()
+    await dash.waitForURL((url) => String(url) === studyUrl)
+    await dash.getByRole('heading', { name: 'Make a study guide' }).waitFor()
+    await dash.getByLabel('Your notes (optional)').fill(`From class on Tuesday. ${MARKER}: cofunction pairs will be on part 2.`)
+    await dash.getByRole('button', { name: 'Make study guide' }).click()
+    await dash.getByRole('heading', { name: 'Session 1 of 3: learn' }).waitFor({ timeout: 30_000 })
+    await dash.getByText(/^Built from \d+ things in Canvas and your notes$/).waitFor()
+    await dash.waitForTimeout(800)
+    await dash.screenshot({ path: path.join(shots, '19-study-guide.png'), fullPage: true })
+
+    // What was sent to Anthropic: the key in its header, and only the test, the unit's material and the notes.
+    assert.equal(posts().length, 1, `one request to Claude, saw ${claude.calls.map((c) => `${c.method} ${c.url}`)}`)
+    const sent = posts()[0]
+    // The vendored SDK (1.4.0) sends an API key as "Authorization: Bearer <key>", not as x-api-key.
+    const auth = Object.entries(sent.headers).filter(([, value]) => value.includes(KEY))
+    assert.equal(auth.length, 1, `the key is in one header only: ${auth.map(([name]) => name)}`)
+    assert.ok(auth[0][0] === 'x-api-key' ? auth[0][1] === KEY : auth[0][0] === 'authorization' && auth[0][1] === `Bearer ${KEY}`, `the key is sent as the API's key header: ${auth[0][0]}`)
+    assert.ok(!sent.url.includes(KEY))
+    assert.equal(sent.body.model, 'claude-opus-5-5')
+    assert.equal(sent.body.stream, true)
+    assert.equal(sent.body.messages.length, 1)
+    const content = sent.body.messages[0].content
+    const user = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('\n')
+    assert.ok(user.includes(TEST.title), 'the test’s title is in the request')
+    assert.ok(user.includes('A negative a flips the graph over its midline'), 'text from a Canvas page in the test’s unit is in the request')
+    assert.ok(user.includes(MARKER), 'the student’s notes are in the request')
+    assert.ok(!sent.raw.includes(KEY), 'the key is not in the body')
+    assert.ok(!/Alex|Rivera/.test(sent.raw), 'the student’s name is not in the body')
+
+    // What was kept.
+    const entry = await guideOf(TEST.id)
+    assert.ok(entry, 'the guide is stored under the test’s id')
+    assert.equal(entry.guide.questions.length, GUIDE.questions.length)
+    assert.equal(entry.sessions.length, 3)
+    assert.equal(entry.sessions[0].day, today)
+    assert.equal(entry.usedNotes, true)
+    assert.equal(entry.model, 'claude-opus-5-5')
+    assert.ok(entry.sources.length >= 3, `sources were ${JSON.stringify(entry.sources)}`)
+    assert.ok(entry.sources.every((source) => !('text' in source)), 'no source text is stored')
+    assert.ok(!JSON.stringify(entry).includes(MARKER), 'the notes themselves are not stored')
+    assert.deepEqual(entry.progress, { answers: {}, sessionsDone: {} })
+
+    // Today's session: the first question wrong, the rest right. The miss comes back later.
+    await dash.getByRole('button', { name: /^Start today.s session$/ }).click()
+    const planned = entry.sessions[0].questionIds
+    const asked = [] // question ids, in the order they came up
+    const mine = {} // what storage should hold: { [id]: { right, wrong } }
+    for (let turn = 0; turn < 30 && !(await dash.getByRole('heading', { name: 'Session done' }).count()); turn++) {
+      const how = turn === 0 ? 'wrong' : 'right'
+      const again = dash.getByText('You missed this one earlier. Try it again.')
+      const wasAgain = (await again.count()) > 0
+      const q = await answerQuestion(dash, entry.guide, how)
+      assert.equal(wasAgain, asked.includes(q.id), `"${q.prompt}" ${asked.includes(q.id) ? 'is' : 'is not'} a second try`)
+      asked.push(q.id)
+      mine[q.id] = { right: (mine[q.id]?.right ?? 0) + (how === 'right' ? 1 : 0), wrong: (mine[q.id]?.wrong ?? 0) + (how === 'wrong' ? 1 : 0) }
+      if (turn === 0) {
+        assert.equal(q.kind, 'choice', 'the first question of this guide is multiple choice')
+        await dash.getByText(`From: ${q.basedOn}`, { exact: true }).waitFor() // every answer says what it was based on
+        await dash.waitForTimeout(800)
+        await dash.screenshot({ path: path.join(shots, '19-study-answered.png'), fullPage: true })
+      }
+      if (turn === 2) {
+        // One multiple-choice wrong, one written "Got it" and one multiple-choice right, as storage has them.
+        const kinds = asked.map((id) => entry.guide.questions.find((one) => one.id === id).kind)
+        assert.deepEqual([kinds[0], kinds.slice(1).includes('choice'), kinds.slice(1).some((kind) => kind !== 'choice')], ['choice', true, true], `kinds were ${kinds}`)
+        const tally = (answers = {}) => Object.fromEntries(Object.entries(answers).map(([id, a]) => [id, { right: a.right, wrong: a.wrong }]))
+        const saved = await until(async () => (await guideOf(TEST.id)).progress.answers, (answers) => Object.keys(answers).length >= 3, 'answers in storage after three questions')
+        assert.deepEqual(tally(saved), mine)
+        for (const a of Object.values(saved)) assert.equal(a.lastDay, today)
+      }
+      if (q.kind === 'choice') await nextQuestion(dash)
+    }
+    await dash.getByRole('heading', { name: 'Session done' }).waitFor()
+    const first = asked[0]
+    assert.equal(asked.filter((id) => id === first).length, 2, `the missed question was asked again: ${asked}`)
+    assert.ok(asked.lastIndexOf(first) >= 3, `and not straight away: ${asked}`)
+    assert.deepEqual([...new Set(asked)].sort(), [...planned].sort(), 'every question planned for today was asked')
+    await dash.getByText(`${planned.length - 1} of ${planned.length} right first time.`).waitFor()
+    await dash.waitForTimeout(800)
+    await dash.screenshot({ path: path.join(shots, '19-study-session-done.png'), fullPage: true })
+
+    // The session is recorded, and the test is ticked as studied today, as its tick box would do.
+    const after = await until(() => state(), (s) => s.studyGuides?.[TEST.id]?.progress?.sessionsDone?.[0] && s.manualDone?.[TEST.id], 'the finished session in storage')
+    const progress = after.studyGuides[TEST.id].progress
+    assert.equal(progress.sessionsDone[0], today)
+    assert.deepEqual({ right: progress.answers[first].right, wrong: progress.answers[first].wrong }, { right: 1, wrong: 1 })
+    assert.equal(Object.keys(progress.answers).length, planned.length)
+    assert.equal(after.manualDone[TEST.id], today)
+    assert.equal(typeof after.doneAt[TEST.id], 'number')
+    assert.equal(posts().length, 1, 'a session asks Claude nothing')
+    await dash.getByRole('button', { name: 'Back to guide' }).click()
+    await dash.getByRole('heading', { name: 'Done for today' }).waitFor()
+    await dash.goto(page('dashboard'))
+    await dash.getByRole('button', { name: /Done today/ }).click()
+    assert.equal(await dash.locator('section.todo-card ul.work').getByLabel(`Studied today: ${TEST.title}`).isChecked(), true)
+    // The guide is left in place: the Disconnect step checks that it goes and the key stays.
+  })
+
+  await step('a rejected key and a busy Claude each end on a screen that says what to do, and the old guide is kept', async () => {
+    await dash.goto(studyUrl)
+    await dash.getByRole('button', { name: 'Remake guide' }).click()
+    await dash.getByRole('group', { name: 'Remake guide' }).getByRole('button', { name: 'Remake', exact: true }).click()
+    await dash.getByRole('heading', { name: 'Make a new study guide' }).waitFor()
+    const before = posts().length
+    const nothingRaw = async () => {
+      const html = await dash.content()
+      for (const raw of [KEY, RAW_ERROR, 'authentication_error', 'overloaded_error']) assert.ok(!html.includes(raw), `"${raw}" is not on the page`)
+    }
+    try {
+      claude.mode = 401
+      await dash.getByRole('button', { name: 'Make study guide' }).click()
+      await dash.getByRole('heading', { name: 'Anthropic didn’t accept your key' }).waitFor({ timeout: 30_000 })
+      assert.match(await dash.getByRole('link', { name: 'Open Settings' }).getAttribute('href'), /dashboard\.html#settings$/)
+      await dash.getByRole('button', { name: 'Try again' }).waitFor()
+      await nothingRaw()
+      assert.equal(posts().length, before + 1, 'a rejected key is not tried twice')
+      await dash.waitForTimeout(800)
+      await dash.screenshot({ path: path.join(shots, '19-study-key-rejected.png'), fullPage: true })
+
+      claude.mode = 529
+      await dash.getByRole('button', { name: 'Try again' }).click()
+      await dash.getByRole('heading', { name: 'Claude is busy right now' }).waitFor({ timeout: 60_000 })
+      await dash.getByRole('button', { name: 'Try again' }).waitFor()
+      assert.equal(await dash.getByRole('link', { name: 'Open Settings' }).count(), 0)
+      await nothingRaw()
+      await dash.waitForTimeout(800)
+      await dash.screenshot({ path: path.join(shots, '19-study-busy.png'), fullPage: true })
+    } finally {
+      claude.mode = 'guide'
+    }
+    // Neither failure touched the guide that was already there.
+    await dash.getByRole('button', { name: 'Go back' }).click()
+    await dash.getByRole('heading', { name: 'Done for today' }).waitFor()
+    const entry = await guideOf(TEST.id)
+    assert.equal(entry.progress.sessionsDone[0], dayKey())
+    assert.equal(entry.guide.questions.length, GUIDE.questions.length)
+  })
+
   await step('turning blocking off unblocks; disconnecting clears the data', async () => {
-    await dash.reload()
+    await dash.goto(page('dashboard')) // the steps before may have left this tab on the study page
+    // Disconnecting must take the study guides with it and leave the student's own key. If the steps
+    // above did not get that far, put one of each there so this is still checked.
+    const had = await state()
+    if (!had.studyGuides?.[TEST.id]) await worker.evaluate(([id, guide]) => chrome.storage.local.set({ studyGuides: { [id]: { guide, sessions: [], sources: [], skipped: [], usedNotes: false, progress: { answers: {}, sessionsDone: {} } } } }), [TEST.id, GUIDE])
+    if (had.aiKey !== KEY) await worker.evaluate((aiKey) => chrome.storage.local.set({ aiKey }), KEY)
+    assert.ok((await guideOf(TEST.id))?.guide, 'a study guide is stored before disconnecting')
     await dash.getByRole('tab', { name: 'Settings' }).click()
     await dash.getByLabel('Block while work is due').uncheck()
     await dash.getByText('Saved').waitFor()
@@ -608,6 +869,8 @@ try {
     const s = await state()
     assert.equal(s.canvas, undefined)
     assert.equal(s.items, undefined)
+    assert.deepEqual(Object.keys(s.studyGuides ?? {}), [], 'study guides go with the Canvas data')
+    assert.equal(s.aiKey, KEY, 'the Anthropic key is the student’s own and stays')
   })
 
   await step('sample data can be tried without Canvas, blocks nothing, and leaves nothing behind', async () => {
@@ -629,6 +892,23 @@ try {
     await dash.waitForTimeout(800)
     await dash.screenshot({ path: path.join(shots, '17-sample-grades.png'), fullPage: true })
     await dash.getByRole('tab', { name: 'To do' }).click()
+    // A sample test comes with a guide already written: no key is asked for and Claude is never called.
+    const SAMPLE = 'assignment-demo-9'
+    const seen = claude.seen
+    await dash.getByRole('link', { name: 'Study guide for Unit 5 test', exact: true }).first().click()
+    await dash.waitForURL((url) => String(url) === `${page('study')}?item=${SAMPLE}`)
+    await dash.getByText('Sample guide', { exact: true }).waitFor()
+    await dash.getByRole('heading', { name: /^Session 1 of \d: learn$/ }).waitFor()
+    assert.equal(await dash.getByRole('button', { name: /Remake guide|Delete guide|Make study guide/ }).count(), 0) // a sample guide isn't the student's to remake
+    await dash.getByRole('button', { name: /^Start today.s session$/ }).click()
+    const sampleGuide = demoStudyGuide(SAMPLE).guide
+    const answered = await answerQuestion(dash, sampleGuide, 'right')
+    await dash.waitForTimeout(800)
+    await dash.screenshot({ path: path.join(shots, '20-sample-study.png'), fullPage: true })
+    await until(async () => (await guideOf(SAMPLE))?.progress?.answers?.[answered.id]?.right, (right) => right === 1, 'the sample answer in storage')
+    assert.equal(claude.seen, seen, 'the sample asks Anthropic nothing')
+    await dash.goto(page('dashboard'))
+    await dash.getByRole('heading', { name: 'Hello, Sam' }).waitFor()
     await dash.getByRole('checkbox').first().check()
     await dash.waitForTimeout(1200)
     await dash.screenshot({ path: path.join(shots, '17-sample-data.png'), fullPage: true })
@@ -638,9 +918,19 @@ try {
     let s = await state()
     for (const key of ['demo', 'canvas', 'items', 'courses', 'gradeData', 'inbox']) assert.equal(s[key], undefined, `${key} is gone`)
     assert.deepEqual(Object.keys(s.manualDone ?? {}), [])
+    assert.deepEqual(Object.keys(s.studyGuides ?? {}), [], 'nothing of the sample guide is left')
+    assert.equal(s.aiKey, KEY, 'the student’s own key is still there after the sample')
     // "Delete all my data" empties storage altogether.
     await dash.getByRole('button', { name: 'Try it with sample data' }).click()
+    await dash.getByRole('heading', { name: 'Hello, Sam' }).waitFor()
+    // Give it a key, a picked model and a guide with progress to delete.
+    await dash.evaluate((itemId) => chrome.runtime.sendMessage({ type: 'study-progress', itemId, progress: { answers: { q1: { right: 1, wrong: 0, lastDay: '2000-01-01', sure: null } }, sessionsDone: {} }, studiedToday: false }), SAMPLE)
     await dash.getByRole('tab', { name: 'Settings' }).click()
+    await dash.getByRole('region', { name: 'Study guides' }).getByLabel('Model').selectOption('claude-sonnet-5-5')
+    s = await until(() => state(), (now) => now.aiModel === 'claude-sonnet-5-5', 'the picked model in storage')
+    assert.equal(s.aiKey, KEY)
+    assert.equal(s.aiModel, 'claude-sonnet-5-5')
+    assert.ok(s.studyGuides?.[SAMPLE], 'a guide is stored before deleting everything')
     await dash.waitForTimeout(600)
     await dash.screenshot({ path: path.join(shots, '17-sample-settings.png'), fullPage: true })
     await dash.getByRole('button', { name: 'Delete all my data' }).click()
@@ -649,6 +939,10 @@ try {
     // Only blank housekeeping may be left: nothing of the student's.
     const left = Object.keys(s).filter((key) => !['settings', 'syncedAt', 'fetchedAt', 'wasLocked'].includes(key) && JSON.stringify(s[key]) !== '{}' && JSON.stringify(s[key]) !== '[]' && s[key] != null)
     assert.deepEqual(left, [])
+    for (const key of ['aiKey', 'aiModel']) assert.equal(s[key], undefined, `${key} is gone`)
+    assert.deepEqual(Object.keys(s.studyGuides ?? {}), [])
+    assert.ok(!JSON.stringify(s).includes(KEY), 'the key is nowhere in storage')
+    assert.ok(!JSON.stringify(await worker.evaluate(() => chrome.storage.sync.get(null))).includes(KEY), 'nor in synced storage')
   })
 } finally {
   console.log(results.join('\n'))

@@ -1,6 +1,6 @@
 // The service worker: keeps the list of work fresh, turns blocking on and off, and sends reminders.
 
-import { CanvasError, canvasClient, normalizeBaseUrl } from './lib/canvas.js'
+import { CanvasError, canvasClient, normalizeBaseUrl, studyIds } from './lib/canvas.js'
 import {
   blockRules,
   dayKey,
@@ -22,8 +22,9 @@ import {
   hasWaited,
   withDefaults, blockedPageUrl } from './lib/lock.js'
 import { addToInbox, dueReminders, freshNotices, pruneSent, openSummary } from './lib/notify.js'
-import { readAll, siteOrigins, viewOf, write } from './lib/store.js'
-import { demoGrades, demoRefresh, disconnectPatch, leaveDemo, startDemo } from './lib/demo.js'
+import { pruneGuides, readAll, siteOrigins, viewOf, write } from './lib/store.js'
+import { demoGrades, demoRefresh, demoStudyGuide, demoStudyMaterial, disconnectPatch, leaveDemo, startDemo } from './lib/demo.js'
+import { DEFAULT_MODEL, MODELS } from './lib/study.js'
 
 const REFRESH_MINUTES = 15
 const BLOCKED_PAGE = 'src/blocked/blocked.html'
@@ -180,12 +181,56 @@ async function refresh() {
     // Nothing is written, and nobody is told, if the student disconnected or deleted their data while Canvas was answering.
     const saved = await save({ items, courses, known, fresh, notifUrls, inbox: addToInbox(state.inbox, notices, now), fetchedAt: Date.now(), lastError: null })
     if (saved) for (const notice of notices) notify(notice.key, notice.title, notice.message)
+    if (saved) await dropOldGuides(save, [...items, ...state.customTasks], now)
   } catch (error) {
     const known = error instanceof CanvasError
     await save({ lastError: { message: known ? error.message : 'Something went wrong reading Canvas.', kind: known ? error.kind : 'server' } })
   }
   return apply()
 }
+
+// ---- study guides -------------------------------------------------------------------
+//
+// The study page writes guides and progress here; the worker itself never talks to Anthropic.
+// Every change reads the stored guides and writes them back, so changes run one at a time:
+// two at once (an answer saved while a refresh tidies up) would each write over the other.
+let studyQueue = Promise.resolve()
+
+/**
+ * Change the stored guides with `change(guides) -> guides`. Returning the same object means "nothing to write".
+ * `save` is a `guardedWriter()` taken when the request arrived, so a guide can't land after a disconnect or delete.
+ */
+function changeGuides(save, change) {
+  const run = async () => {
+    const { studyGuides = {} } = await chrome.storage.local.get('studyGuides')
+    const next = change(studyGuides)
+    return next === studyGuides ? true : save({ studyGuides: next })
+  }
+  studyQueue = studyQueue.then(run, run)
+  return studyQueue
+}
+
+/** Forget guides for tests that were more than two weeks ago. Read afresh, so nothing saved while Canvas was answering is lost. */
+const dropOldGuides = (save, items, now) => changeGuides(save, (guides) => pruneGuides(guides, items, now))
+
+/** The stored piece of work with this id (Canvas work or one of the student's own tasks), with the ids needed to read Canvas about it. */
+function findItem(state, id) {
+  const item = [...state.items, ...state.customTasks].find((i) => i.id === id)
+  return item ? { ...item, ...studyIds(item) } : null
+}
+
+/**
+ * Mark a test as studied today, exactly as ticking its box does. Once a day is enough, and a repeating task
+ * is left alone: ticking one of those moves it on to its next date, which a second call would do again.
+ */
+async function markStudied(id) {
+  const state = await readAll()
+  const item = [...state.items, ...state.customTasks].find((i) => i.id === id)
+  if (!item || item.repeat || state.manualDone[id] === dayKey(new Date())) return
+  await handlers['mark-done']({ id, done: true })
+}
+
+const modelOf = (aiModel) => (MODELS.some((model) => model.id === aiModel) ? aiModel : DEFAULT_MODEL)
 
 // Updates run one at a time: two at once could both try to add the same block rule and fail.
 let queue = Promise.resolve()
@@ -570,6 +615,117 @@ const handlers = {
     const data = { ...(await canvasClient(canvas.baseUrl, { token: canvas.token }).grades(id, { gradingPeriodId })), at: Date.now() }
     await save({ gradeData: { ...gradeData, [id]: data } })
     return { grades: data }
+  },
+
+  // ---- study guides ----
+  //
+  // A study message that fails answers `{ error, kind }`. The page shows its own words for each kind
+  // (the `error` text is only for reading logs), so every failure has one:
+  //   'gone'    the test is no longer on the student's list and no saved guide holds a copy of it;
+  //             waiting won't bring it back (study-material)
+  //   'sample'  the sample is on and this piece of work has no sample guide (study-material)
+  //   'bad'     the message itself was malformed: no id, no guide, no progress (study-material,
+  //             study-save, study-progress, study-delete)
+  //   'login'   Canvas isn't connected, or the student is logged out of it (study-material)
+  //   'busy'    Canvas is throttling; trying again in a minute helps (study-material)
+  //   'network' Canvas couldn't be reached (study-material)
+  //   'address', 'server'  Canvas answered with something that isn't Canvas, or with an error of
+  //             its own (study-material; rare, and passed on from CanvasError as they are)
+  // study-get never fails: a test that isn't there comes back as `item: null`. An error thrown by
+  // anything other than Canvas has no kind.
+
+  /** Everything the study page needs to open a test: the test, its saved guide if there is one, and the student's key and model. */
+  async 'study-get'({ itemId }) {
+    const state = await readAll()
+    const saved = state.studyGuides?.[itemId] ?? null
+    // In the sample each test comes with a guide already written, so no key is needed and Claude is never asked.
+    const entry = saved ?? (state.demo ? demoStudyGuide(itemId, new Date()) : null)
+    // A test Canvas no longer lists can still be opened from the copy saved with its guide.
+    const item = findItem(state, itemId) ?? saved?.item ?? null
+    return { item, entry, aiKey: state.aiKey ?? '', model: modelOf(state.aiModel), demo: Boolean(state.demo) }
+  },
+
+  /** What Canvas has about a test and the lessons before it, for writing its guide. Read fresh each time and not kept. */
+  async 'study-material'({ itemId }) {
+    if (typeof itemId !== 'string' || !itemId) return { error: 'That test couldn’t be read.', kind: 'bad' }
+    const state = await readAll()
+    const nothing = { sources: [], skipped: [] }
+    if (state.demo) {
+      // The student's own tasks stay on the list in the sample, and Canvas has nothing about them there either.
+      if (state.customTasks.some((task) => task.id === itemId)) return nothing
+      return demoStudyMaterial(itemId, new Date()) ?? { error: 'That test isn’t in the sample data.', kind: 'sample' }
+    }
+    // A test Canvas has stopped listing can still have its guide remade, from the copy saved with the guide.
+    const item = findItem(state, itemId) ?? state.studyGuides?.[itemId]?.item ?? null
+    if (!item) return { error: 'That test isn’t on your list any more.', kind: 'gone' }
+    // The student's own task, or an event with no class: Canvas has nothing to read about it.
+    if (!/^\d+$/.test(String(item.courseId ?? ''))) return nothing
+    if (!state.canvas) return { error: 'Connect Canvas first.', kind: 'login' }
+    return canvasClient(state.canvas.baseUrl, { token: state.canvas.token }).studyMaterial(item.courseId, item)
+  },
+
+  /** Keep a guide the study page has just made. It replaces any older guide for the same test, progress and all. */
+  async 'study-save'({ itemId, entry }) {
+    const save = guardedWriter()
+    if (typeof itemId !== 'string' || !itemId || !entry?.guide) return { error: 'That study guide couldn’t be saved.', kind: 'bad' }
+    const listed = findItem(await readAll(), itemId)
+    const kept = (item) => ({
+      ...entry,
+      // Only what each source was is kept ("Built from"), never its text.
+      sources: (Array.isArray(entry.sources) ? entry.sources : []).map(({ kind, title }) => ({ kind, title })),
+      // A copy of the test, so the guide can be opened and later tidied away once Canvas stops listing it.
+      ...(item ? { item } : {}),
+    })
+    // A guide remade after Canvas stopped listing the test keeps the copy the old guide had.
+    return { ok: await changeGuides(save, (guides) => ({ ...guides, [itemId]: kept(listed ?? guides[itemId]?.item ?? null) })) }
+  },
+
+  /** Keep how the student is doing on a guide. Finishing a session also ticks the test as studied today. */
+  async 'study-progress'({ itemId, progress, studiedToday }) {
+    const save = guardedWriter()
+    if (typeof itemId !== 'string' || !itemId || !progress || typeof progress !== 'object') return { error: 'That progress couldn’t be saved.', kind: 'bad' }
+    // In the sample a ready-made guide is only stored once there is progress to keep with it.
+    const { demo } = await chrome.storage.local.get('demo')
+    const fallback = demo ? demoStudyGuide(itemId, new Date()) : null
+    const ok = await changeGuides(save, (guides) => {
+      const entry = guides[itemId] ?? fallback
+      return entry ? { ...guides, [itemId]: { ...entry, progress } } : guides
+    })
+    if (studiedToday && ok) await markStudied(itemId)
+    return { ok }
+  },
+
+  async 'study-delete'({ itemId }) {
+    const save = guardedWriter()
+    if (typeof itemId !== 'string' || !itemId) return { error: 'That study guide couldn’t be deleted.', kind: 'bad' }
+    const ok = await changeGuides(save, (guides) => {
+      if (!(itemId in guides)) return guides
+      const { [itemId]: gone, ...rest } = guides
+      return rest
+    })
+    return { ok }
+  },
+
+  /** The student's Anthropic key and which model writes guides. Kept in this browser only; an empty key removes it. */
+  async 'ai-settings'({ aiKey, aiModel }) {
+    const save = guardedWriter() // a key saved while everything is being deleted must not outlive the delete
+    const set = {}
+    const remove = []
+    if (typeof aiKey === 'string') {
+      if (aiKey.trim()) set.aiKey = aiKey.trim()
+      else remove.push('aiKey')
+    }
+    if (MODELS.some((model) => model.id === aiModel)) set.aiModel = aiModel
+    const { demo, beforeDemo } = await chrome.storage.local.get(['demo', 'beforeDemo'])
+    // The key is the student's own, not part of the sample: it is also changed in the copy that leaving the sample puts back.
+    if (demo && beforeDemo) {
+      set.beforeDemo = { ...beforeDemo, ...set }
+      for (const key of remove) delete set.beforeDemo[key]
+    }
+    const ok = Object.keys(set).length ? await save(set) : true
+    if (ok && remove.length) await chrome.storage.local.remove(remove)
+    const now = await chrome.storage.local.get(['aiKey', 'aiModel'])
+    return { ok, hasKey: Boolean(now.aiKey), model: modelOf(now.aiModel) }
   },
 
   /** Levels, credits, what-ifs and targets the student set on the Grades tab. */
