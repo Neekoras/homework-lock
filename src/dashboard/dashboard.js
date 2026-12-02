@@ -25,6 +25,7 @@ import { gradeText } from '../lib/grades.js'
 import { confetti } from '../lib/confetti.js'
 import { gradesView } from './grades.js'
 import { createFocusMode } from './focus-mode.js'
+import { createInbox } from '../lib/inbox.js'
 import { canvasOrigin, siteOrigins } from '../lib/store.js'
 import { DEFAULT_MODEL, MODELS } from '../lib/study.js'
 
@@ -32,8 +33,6 @@ const app = document.getElementById('app')
 let savedFlash = null
 let showAddTask = false
 let taskOpener = 'topbar' // which "+ New task" button opened the dialog, so focus can go back to it
-let showInbox = false
-let inboxOpening = false // the panel grows out of the bell once, not on every redraw
 let animateNext = true // play the entrance once, on the first draw after the page loads
 let fadeNext = false // a change of tab: the new tab's content fades in, quickly, and nothing else replays
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
@@ -495,161 +494,26 @@ const ICONS = {
   summary: () => icon(svg('path', { d: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01' })),
 }
 
-async function closeInbox() {
-  if (!showInbox) return
-  showInbox = false
-  const panel = app.querySelector('.inbox')
-  const wasInside = Boolean(panel?.parentElement?.contains(document.activeElement))
-  if (panel && !calm.matches) await panel.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-4px) scale(0.98)' }], { duration: 120, easing: EXIT, fill: 'forwards' }).finished
-  await render({ forceRenderOnly: true })
-  // The panel is gone; if focus went with it, hand it to the new bell rather than the top of the page.
-  if (wasInside && document.activeElement === document.body) app.querySelector('.inbox-bell')?.focus()
-}
-document.addEventListener('pointerdown', (e) => {
-  if (showInbox && !e.target.closest?.('.inbox-wrap')) closeInbox()
+// The bell and its Notification Center (src/lib/inbox.js), shared with the toolbar pop-up.
+const inbox = createInbox({
+  root: app,
+  send,
+  rerender: (next) => render({ ...next, forceRender: true }),
+  redraw: () => render({ forceRenderOnly: true }),
+  onSettings: () => {
+    fadeNext = tab !== 'settings'
+    tab = 'settings'
+    history.replaceState(null, '', '#settings')
+    render({ forceRenderOnly: true })
+  },
+  onSeeList: () => {
+    fadeNext = tab !== 'overview'
+    tab = 'overview'
+    history.replaceState(null, '', '#')
+    render({ forceRenderOnly: true })
+  },
 })
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !showInbox || document.querySelector('dialog[open]')) return
-  closeInbox()
-})
-
-/** The bell in the top bar, and the Notification Center that drops out of it. */
-function inboxButton(view) {
-  const notices = view.inbox ?? []
-  const rerender = (next) => render({ ...next, forceRender: true })
-  const bell = el(
-    'button',
-    {
-      class: 'btn inbox-bell',
-      type: 'button',
-      'aria-label': notices.length ? `Notifications, ${notices.length} waiting` : 'Notifications',
-      'aria-expanded': String(showInbox),
-      'aria-haspopup': 'dialog',
-      onclick: () => {
-        if (showInbox) return void closeInbox()
-        showInbox = true
-        inboxOpening = true
-        rerender(view).then(() => app.querySelector('.inbox')?.focus())
-      },
-    },
-    ICONS.bell(),
-    notices.length ? el('span', { class: 'inbox-dot', text: String(notices.length) }) : null,
-  )
-  if (!showInbox) return el('div', { class: 'inbox-wrap' }, bell)
-
-  // A card fades and slides out to the right. Only transform and opacity move, so nothing is laid out again.
-  const leave = (card, delay = 0) => {
-    if (calm.matches) return Promise.resolve()
-    return card.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(28px)' }], { duration: 150, delay, easing: EXIT, fill: 'forwards' }).finished
-  }
-  // Then it is taken out, and the cards that are left glide from where they were to where they are now.
-  const CARDS = '.notice-card[data-key]'
-  const leaveThen = async (card, change) => {
-    await leave(card)
-    const before = positions(app, CARDS)
-    await rerender(await change())
-    flip(app, CARDS, before)
-  }
-
-  const card = (notice) => {
-    const node = el(
-      'li',
-      { class: `notice-card${notice.late ? ' is-late' : ''}`, 'data-key': notice.id },
-      el('span', { class: 'notice-icon' }, (notice.kind === 'summary' ? ICONS.summary : notice.isTest ? ICONS.test : ICONS.work)()),
-      el('div', { class: 'notice-text' }, el('strong', { text: notice.title, title: notice.title }), el('span', { text: notice.detail, title: notice.detail })),
-      notice.url
-        ? el('a', { class: 'notice-action', href: notice.url, target: '_blank', rel: 'noreferrer', text: 'Open in Canvas' })
-        : notice.canTick
-          ? el('button', {
-              class: 'notice-action',
-              type: 'button',
-              text: 'Mark done',
-              onclick: () => leaveThen(node, () => send('mark-done', { id: notice.itemId, done: true })),
-            })
-          : el('button', {
-              class: 'notice-action',
-              type: 'button',
-              text: 'See list',
-              onclick: () => {
-                showInbox = false
-                fadeNext = tab !== 'overview'
-                tab = 'overview'
-                history.replaceState(null, '', '#')
-                rerender(view)
-              },
-            }),
-      el(
-        'button',
-        {
-          class: 'notice-dismiss',
-          type: 'button',
-          'aria-label': `Dismiss: ${notice.title}`,
-          onclick: () => leaveThen(node, () => send('dismiss-notice', { id: notice.id })),
-        },
-        ICONS.close(),
-      ),
-    )
-    return node
-  }
-
-  const list = el(
-    'ul',
-    { class: 'notice-list' },
-    notices.map((notice, i) => {
-      const node = card(notice)
-      node.style.setProperty('--i', Math.min(i, 6))
-      return node
-    }),
-  )
-  const panel = el(
-    'section',
-    { class: `inbox${inboxOpening ? ' opening' : ''}`, role: 'dialog', 'aria-label': 'Notification Center', tabindex: '-1' },
-    el(
-      'div',
-      { class: 'inbox-head' },
-      el('h2', { text: 'Notification Center' }),
-      el('span', { class: 'inbox-count', text: String(notices.length), 'aria-hidden': 'true' }),
-      el(
-        'button',
-        {
-          class: 'inbox-tool',
-          type: 'button',
-          'aria-label': 'Notification settings',
-          title: 'Notification settings',
-          onclick: () => {
-            showInbox = false
-            fadeNext = tab !== 'settings'
-            tab = 'settings'
-            history.replaceState(null, '', '#settings')
-            rerender(view)
-          },
-        },
-        ICONS.gear(),
-      ),
-      el('button', { class: 'inbox-tool', type: 'button', 'aria-label': 'Close notifications', title: 'Close', onclick: closeInbox }, ICONS.close()),
-    ),
-    notices.length
-      ? list
-      : el('p', { class: 'inbox-empty' }, el('strong', { text: 'You’re all caught up' }), 'Reminders about your work will show up here.'),
-    notices.length
-      ? el(
-          'div',
-          { class: 'inbox-foot' },
-          el('button', {
-            class: 'inbox-clear',
-            type: 'button',
-            text: 'Clear All',
-            onclick: async () => {
-              await Promise.all([...list.children].map((node, i) => leave(node, Math.min(i, 6) * 40)))
-              rerender(await send('clear-notices'))
-            },
-          }),
-        )
-      : null,
-  )
-  inboxOpening = false
-  return el('div', { class: 'inbox-wrap' }, bell, panel)
-}
+const inboxButton = (view) => inbox.button(view)
 
 /** The New task pop-up: a dialog in the middle of the screen, reachable from every tab. */
 function addTaskPanel(view, rerender) {

@@ -2,6 +2,7 @@ import { activeTabSite, hasOrigins, onChange, openDashboard, requestOrigins, sen
 import { applyTheme, doneList, el, firstName, focusControl, groupedTodo, minutesLabel, startTicker, strip } from '../lib/render.js'
 import { siteOrigins } from '../lib/store.js'
 import { holdFocus } from '../lib/focus.js'
+import { createInbox } from '../lib/inbox.js'
 
 const app = document.getElementById('app')
 let firstDraw = true // the entrance plays once, when the page opens
@@ -36,6 +37,16 @@ function ago(ms) {
   const minutes = Math.round((Date.now() - ms) / 60_000)
   return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`
 }
+
+// The bell and the Notification Center, as on the dashboard (src/lib/inbox.js).
+const inbox = createInbox({
+  root: app,
+  send,
+  rerender: (next) => render(next),
+  redraw: () => render(),
+  onSettings: () => openDashboard('#settings'),
+  onSeeList: () => render(), // the list is the pop-up itself
+})
 
 async function render(view) {
   view ??= await send('get-state')
@@ -118,6 +129,7 @@ async function render(view) {
             },
           }),
           el('button', { class: 'btn small', onclick: () => openDashboard(), text: 'Dashboard' }),
+          inbox.button(view),
         ),
       ),
       el('div', { class: 'status-row' }, strip(view)),

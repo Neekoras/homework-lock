@@ -105,6 +105,8 @@ while it is off.
   bar across, then the page, then Classes and Focus at the foot.
 - **Pop-up** (392px): header, status, then Tonight as two figures (work due by tomorrow, focus sessions), then the same grouped
   list as the dashboard (the first six rows, "See all" for the rest), then Focus as a band at the foot above the status line.
+  The header carries the same bell and Notification Center as the dashboard (`src/lib/inbox.js`, styles in `ui.css`); in the
+  pop-up the panel hangs from the header across its width, over the list, at most 470px tall.
 - **Blocked page:** from 900px, two columns in a 1040px frame: left is what to do (headline at up to 64px, the sentence, the
   buttons, the wait, the quote); right is a 440px column with what's due and the note under it. Under 900px they stack with the
   list straight after the sentence and before the buttons. The focus and clear states keep one column.

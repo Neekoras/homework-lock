@@ -508,6 +508,12 @@ try {
     await popup.getByRole('heading', { name: 'Hello, Alex' }).waitFor()
     await popup.getByText('DBQ: Causes of the Civil War').waitFor()
     await popup.screenshot({ path: path.join(shots, '5-popup.png') })
+    // The bell opens the same Notification Center as the dashboard's, and Escape closes it.
+    await popup.getByRole('button', { name: /^Notifications/ }).click()
+    await popup.getByRole('dialog', { name: 'Notification Center' }).waitFor()
+    await popup.screenshot({ path: path.join(shots, '5-popup-notifications.png') })
+    await popup.keyboard.press('Escape')
+    await popup.getByRole('dialog', { name: 'Notification Center' }).waitFor({ state: 'detached' })
     await popup.close()
   })
 
