@@ -754,7 +754,7 @@ function focusFact(view) {
   const sessions = log.sessions ? `${log.sessions} session${log.sessions === 1 ? '' : 's'}` : null
   // The countdown is kept up to date by focus mode's own tick, not by a redraw.
   const value = running ? el('strong', { 'data-focus-left': lock.focusUntil, text: timeLeft(lock.focusUntil) }) : el('strong', { text: tally, title: tally })
-  const note = running ? (log.minutes ? `left · ${tally} today` : 'left in this session') : sessions
+  const note = running ? (log.minutes ? `left, ${tally} today` : 'left in this session') : sessions
   const underway = running || lock.reason === 'rest' // a break is shown in focus mode too
   const button = el('button', {
     class: 'btn small fact-action',
@@ -895,7 +895,7 @@ function focusWeekCard(view) {
       el(
         'div',
         { class: 'focus-week-head' },
-        el('span', { class: 'muted', text: log.sessions ? `${log.sessions} focus session${log.sessions === 1 ? '' : 's'} today · ${log.minutes} min` : 'No focus sessions yet today' }),
+        el('span', { class: 'muted', text: log.sessions ? `${log.sessions} focus session${log.sessions === 1 ? '' : 's'} today, ${log.minutes} min in all` : 'No focus sessions yet today' }),
         el('span', { class: 'mono muted', text: `${minutesLabel(weekTotal)} / 7d` }),
       ),
       el(
@@ -990,7 +990,7 @@ function upcomingView(view) {
                 'div',
                 { class: 'section-header' },
                 el('strong', { text: bucket.label }),
-                el('span', { class: 'mono', text: `${bucket.items.length} item${bucket.items.length === 1 ? '' : 's'} · ~${minutesLabel(bucket.minutes)}` }),
+                el('span', { class: 'mono', text: `${bucket.items.length} item${bucket.items.length === 1 ? '' : 's'}, about ${minutesLabel(bucket.minutes)}` }),
               ),
               rendered.node,
             )
@@ -1108,7 +1108,7 @@ function summary(view) {
   const blocking = view.lock.blocking.length
   if (!open) return 'Nothing to do'
   if (view.demo || !view.settings.lockEnabled || !blocking) return `${open} to do`
-  return `Finish ${blocking} to unblock your sites · ${open} to do in all`
+  return `Finish ${blocking} to unblock your sites (${open} to do in all)`
 }
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -1478,7 +1478,7 @@ async function studyPanel(view) {
       'label',
       { class: 'field' },
       el('span', { text: 'Model' }),
-      select(ai.model, MODELS.map((m) => [m.id, `${m.label} · ${modelName(m.id)}`]), pickModel),
+      select(ai.model, MODELS.map((m) => [m.id, `${m.label} (${modelName(m.id)})`]), pickModel),
     ),
     el('p', {}, el('a', { class: 'linklike', href: '../privacy/privacy.html#study-guides', target: '_blank', rel: 'noopener', text: 'What gets sent' })),
   )

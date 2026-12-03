@@ -399,7 +399,7 @@ export function whyImportant(item, now) {
   if (hours < 1) return `${lead} in ${Math.max(1, Math.round(hours * 60))} min`
   if (hours < 12) return `${lead} in ${Math.round(hours)} h`
   if (group === 'Today') return `${lead} today`
-  if (group === 'Tomorrow') return item.points >= 50 ? `${item.isTest ? 'Test tomorrow' : 'Tomorrow'} · ${item.points} pts` : `${lead} tomorrow`
+  if (group === 'Tomorrow') return item.points >= 50 ? `${item.isTest ? 'Test tomorrow' : 'Tomorrow'}, ${item.points} pts` : `${lead} tomorrow`
   if (item.points >= 50) return `Worth ${item.points} pts`
   return `${item.isTest ? 'Test in' : 'In'} ${daysAway(item.dueAt, now)} days`
 }

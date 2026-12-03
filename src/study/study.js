@@ -988,7 +988,7 @@ async function openPage(options) {
   } catch {
     ui = { mode: 'failed' }
   }
-  if (data?.item) document.title = `${data.item.title} · Study guide · Homework Lock`
+  if (data?.item) document.title = `Study guide: ${data.item.title} – Homework Lock`
   render(options)
 }
 await openPage()

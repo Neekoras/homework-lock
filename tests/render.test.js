@@ -10,8 +10,8 @@ test('the strip says sites are blocked when they are', () => {
 })
 
 test('with sample data the strip says what would happen, since nothing is really blocked', () => {
-  assert.deepEqual(lockSentence({ demo: true, lock: lock('locked') }), { cls: 'locked', main: 'Preview', sub: 'sites would be blocked · 3 things to finish first' })
-  assert.equal(lockSentence({ demo: true, lock: lock('locked', 1) }).sub, 'sites would be blocked · 1 thing to finish first')
+  assert.deepEqual(lockSentence({ demo: true, lock: lock('locked') }), { cls: 'locked', main: 'Preview', sub: 'sites would be blocked until you finish 3 things' })
+  assert.equal(lockSentence({ demo: true, lock: lock('locked', 1) }).sub, 'sites would be blocked until you finish 1 thing')
   assert.equal(lockSentence({ demo: true, lock: lock('clear', 0) }).main, 'Not blocking', 'other states read as before')
 })
 

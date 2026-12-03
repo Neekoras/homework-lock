@@ -411,7 +411,7 @@ try {
     const before = await cards.count()
     assert.ok(before >= 2, `expected the quiz and the DBQ, saw ${before}`)
     const dbq = cards.filter({ has: dash.locator('strong', { hasText: 'DBQ: Causes of the Civil War' }) })
-    assert.match(await dbq.locator('.notice-text span').textContent(), /^Due .* · /)
+    assert.match(await dbq.locator('.notice-text span').textContent(), /^Due .* \(/)
     assert.equal(await dbq.getByRole('link', { name: 'Open in Canvas' }).getAttribute('href'), `${CANVAS}/courses/11/assignments/3`)
     await dash.waitForTimeout(500) // let the opening animation finish for the picture
     await dash.screenshot({ path: path.join(shots, '5a-notifications.png') })
