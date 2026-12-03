@@ -39,7 +39,7 @@ export function dueReminders({ items, settings, manualDone, sent, now }) {
       key,
       alsoMark: thresholds.filter((h) => h > hit).map((h) => `${item.id}:${h}`),
       title: item.isTest ? `${item.title} ${when(due, now).startsWith('in ') ? 'starts' : 'is'} ${when(due, now)}` : `Due ${when(due, now)}: ${item.title}`,
-      message: [item.course, item.isTest ? 'Time to review.' : 'Still to hand in.'].filter(Boolean).join(' · '),
+      message: [item.course, item.isTest ? 'Time to review.' : 'Still to hand in.'].filter(Boolean).join(': '),
       url: item.url,
       itemId: item.id,
       kind: 'due',
@@ -106,7 +106,7 @@ export function freshNotices(events, items, settings) {
     .map(({ event, item }) => ({
       key: `${event.kind}:${item.id}:${item.dueAt ?? 'none'}`,
       title: event.kind === 'new' ? `New ${item.isTest ? 'test' : 'assignment'}: ${item.title}` : `Due date changed: ${item.title}`,
-      message: [item.course, event.kind === 'new' ? `Due ${fmt(item.dueAt)}` : `Now due ${fmt(item.dueAt)}`].filter(Boolean).join(' · '),
+      message: [item.course, event.kind === 'new' ? `Due ${fmt(item.dueAt)}` : `Now due ${fmt(item.dueAt)}`].filter(Boolean).join(': '),
       url: item.url,
       itemId: item.id,
       kind: event.kind,
@@ -153,7 +153,8 @@ export function inboxView(inbox, items, manualDone, now) {
       kind: entry.kind,
       itemId: item.id,
       title: item.title,
-      detail: [lead, timing, item.course].filter(Boolean).join(' · '),
+      // "Due in 3 hours (Bio)", "New: late (Bio)"
+      detail: `${lead ? `${lead}: ${timing.toLowerCase()}` : timing}${item.course ? ` (${item.course})` : ''}`,
       url: item.url ?? null,
       late,
       isTest: Boolean(item.isTest),

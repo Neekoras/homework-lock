@@ -81,8 +81,9 @@ export const roundDown1 = (n) => Math.floor(n * 10 + 1e-6) / 10
 /** A grade percent, written the same way everywhere: one decimal, "95.0%". */
 export const percentText = (n) => `${(Math.round(n * 10) / 10).toFixed(1)}%`
 
-/** A grade in words: the letter first, then the percent ("A- · 92.4%"). Either can be missing; '' with neither. */
-export const gradeText = (letter, percent) => [letter || null, percent == null ? null : percentText(percent)].filter(Boolean).join(' · ')
+/** A grade in words: the letter first, then the percent ("A- (92.4%)"). Either can be missing; '' with neither. */
+export const gradeText = (letter, percent) =>
+  letter && percent != null ? `${letter} (${percentText(percent)})` : letter || (percent == null ? '' : percentText(percent))
 
 // ---- GPA ------------------------------------------------------------------------
 

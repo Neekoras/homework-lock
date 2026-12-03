@@ -119,7 +119,7 @@ async function draw(view) {
     const next = rankedList(view.items, { view, onToggle: toggle, limit: 4 })
     app.append(
       ...[
-        topMeta(view.lock.focusTask ? `Focus · ${view.lock.focusTask}` : 'Focus session'),
+        topMeta(view.lock.focusTask ? `Focusing on ${view.lock.focusTask}` : 'Focus session'),
         heading,
         canvasNotice(view) || null,
         el('p', { class: 'lede' }, 'Focus time. ', el('strong', { class: 'focus-clock', 'data-until': view.lock.focusUntil, text: timeLeft(view.lock.focusUntil) }), ' left, then you get a break.'),

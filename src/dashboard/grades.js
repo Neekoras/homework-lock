@@ -203,7 +203,7 @@ function targetPicker(course, pref, cutoffs, target, savePref, ownScale) {
 }
 
 const tone = (need) => (need.safe ? 'safe' : need.impossible ? 'over' : need.percent >= 80 ? 'high' : 'fine')
-const needText = (need) => (need.safe ? 'Any score' : need.impossible ? `Not possible (max ${pts(need.points)})` : `Need ${ptsUp(need)}/${pts(need.points)} · ${pctUp(need.percent)}`)
+const needText = (need) => (need.safe ? 'Any score' : need.impossible ? `Not possible (max ${pts(need.points)})` : `Need ${ptsUp(need)}/${pts(need.points)} (${pctUp(need.percent)})`)
 const needChip = (need) => el('span', { class: `gr-need is-${tone(need)}`, text: needText(need) })
 
 const dueText = (iso) => (iso ? `due ${new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : null)
@@ -229,7 +229,7 @@ function needs(grade, target, cutoffs, pref, rerender, view, saveLeft, canvasGap
         'label',
         { class: 'gr-pick' },
         el('input', { type: 'checkbox', checked: Boolean(need), 'aria-label': `Count ${item.name}`, onchange: (e) => tick(item.id, e.target.checked) }),
-        el('span', { class: 'gr-item' }, el('strong', { text: item.name }), el('span', { class: 'muted', text: [item.group, dueText(item.dueAt)].filter(Boolean).join(' · ') })),
+        el('span', { class: 'gr-item' }, el('strong', { text: item.name }), el('span', { class: 'muted', text: [item.group, dueText(item.dueAt)].filter(Boolean).join(', ') })),
       ),
       need ? needChip(need) : el('span', { class: 'gr-need is-out', text: 'Left out' }),
     )

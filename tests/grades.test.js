@@ -346,7 +346,7 @@ test('a grade percent always has one decimal, and the letter comes first', () =>
   assert.equal(percentText(92.4), '92.4%')
   assert.equal(percentText(78.349), '78.3%')
   assert.equal(percentText(0), '0.0%')
-  assert.equal(gradeText('A-', 92.4), 'A- · 92.4%')
+  assert.equal(gradeText('A-', 92.4), 'A- (92.4%)')
   assert.equal(gradeText('B', null), 'B')
   assert.equal(gradeText(null, 84), '84.0%')
   assert.equal(gradeText(null, null), '')

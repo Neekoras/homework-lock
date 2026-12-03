@@ -104,7 +104,7 @@ function metaNode(item, view, extra = []) {
   }
   // A test says "Test" once, in place of Canvas's own word for it ("Assignment"); a real quiz stays "Quiz".
   const kind = item.isTest && item.typeLabel !== 'Quiz' ? 'Test' : item.isCustom ? null : item.typeLabel
-  const tail = [kind, item.repeat ? repeatLabel(item) : null, item.points ? `${item.points} pts` : null, ...extra].filter(Boolean).join(' · ')
+  const tail = [kind, item.repeat ? repeatLabel(item) : null, item.points ? `${item.points} pts` : null, ...extra].filter(Boolean).join(', ')
   if (tail) parts.push(el('span', { class: 'meta-tail', text: tail }))
   return el('span', { class: 'meta-row' }, parts)
 }
@@ -492,7 +492,7 @@ export function focusControl(view, { send, rerender, compact = false }) {
       el(
         'div',
         { style: 'min-width:0;flex:1' },
-        el('div', { class: 'focus-label', text: lock.focusTask ? `Focusing · ${lock.focusTask}` : 'Focus session' }),
+        el('div', { class: 'focus-label', text: lock.focusTask ? `Focusing on ${lock.focusTask}` : 'Focus session' }),
         el('div', { class: 'timer', 'data-until': lock.focusUntil, 'data-total-ms': totalMs, 'data-progress-id': 'focus-bar', text: timeLeft(lock.focusUntil) }),
         el('div', { class: 'focus-progress' }, el('span', { id: 'focus-bar', style: `transform:${progressScale(lock.focusUntil, totalMs)}` })),
       ),
@@ -572,7 +572,7 @@ export function lockSentence(view) {
     }
     case 'locked':
       // Sample data blocks nothing, so the strip says what would happen rather than what is happening.
-      if (view.demo) return { cls: 'locked', main: 'Preview', sub: `sites would be blocked · ${things} to finish first` }
+      if (view.demo) return { cls: 'locked', main: 'Preview', sub: `sites would be blocked until you finish ${things}` }
       return { cls: 'locked', main: 'Sites blocked', sub: `${things} to finish first` }
     case 'pass': {
       const mins = Math.max(1, Math.ceil((view.lock.passUntil - Date.now()) / 60_000))
@@ -583,9 +583,9 @@ export function lockSentence(view) {
       return { cls: '', main: 'Pass', sub: `${mins} min left, then ${things} to finish` }
     }
     case 'outside-hours':
-      return { cls: '', main: 'Not blocking', sub: `outside your blocking hours · ${things} still due` }
+      return { cls: '', main: 'Not blocking', sub: `outside your blocking hours, ${things} still due` }
     case 'off':
-      return { cls: '', main: 'Not blocking', sub: `turned off in Settings${n ? ` · ${things} due` : ''}` }
+      return { cls: '', main: 'Not blocking', sub: `turned off in Settings${n ? `, ${things} due` : ''}` }
     default:
       return { cls: 'clear', main: 'Not blocking', sub: 'nothing due right now' }
   }
