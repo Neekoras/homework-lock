@@ -191,7 +191,92 @@ textarea:hover {
   border-color: var(--ink-3);
 }
 
-/* ---- making: two steps ---- */
+/* ---- files: PDFs from Canvas and the student's own ---- */
+
+.study-pick {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.study-pick legend,
+.field-label {
+  padding: 0;
+  margin-bottom: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.study-pick .muted,
+.study-attach .muted {
+  font-size: 13px;
+}
+
+.study-attach {
+  display: grid;
+  justify-items: start;
+}
+
+.study-attach > * {
+  max-width: 100%;
+}
+
+.study-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.study-files li + li {
+  border-top: 1px solid var(--line);
+}
+
+.file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: 14px;
+}
+
+label.file-row {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  cursor: pointer;
+}
+
+li.file-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  padding-right: 4px;
+}
+
+.file-row input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.file-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.file-size {
+  font-size: 13px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+/* ---- making: three steps ---- */
 
 .study-steps {
   list-style: none;
@@ -724,12 +809,100 @@ button.run-option[aria-pressed='true'] {
   font-size: 14px;
 }
 
-.run-mark .btn {
+.run-mark .btn:has(.option-key) {
   padding-left: 10px;
 }
 
+/* Claude's mark of a typed answer: the words and the mark say it; the tint only repeats it. */
+.run-check {
+  padding: 10px 12px;
+  display: grid;
+  gap: 4px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  font-size: 15px;
+}
+
+.run-check.is-right {
+  background: var(--ok-soft);
+}
+
+.run-check.is-partly {
+  background: var(--warn-soft);
+}
+
+.run-check.is-wrong {
+  background: var(--late-soft);
+}
+
+.run-check.is-right .run-verdict {
+  color: color-mix(in oklab, var(--ok) 75%, var(--ink));
+}
+
+.run-check.is-partly .run-verdict {
+  color: color-mix(in oklab, var(--warn) 70%, var(--ink));
+}
+
+.run-check.is-wrong .run-verdict {
+  color: color-mix(in oklab, var(--late) 75%, var(--ink));
+}
+
+.run-mine .actions {
+  margin-top: 4px;
+}
+
+/* "Explain more", inside the answer panel under the short explanation. */
+.run-explain {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-strong);
+}
+
+.run-explain-text:empty {
+  display: none;
+}
+
+.run-explain-text:not(:empty) + .explain-wait {
+  display: none;
+}
+
+/* A shortcut number on the main button takes the button's own colour. */
+.btn.primary .option-key {
+  border-color: color-mix(in oklab, currentColor 45%, transparent);
+  color: inherit;
+}
+
+.run-flag .linklike,
 .run-leave {
   font-size: 14px;
+}
+
+.run-flag .linklike {
+  color: var(--ink-2);
+}
+
+/* Flagged questions on the guide, each with its Undo. */
+.study-flagged {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.study-flagged li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.flag-prompt {
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .run-leave .linklike {
@@ -821,6 +994,12 @@ button.run-option[aria-pressed='true'] {
   .run-card .actions .btn.primary,
   .study-today .actions .btn.primary {
     flex: 1 1 100%;
+  }
+
+  /* Got it and Missed it share the row equally, whichever one Claude's mark suggests. */
+  .run-mark .actions .btn,
+  .run-mark .actions .btn.primary {
+    flex: 1 1 0;
   }
 }
 

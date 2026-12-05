@@ -5,6 +5,7 @@
 //   npm run mock-canvas        then connect the extension to http://localhost:9009
 import { createServer } from 'node:http'
 import { sampleFor } from './sample-grades.js'
+import { minimalPdf } from '../src/lib/demo.js'
 
 const PORT = Number(process.env.PORT ?? 9009)
 const hours = (h) => new Date(Date.now() + h * 3_600_000).toISOString()
@@ -56,6 +57,7 @@ const STUDY_MODULES = [
       moduleItem(902, 2, 'Page', '5.1 The unit circle', { page_url: 'the-unit-circle' }),
       moduleItem(903, 3, 'Page', '5.2 Graphing sine and cosine', { page_url: 'graphing-sine-and-cosine' }),
       moduleItem(904, 4, 'File', 'Unit 5 formula sheet.pdf', { content_id: 77 }),
+      moduleItem(907, 4.5, 'File', 'Unit 5 slides.pptx', { content_id: 78 }),
       moduleItem(905, 5, 'Assignment', 'Problem set 6: Trig identities', { content_id: 61 }),
       moduleItem(906, 6, 'Assignment', 'Unit 5 test', { content_id: 6 }),
     ],
@@ -64,8 +66,19 @@ const STUDY_MODULES = [
 const STUDY_SYLLABUS =
   '<h2>Precalculus</h2><p>Late work loses 10% a day.</p><p>Unit 4: Exponential and logarithmic functions.</p><p>Unit 5: Trigonometric functions. The unit circle, graphs of sine and cosine, identities, equations.</p><p>Bring a pencil every day.</p>'
 
+// The unit's files. Like real Canvas, a file's `url` is a download link on the Canvas site that redirects to where
+// the bytes are kept (on Instructure's own sites that is another host; here it is another path on this server).
+const STUDY_PDF = minimalPdf('Unit 5 formula sheet: sin^2 x + cos^2 x = 1. Period of sin(bx) is 2 pi / |b|.')
+const STUDY_FILES = {
+  77: { id: 77, display_name: 'Unit 5 formula sheet.pdf', filename: 'unit-5-formula-sheet.pdf', 'content-type': 'application/pdf', size: STUDY_PDF.length },
+  78: { id: 78, display_name: 'Unit 5 slides.pptx', filename: 'unit-5-slides.pptx', 'content-type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation', size: 48_000 },
+}
+const fileInfo = (id, origin) => STUDY_FILES[id] && { ...STUDY_FILES[id], url: `${origin}/files/${id}/download?download_frd=1&verifier=mock`, locked_for_user: false, hidden_for_user: false }
+
 /** The answer to one of the study guide's questions about the course, or undefined when this fake Canvas has nothing there. */
 function studyAnswer(url) {
+  const file = url.pathname.match(/^\/api\/v1\/courses\/(\d+)\/files\/(\d+)$/)
+  if (file) return Number(file[1]) === STUDY_COURSE ? fileInfo(file[2], url.origin) : undefined
   if (url.pathname === '/api/v1/announcements') {
     if (!url.searchParams.getAll('context_codes[]').includes(`course_${STUDY_COURSE}`)) return []
     return [{ id: 301, title: 'Unit 5 test: what to review', posted_at: hours(-26), message: '<p>The test covers everything since the unit 4 test. Redo problem sets 4 to 6 and know the unit circle by heart.</p>' }]
@@ -97,6 +110,16 @@ export async function startMockCanvas(port = PORT) {
     if (url.pathname === '/logout') {
       res.writeHead(200, { 'Set-Cookie': 'canvas_session=; Path=/; Max-Age=0', 'Content-Type': 'text/html' })
       return res.end('<p>Logged out.</p>')
+    }
+    // A file's download link: logged in, it redirects to the stored bytes; logged out, to the login page.
+    const download = url.pathname.match(/^\/files\/(\d+)\/download$/)
+    if (download) {
+      res.writeHead(302, { Location: loggedIn && STUDY_FILES[download[1]] ? `/file-store/${download[1]}` : '/login' })
+      return res.end()
+    }
+    if (url.pathname === '/file-store/77') {
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': STUDY_PDF.length })
+      return res.end(STUDY_PDF)
     }
     if (url.pathname.startsWith('/api/v1/')) {
       if (!loggedIn) return json(401, { errors: [{ message: 'user authorization required' }] })

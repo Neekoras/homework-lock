@@ -137,6 +137,21 @@ export function studyLink(item, study, now = new Date(), cls = 'btn small study-
   })
 }
 
+/**
+ * What the blocked page's main button should do for a test, given the worker's `study` view map
+ * ({ [itemId]: { state, index, total, kind } }). A test with today's session ready leads to it, a test
+ * with no guide leads to making one. Anything else (homework, a session done today or not due yet,
+ * every session finished) is null, and the page keeps its usual button. With no map at all (an older
+ * worker) nothing is known about guides, so it is null too, rather than offering to make one that exists.
+ */
+export function studyAction(item, study, now = new Date()) {
+  if (!study || !showsStudyGuide(item, now)) return null
+  const session = study[item.id]
+  if (!session) return { kind: 'make', label: 'Make a study guide', href: studyGuideHref(item) }
+  if (session.state === 'ready') return { kind: 'session', label: 'Start today’s study session', href: studyGuideHref(item) }
+  return null
+}
+
 function estimateSelect(item, view, onEstimate) {
   if (!onEstimate) return null
   const current = estimate(item, view.estimates)

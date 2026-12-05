@@ -1321,6 +1321,8 @@ function remindersPanel(view) {
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: n.enabled, onchange: (e) => save(view, { notify: { enabled: e.target.checked } }) }), 'Send me notifications'),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: n.newItems, disabled: !n.enabled, onchange: (e) => save(view, { notify: { newItems: e.target.checked } }) }), 'When something new is posted or a due date changes'),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: n.onOpen, disabled: !n.enabled, onchange: (e) => save(view, { notify: { onOpen: e.target.checked } }) }), 'What’s due soon, each time I open Chrome'),
+    // Its own setting, not part of `notify`: on unless turned off, so a missing value (older saved settings) counts as on.
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: view.settings.studyReminders !== false, disabled: !n.enabled, onchange: (e) => save(view, { studyReminders: e.target.checked }) }), 'Remind me on study session days'),
     el('h3', { class: 'sub-head', text: 'Before something is due' }),
     [[72, 'Three days before'], [24, 'A day before'], [2, 'Two hours before'], [1, 'One hour before']].map(([hours, label]) =>
       el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: has(hours), disabled: !n.enabled, onchange: () => flip(hours) }), label),

@@ -21,13 +21,15 @@ import {
   beginWait,
   hasWaited,
   withDefaults, blockedPageUrl } from './lib/lock.js'
-import { addToInbox, dueReminders, freshNotices, pruneSent, openSummary } from './lib/notify.js'
+import { addToInbox, dueReminders, freshNotices, pruneSent, openSummary, studyReminders } from './lib/notify.js'
 import { pruneGuides, readAll, siteOrigins, viewOf, write } from './lib/store.js'
-import { demoGrades, demoRefresh, demoStudyGuide, demoStudyMaterial, disconnectPatch, leaveDemo, startDemo } from './lib/demo.js'
+import { demoGrades, demoRefresh, demoStudyFile, demoStudyGuide, demoStudyMaterial, disconnectPatch, leaveDemo, startDemo } from './lib/demo.js'
 import { DEFAULT_MODEL, MODELS } from './lib/study.js'
 
 const REFRESH_MINUTES = 15
 const BLOCKED_PAGE = 'src/blocked/blocked.html'
+const STUDY_PAGE = 'src/study/study.html'
+const studyUrl = (itemId) => chrome.runtime.getURL(`${STUDY_PAGE}?item=${encodeURIComponent(itemId)}`)
 
 // ---- changeovers ------------------------------------------------------------------
 //
@@ -295,14 +297,18 @@ async function redirectOpenTabs(sites) {
 
 async function sendReminders(state, allItems, now, save) {
   if (!state.canvas || state.demo) return
-  const reminders = dueReminders({ items: allItems, settings: state.settings, manualDone: state.manualDone, sent: state.sent ?? {}, now })
+  const reminders = [
+    ...dueReminders({ items: allItems, settings: state.settings, manualDone: state.manualDone, sent: state.sent ?? {}, now }),
+    // A study session due today: the click opens the session itself, not Canvas.
+    ...studyReminders({ items: allItems, guides: state.studyGuides, settings: state.settings, manualDone: state.manualDone, sent: state.sent ?? {}, now, studyUrl }),
+  ]
   if (!reminders.length) return
   const sent = pruneSent(state.sent, now)
   const notifUrls = { ...(state.notifUrls ?? {}) }
   for (const reminder of reminders) {
     sent[reminder.key] = now.getTime()
     for (const key of reminder.alsoMark) sent[key] = now.getTime()
-    notifUrls[reminder.key] = reminder.url
+    notifUrls[reminder.key] = reminder.clickUrl ?? reminder.url
   }
   // Recorded first, then shown: a reminder about work that has just been deleted is never sent.
   if (!(await save({ sent, notifUrls, inbox: addToInbox(state.inbox, reminders, now) }))) return
@@ -629,6 +635,9 @@ const handlers = {
   //   'login'   Canvas isn't connected, or the student is logged out of it (study-material)
   //   'busy'    Canvas is throttling; trying again in a minute helps (study-material)
   //   'network' Canvas couldn't be reached (study-material)
+  //   'permission' Chrome hasn't given access to the file store a PDF comes from (study-file)
+  //   'too-big' a PDF over 10 MB; 'not-pdf' a file that isn't one (study-file)
+  //   'unavailable' Canvas won't share that file, or keeps it somewhere Homework Lock doesn't read (study-file)
   //   'address', 'server'  Canvas answered with something that isn't Canvas, or with an error of
   //             its own (study-material; rare, and passed on from CanvasError as they are)
   // study-get never fails: a test that isn't there comes back as `item: null`. An error thrown by
@@ -649,7 +658,7 @@ const handlers = {
   async 'study-material'({ itemId }) {
     if (typeof itemId !== 'string' || !itemId) return { error: 'That test couldn’t be read.', kind: 'bad' }
     const state = await readAll()
-    const nothing = { sources: [], skipped: [] }
+    const nothing = { sources: [], skipped: [], files: [] }
     if (state.demo) {
       // The student's own tasks stay on the list in the sample, and Canvas has nothing about them there either.
       if (state.customTasks.some((task) => task.id === itemId)) return nothing
@@ -662,6 +671,26 @@ const handlers = {
     if (!/^\d+$/.test(String(item.courseId ?? ''))) return nothing
     if (!state.canvas) return { error: 'Connect Canvas first.', kind: 'login' }
     return canvasClient(state.canvas.baseUrl, { token: state.canvas.token }).studyMaterial(item.courseId, item)
+  },
+
+  /**
+   * One PDF from the test's class, picked by the student from `files`, to send with the guide: `{ name, mediaType, data, size }`
+   * with the bytes as base64. Read fresh each time and never kept.
+   */
+  async 'study-file'({ itemId, fileId }) {
+    if (typeof itemId !== 'string' || !itemId || !/^[\w-]+$/.test(String(fileId ?? ''))) return { error: 'That file couldn’t be read.', kind: 'bad' }
+    const state = await readAll()
+    if (state.demo) return demoStudyFile(itemId, fileId) ?? { error: 'That file isn’t in the sample data.', kind: 'sample' }
+    const item = findItem(state, itemId) ?? state.studyGuides?.[itemId]?.item ?? null
+    if (!item) return { error: 'That test isn’t on your list any more.', kind: 'gone' }
+    if (!/^\d+$/.test(String(item.courseId ?? ''))) return { error: 'That file couldn’t be read.', kind: 'bad' }
+    if (!state.canvas) return { error: 'Connect Canvas first.', kind: 'login' }
+    const hasOrigins = (origins) => chrome.permissions.contains({ origins })
+    try {
+      return await canvasClient(state.canvas.baseUrl, { token: state.canvas.token }).studyFile(item.courseId, fileId, { hasOrigins })
+    } catch (error) {
+      return { error: error instanceof CanvasError ? error.message : 'That file couldn’t be read.', kind: error instanceof CanvasError ? error.kind : 'network' }
+    }
   },
 
   /** Keep a guide the study page has just made. It replaces any older guide for the same test, progress and all. */

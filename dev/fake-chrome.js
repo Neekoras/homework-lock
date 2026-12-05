@@ -25,6 +25,13 @@
 //   ?state=study-gone      the test is no longer in the list ({ error, kind: 'gone' })
 //   ?state=study-asleep    the worker never answers `study-get`: "Couldn't load this guide"
 //   ?state=study-nosave    the guide of study-guide, but saving progress fails
+//   ?state=study-files     like study-new, and Canvas has three PDFs to pick from (the third can't be fetched)
+//   ?state=study-flagged   the guide of study-guide with two questions flagged as wrong and two dropped by the check
+//   ?state=study-unchecked the guide of study-guide, made when the check pass couldn't run
+//   &check=fail            on any study state: the check pass fails while a guide is made
+//   &check=empty           on any study state: the check pass answers nothing, so the guide is kept unchecked
+// Claude's replies (the guide, the check, marking a written answer, "Explain more") are canned here,
+// answered through the page's one seam (`study-fake`); nothing is sent anywhere.
 //   ?state=demo            the sample data: &item=assignment-demo-9 or quiz-demo-6 has a ready-made guide and no key
 // &item= is the test's id: t1 (Unit 5 test) has the guides above; anything unknown is "not in your list".
 
@@ -33,6 +40,7 @@ import { viewOf } from '../src/lib/store.js'
 import { normalizeGroups, schemeRows } from '../src/lib/canvas.js'
 import { normalizeScheme } from '../src/lib/grades.js'
 import { sampleFor } from './sample-grades.js'
+import { todaysSession } from '../src/lib/study.js'
 import { demoGrades, demoRefresh, demoStudyGuide, disconnectPatch, leaveDemo, startDemo } from '../src/lib/demo.js'
 
 const now = Date.now()
@@ -200,7 +208,7 @@ const studyAnswers = (count, day) =>
   Object.fromEntries(STUDY_QUESTIONS.slice(0, count).map((question, i) => [question.id, i % 5 === 3 ? { right: 0, wrong: 1, lastDay: day, sure: null } : { right: 1, wrong: 0, lastDay: day, sure: i % 4 === 1 ? 'guessed' : 'knew' }]))
 
 /** A stored guide for one of the study states. `days` are the three sessions' days, counted from today. */
-function studyEntry({ days, done = 0, answered = 0, thin = false }) {
+function studyEntry({ days, done = 0, answered = 0, thin = false, flagged = [], checked = null }) {
   const sessions = [
     { day: dayFromNow(days[0]), kind: 'learn', questionIds: studyIds(0, 15) },
     { day: dayFromNow(days[1]), kind: 'relearn', questionIds: studyIds(15, 30) },
@@ -223,7 +231,12 @@ function studyEntry({ days, done = 0, answered = 0, thin = false }) {
         ],
     skipped: thin ? ['modules', 'announcements'] : mode === 'study-guide' ? ['modules'] : [],
     usedNotes: !thin,
-    progress: { answers: studyAnswers(answered, dayFromNow(days[Math.max(0, done - 1)])), sessionsDone: Object.fromEntries(sessions.slice(0, done).map((session, i) => [i, session.day])) },
+    progress: {
+      answers: studyAnswers(answered, dayFromNow(days[Math.max(0, done - 1)])),
+      sessionsDone: Object.fromEntries(sessions.slice(0, done).map((session, i) => [i, session.day])),
+      ...(flagged.length ? { flagged: Object.fromEntries(flagged.map((id) => [id, dayFromNow(-1)])) } : {}),
+    },
+    ...(checked ? { checked } : {}),
   }
 }
 
@@ -234,6 +247,8 @@ const STUDY_STATES = {
   'study-done': { days: [-1, 0, 2], done: 2, answered: 30 },
   'study-mock': { days: [-3, -1, 0], done: 2, answered: 30 },
   'study-finished': { days: [-3, -1, 0], done: 3, answered: 30 },
+  'study-flagged': { days: [-2, 0, 2], done: 1, answered: 15, flagged: ['q4', 'q11'], checked: { ran: true, dropped: 2, choices: 14 } },
+  'study-unchecked': { days: [-2, 0, 2], done: 1, answered: 15, checked: { ran: false, dropped: 0, choices: 14 } },
 }
 if (STUDY_STATES[mode]) state.studyGuides = { t1: studyEntry(STUDY_STATES[mode]) }
 // A key only where the screen needs one. It is a placeholder: nothing in this file ever calls Anthropic.
@@ -247,8 +262,8 @@ const BAD = { error: 'That request couldn’t be read.', kind: 'bad' }
 async function study(type, payload) {
   const id = payload.itemId
   const guides = state.studyGuides ?? {}
-  // Only this stand-in answers this message. The page asks for it in one place, in place of calling Claude.
-  if (type === 'study-fake-guide') return structuredClone(fakeGuide)
+  // Only this stand-in answers this message. The page sends it from one place, in place of calling Claude.
+  if (type === 'study-fake') return fakeClaude(payload)
   if (type !== 'ai-settings' && (typeof id !== 'string' || !id)) return BAD
   const listed = mode === 'study-gone' ? null : ([...(state.items ?? []), ...(state.customTasks ?? [])].find((entry) => entry.id === id) ?? null)
   if (type === 'study-get') {
@@ -271,7 +286,14 @@ async function study(type, payload) {
         { kind: 'assignment', title: 'Section 5.4 homework', date: due(-72), text: 'Graph each function and state its amplitude and period.' },
       ],
       skipped: ['modules'],
+      files: mode === 'study-files' ? CANVAS_PDFS.map(({ id, name, size }) => ({ id, name, size })) : [],
     }
+  }
+  if (type === 'study-file') {
+    await new Promise((done) => setTimeout(done, 500))
+    const file = CANVAS_PDFS.find((one) => one.id === payload.fileId)
+    if (!file || file.fails) return { error: 'That file isn’t available.', kind: 'unavailable' }
+    return { name: file.name, mediaType: 'application/pdf', data: btoa(SAMPLE_PDF), size: SAMPLE_PDF.length }
   }
   if (type === 'study-save') {
     if (!payload.entry?.guide) return BAD
@@ -289,7 +311,100 @@ async function study(type, payload) {
     if (payload.aiModel !== undefined) state.aiModel = payload.aiModel
   }
   queueMicrotask(changed)
-  return viewOf(state)
+  return view()
+}
+
+// PDFs in the unit, as `study-material` lists them. The third one can't be fetched, to show a skipped file.
+const CANVAS_PDFS = [
+  { id: 'f1', name: 'Unit 5 slides: the unit circle.pdf', size: 2_400_000 },
+  { id: 'f2', name: 'Graphing sine and cosine.pdf', size: 860_000 },
+  { id: 'f3', name: 'Unit 5 practice test, scanned.pdf', size: 7_900_000, fails: true },
+]
+// A one-page PDF that says "Unit 5 slides". Small, but a real PDF, as `study-file` returns.
+const SAMPLE_PDF = [
+  '%PDF-1.4',
+  '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj',
+  '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj',
+  '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj',
+  '4 0 obj<</Length 43>>stream',
+  'BT /F1 18 Tf 24 64 Td (Unit 5 slides) Tj ET',
+  'endstream endobj',
+  '5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj',
+  'trailer<</Root 1 0 R>>',
+  '%%EOF',
+].join('\n')
+
+const wait = (ms, signal) =>
+  new Promise((done, fail) => {
+    if (signal?.aborted) return fail(new DOMException('Stopped', 'AbortError'))
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', () => (clearTimeout(timer), fail(new DOMException('Stopped', 'AbortError'))), { once: true })
+  })
+const claudeError = (kind) => Object.assign(new Error(kind), { name: 'GuideError', kind })
+
+const MARK_FEEDBACK = {
+  right: 'That matches the answer. You named the key idea.',
+  partly: 'You have part of it. Say what the answer depends on, not just the result.',
+  wrong: 'That isn’t the answer. Compare it with the model answer above.',
+}
+const EXPLAIN =
+  'Think of the unit circle as a clock face with radius 1. Every angle lands on one point, and that point’s x value is the cosine and its y value is the sine. ' +
+  'So when a question asks for a sine, look at how high the point is, not how far across. ' +
+  'The option you picked is the x value for the same angle, which is the cosine. Mixing up the two is the most common slip on this kind of question, and drawing the point first stops it.'
+
+/**
+ * Claude, as far as this page needs it: the calls lib/claude.js makes, with canned replies.
+ * `onProgress` and `onText` are called as a streamed reply would call them.
+ */
+async function fakeClaude({ call, signal, onProgress, onText, user }) {
+  if (call === 'makeGuide') {
+    for (let chars = 2000; chars <= 12000; chars += 2000) {
+      await wait(150, signal)
+      onProgress?.(chars)
+    }
+    return structuredClone(fakeGuide)
+  }
+  if (call === 'checkAnswers') {
+    await wait(700, signal)
+    if (params.get('check') === 'fail') throw claudeError('busy')
+    // A reply with no answers in it: the guide is kept unchecked rather than emptied.
+    if (params.get('check') === 'empty') return []
+    // The second model disagrees with two keys, so those two are dropped.
+    const disagree = new Set(['q4', 'q7'])
+    return fakeGuide.questions.filter((q) => q.kind === 'choice').map((q) => ({ id: q.id, choice: disagree.has(q.id) ? q.options.find((o) => o !== q.answer) : q.answer }))
+  }
+  if (call === 'markAnswer') {
+    await wait(800, signal)
+    const typed = /<student_answer>\n([\s\S]*?)\n<\/student_answer>/.exec(user ?? '')?.[1] ?? ''
+    const words = typed.trim().split(/\s+/).filter(Boolean).length
+    const verdict = words >= 6 ? 'right' : words >= 3 ? 'partly' : 'wrong'
+    return { verdict, feedback: MARK_FEEDBACK[verdict] }
+  }
+  if (call === 'explainQuestion') {
+    let soFar = ''
+    for (const word of EXPLAIN.split(' ')) {
+      await wait(35, signal)
+      soFar += (soFar ? ' ' : '') + word
+      onText?.(soFar)
+    }
+    return soFar
+  }
+  throw claudeError('bad')
+}
+
+/** What the worker adds to the view for each stored guide: where its sessions stand, no guide content. */
+function studyView() {
+  const now = new Date()
+  return Object.fromEntries(
+    Object.entries(state.studyGuides ?? {}).map(([id, entry]) => {
+      const today = todaysSession(entry, now)
+      return [id, { state: today.state, index: today.index, total: entry.sessions?.length ?? 0, kind: today.session?.kind ?? null }]
+    }),
+  )
+}
+const view = () => {
+  const out = viewOf(state)
+  return out.study ? out : { ...out, study: studyView() }
 }
 
 const listeners = []
@@ -375,7 +490,7 @@ export async function send(type, payload = {}) {
   } else if (type === 'begin-wait') {
     state.pass = beginWait(state.pass, state.settings, new Date())
   } else if (type === 'take-pass') {
-    if (!hasWaited(state.pass, state.settings, new Date())) return { ...viewOf(state), error: 'Wait out the pause first.' }
+    if (!hasWaited(state.pass, state.settings, new Date())) return { ...view(), error: 'Wait out the pause first.' }
     state.pass = takePass(state.pass, state.settings, new Date(), payload.minutes)
   } else if (type === 'connect') {
     clearDemo()
@@ -405,7 +520,7 @@ export async function send(type, payload = {}) {
     return { grades: { groups: normalizeGroups(sample.groups), weighted: Boolean(sample.course.apply_assignment_group_weights), scheme: normalizeScheme(schemeRows(sample.course.grading_scheme)), at: Date.now() } }
   }
   if (type === 'save-grade-prefs') state.gradePrefs = { ...state.gradePrefs, [payload.course]: { ...state.gradePrefs?.[payload.course], ...payload.patch } }
-  if (type === 'test-notification') return { ...viewOf(state), notifyTest: { ok: true, level: 'granted' } }
+  if (type === 'test-notification') return { ...view(), notifyTest: { ok: true, level: 'granted' } }
   if (type !== 'get-state') queueMicrotask(changed)
-  return viewOf(state)
+  return view()
 }

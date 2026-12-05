@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { GuideError, errorKind, guideRequest, makeGuide, readGuide } from '../src/lib/claude.js'
-import { GUIDE_SCHEMA, checkGuide } from '../src/lib/study.js'
+import { GuideError, checkAnswers, errorKind, explainQuestion, guideRequest, makeGuide, markAnswer, readGuide } from '../src/lib/claude.js'
+import { CHECK_SCHEMA, GUIDE_SCHEMA, MARK_SCHEMA, buildPrompt, checkGuide } from '../src/lib/study.js'
 
 const KEY = 'test-key-not-real'
 
@@ -114,4 +114,103 @@ test('cancelling rejects with an AbortError, not a GuideError', async () => {
   const error = await pending.catch((e) => e)
   assert.equal(error.name, 'AbortError')
   assert.ok(!(error instanceof GuideError))
+})
+
+// ---- attachments and the small requests ------------------------------------------------
+
+const BANNED = ['temperature', 'top_p', 'top_k', 'tool_choice', 'tools', 'fallbacks', 'output_format', 'citations', 'budget_tokens', 'disabled', 'stop_sequences']
+function assertClean(body) {
+  const json = JSON.stringify(body)
+  for (const word of BANNED) assert.ok(!json.includes(`"${word}"`), `${word} is not sent`)
+  assert.ok(!json.includes(KEY), 'the key is a header, never in the body')
+}
+const bodyOf = (calls) => JSON.parse(calls[0].init.body)
+const PDF = { kind: 'pdf', name: 'Unit 4 slides.pdf', mediaType: 'application/pdf', data: 'JVBERi0xLjQK', from: 'canvas' }
+
+test('makeGuide sends the content array with attached files in place of the text', async () => {
+  const { system, user, content } = buildPrompt({ item: { title: 'Unit test' }, sources: [], attachments: [PDF], now: new Date(2026, 2, 10) })
+  const { fetchFn, calls } = fakeFetch(() => streamOf(JSON.stringify(GUIDE)))
+  await makeGuide({ apiKey: KEY, model: 'claude-opus-5-5', system, user, content, fetchFn })
+  const body = bodyOf(calls)
+  assert.deepEqual(body.messages, [{ role: 'user', content }])
+  assert.deepEqual(body.messages[0].content.map((b) => b.type), ['text', 'document', 'text'])
+  assertClean(body)
+  assert.deepEqual(guideRequest({ system: 's', user: 'u', content: [] }).messages, [{ role: 'user', content: 'u' }], 'an empty array falls back to the text')
+})
+
+test('checkAnswers: helper model, effort low, the check schema, and the answers back', async () => {
+  const answers = [{ id: 'q5', choice: 'b5' }, { id: 'q10', choice: 'a10' }]
+  const content = [{ type: 'text', text: 'QUESTIONS' }]
+  for (const [model, expected] of [['claude-opus-5-5', 'claude-sonnet-5-5'], ['claude-sonnet-5-5', 'claude-sonnet-5-5'], ['claude-haiku-5-5', 'claude-haiku-5-5']]) {
+    const { fetchFn, calls } = fakeFetch(() => streamOf(JSON.stringify({ answers: [...answers, { id: 3, choice: 'x' }] })))
+    assert.deepEqual(await checkAnswers({ apiKey: KEY, model, system: 'CHECK', content, fetchFn }), answers, 'malformed entries are left out')
+    const body = bodyOf(calls)
+    assert.equal(body.model, expected)
+    assert.equal(body.stream, true)
+    assert.ok(body.max_tokens >= 8000, 'room for thinking')
+    assert.deepEqual(body.thinking, { type: 'adaptive' })
+    assert.deepEqual(body.output_config, { effort: 'low', format: { type: 'json_schema', schema: CHECK_SCHEMA } })
+    assert.equal(body.system, 'CHECK')
+    assert.deepEqual(body.messages, [{ role: 'user', content }])
+    assertClean(body)
+  }
+  assert.equal(await kindOf(checkAnswers({ apiKey: KEY, model: 'claude-opus-5-5', system: 's', content, fetchFn: fakeFetch(() => streamOf('{"nope":1}')).fetchFn })), 'bad')
+})
+
+test('markAnswer: always Haiku, effort low, the mark schema, verdict and feedback back', async () => {
+  const { fetchFn, calls } = fakeFetch(() => streamOf(JSON.stringify({ verdict: 'partly', feedback: ' Missing the second step. ' })))
+  assert.deepEqual(await markAnswer({ apiKey: KEY, system: 'MARK', user: 'ANSWER', fetchFn }), { verdict: 'partly', feedback: 'Missing the second step.' })
+  const body = bodyOf(calls)
+  assert.equal(body.model, 'claude-haiku-5-5')
+  assert.ok(body.max_tokens >= 4000)
+  assert.deepEqual(body.thinking, { type: 'adaptive' })
+  assert.deepEqual(body.output_config, { effort: 'low', format: { type: 'json_schema', schema: MARK_SCHEMA } })
+  assert.deepEqual(body.messages, [{ role: 'user', content: 'ANSWER' }])
+  assertClean(body)
+  assert.equal(await kindOf(markAnswer({ apiKey: KEY, system: 's', user: 'u', fetchFn: fakeFetch(() => streamOf('{"verdict":"maybe","feedback":""}')).fetchFn })), 'bad')
+})
+
+test('explainQuestion: helper model, effort low, no schema, streams the text so far', async () => {
+  const text = 'The stem changes to tuv-, so the ending is -e, not -é.'
+  const { fetchFn, calls } = fakeFetch(() => streamOf(text))
+  const seen = []
+  assert.equal(await explainQuestion({ apiKey: KEY, model: 'claude-opus-5-5', system: 'EXPLAIN', user: 'Q', onText: (soFar) => seen.push(soFar), fetchFn }), text)
+  assert.deepEqual(seen, [text.slice(0, Math.ceil(text.length / 2)), text])
+  const body = bodyOf(calls)
+  assert.equal(body.model, 'claude-sonnet-5-5')
+  assert.deepEqual(body.thinking, { type: 'adaptive' })
+  assert.deepEqual(body.output_config, { effort: 'low' })
+  assert.deepEqual(body.messages, [{ role: 'user', content: 'Q' }])
+  assertClean(body)
+  assert.equal(await kindOf(explainQuestion({ apiKey: KEY, system: 's', user: 'u', fetchFn: fakeFetch(() => streamOf('   ')).fetchFn })), 'bad')
+})
+
+test('the small requests map failures like makeGuide, and never put the key in an error', async () => {
+  const calls = {
+    check: (fetchFn) => checkAnswers({ apiKey: KEY, model: 'claude-opus-5-5', system: 's', content: [{ type: 'text', text: 'c' }], fetchFn }),
+    mark: (fetchFn) => markAnswer({ apiKey: KEY, system: 's', user: 'u', fetchFn }),
+    explain: (fetchFn) => explainQuestion({ apiKey: KEY, model: 'claude-haiku-5-5', system: 's', user: 'u', fetchFn }),
+  }
+  const down = async () => {
+    throw new TypeError('Failed to fetch')
+  }
+  for (const [name, call] of Object.entries(calls)) {
+    assert.equal(await kindOf(call(fakeFetch(() => failure(401, 'authentication_error')).fetchFn)), 'key', name)
+    assert.equal(await kindOf(call(fakeFetch(() => failure(429, 'rate_limit_error')).fetchFn)), 'busy', name)
+    assert.equal(await kindOf(call(fakeFetch(() => failure(400, 'invalid_request_error')).fetchFn)), 'bad', name)
+    assert.equal(await kindOf(call(fakeFetch(() => streamOf('', 'refusal')).fetchFn)), 'refused', name)
+    assert.equal(await kindOf(call(fakeFetch(() => streamOf('{"answers":[', 'max_tokens')).fetchFn)), 'cutoff', name)
+    assert.equal(await kindOf(call(down)), 'offline', name)
+    const error = await call(fakeFetch(() => failure(403, 'permission_error')).fetchFn).catch((e) => e)
+    assert.ok(!`${error.message} ${error.stack} ${JSON.stringify(error)}`.includes(KEY), name)
+  }
+  assert.equal(await kindOf(markAnswer({ apiKey: '', system: 's', user: 'u', fetchFn: down })), 'key')
+
+  const controller = new AbortController()
+  const hang = (_url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+  const pending = explainQuestion({ apiKey: KEY, system: 's', user: 'u', fetchFn: hang, signal: controller.signal })
+  setTimeout(() => controller.abort(), 10)
+  const aborted = await pending.catch((e) => e)
+  assert.equal(aborted.name, 'AbortError')
+  assert.ok(!(aborted instanceof GuideError))
 })

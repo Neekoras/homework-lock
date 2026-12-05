@@ -1,7 +1,7 @@
 import { onChange, openDashboard, send } from '../lib/bridge.js'
 import { cleanSite, ranked, returnUrl, PASS_MIN_MINUTES as PASS_MIN, PASS_MAX_MINUTES as PASS_MAX } from '../lib/lock.js'
 import { pickQuote } from './quotes.js'
-import { applyTheme, el, focusItem, minutesLabel, rankedList, slowButton, startTicker, timeLeft, workList } from '../lib/render.js'
+import { applyTheme, el, focusItem, minutesLabel, rankedList, slowButton, startTicker, studyAction, timeLeft, workList } from '../lib/render.js'
 import { holdFocus } from '../lib/focus.js'
 
 const app = document.getElementById('app')
@@ -54,22 +54,32 @@ function canvasNotice(view) {
 /** The tick box is the way out for work Canvas can't see handed in. Said in the open, not only in a hover title. */
 const tickNote = () => el('p', { class: 'list-note', text: 'Finished on paper, or can’t hand it in? Tick it and it stops blocking.' })
 
-/** What makes the wall go away: finishing homework, and for a test (which can't be finished early) ticking it as studied. */
-function wayOut(blocking) {
+/**
+ * What makes the wall go away: finishing homework, and for a test (which can't be finished early) ticking it as studied.
+ * When a blocking test has today's study session ready, the sentence points at the session: finishing it ticks the test.
+ */
+function wayOut(blocking, study) {
   const n = blocking.length
   const tests = blocking.filter((item) => item.isTest).length
   const ending = 'and this page goes away on its own.'
+  const session = blocking.some((item) => studyAction(item, study)?.kind === 'session')
+  const tick = `tick ${tests === 1 ? 'the test' : 'each test'} when you’ve studied today`
   if (!tests) return `Finish ${n === 1 ? 'it' : 'them'} ${ending}`
-  if (tests === n) return `Tick ${n === 1 ? 'the test' : 'each test'} when you’ve studied today, ${ending}`
+  if (tests === n) return session ? `Finish today’s study session, or ${tick}, ${ending}` : `Tick ${n === 1 ? 'the test' : 'each test'} when you’ve studied today, ${ending}`
+  if (session) return `Finish the homework, then today’s study session or ${tick}, ${ending}`
   return `Finish the homework, tick the ${tests === 1 ? 'test' : 'tests'} when you’ve studied today, ${ending}`
 }
 
 /**
  * The main button: straight to the most urgent thing that's blocking, on its own Canvas page.
  * Only ever the link Canvas gave for that item. With none, Canvas's front page; with no Canvas, nothing.
+ * When that item is a test, its study session (or making its guide) is the better way to clear it, so the
+ * button goes there instead, in this tab. Still one button: the other blocking tests have their row links.
  */
 function startLink(view) {
   const top = ranked(view.lock.blocking ?? [], view.manualDone, new Date())[0]
+  const study = top ? studyAction(top, view.study) : null
+  if (study) return el('a', { class: 'btn primary', href: study.href, title: top.title, 'aria-label': `${study.label} for ${top.title}`, text: study.label })
   if (/^https?:\/\//.test(top?.url ?? '')) return el('a', { class: 'btn primary start-link', href: top.url, title: top.title }, 'Start: ', el('span', { class: 'start-title', text: top.title }))
   return view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Open Canvas' }) : null
 }
@@ -157,7 +167,7 @@ async function draw(view) {
   }
 
   const n = view.lock.blocking.length
-  const list = workList(view.lock.blocking, { view, onToggle: toggle, onEstimate: setEstimate })
+  const list = workList(view.lock.blocking, { view, onToggle: toggle, onEstimate: setEstimate, study: 'here' })
 
   if (pausing) {
     // A pause, not a wall: wait a few seconds looking at what's due, then choose.
@@ -258,7 +268,7 @@ async function draw(view) {
         'div',
         { class: 'b-text' },
     heading,
-    el('p', { class: 'lede', text: `${n} thing${n === 1 ? ' is' : 's are'} due first. ${wayOut(view.lock.blocking)}` }),
+    el('p', { class: 'lede', text: `${n} thing${n === 1 ? ' is' : 's are'} due first. ${wayOut(view.lock.blocking, view.study)}` }),
     canvasNotice(view) || null,
     el(
       'div',

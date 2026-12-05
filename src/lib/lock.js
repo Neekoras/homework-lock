@@ -56,6 +56,8 @@ export const DEFAULT_SETTINGS = {
     // A summary of today's work at this local time. null = off.
     dailyAt: '16:00',
   },
+  // On a day a study guide has a session to do, say so (with the daily summary, or after 3 PM). Needs `notify.enabled`.
+  studyReminders: true,
 }
 
 export function withDefaults(settings) {

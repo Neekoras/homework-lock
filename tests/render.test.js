@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { courseColor, courseOrder, focusItem, lockSentence, showsStudyGuide, studyGuideHref, studyLink } from '../src/lib/render.js'
+import { courseColor, courseOrder, focusItem, lockSentence, showsStudyGuide, studyAction, studyGuideHref, studyLink } from '../src/lib/render.js'
 
 const lock = (reason, n = 3) => ({ reason, blocking: Array.from({ length: n }, (_, i) => ({ id: `b${i}` })) })
 
@@ -143,4 +143,29 @@ test('from the pop-up it opens a new tab, and a list that does not ask for it ge
   assert.equal(link.attrs.target, '_blank')
   assert.equal(withPage(() => studyLink(exam, null, at)), null)
   assert.equal(withPage(() => studyLink({ ...exam, isTest: false }, 'here', at)), null, 'homework rows have no button')
+})
+
+// ---- the blocked page's main button for a test ----
+
+const ready = { state: 'ready', index: 1, total: 3, kind: 'relearn' }
+
+test('a test with today\'s session ready leads to that session', () => {
+  assert.deepEqual(studyAction(exam, { [exam.id]: ready }, at), { kind: 'session', label: 'Start today’s study session', href: '../study/study.html?item=assignment-41' })
+})
+
+test('a test with no guide leads to making one', () => {
+  assert.deepEqual(studyAction(exam, {}, at), { kind: 'make', label: 'Make a study guide', href: '../study/study.html?item=assignment-41' })
+  assert.equal(studyAction(exam, { other: ready }, at).kind, 'make', 'a guide for another test does not count')
+})
+
+test('a session done today, not due yet, or all finished keeps the usual button', () => {
+  for (const state of ['done', 'later', 'finished']) assert.equal(studyAction(exam, { [exam.id]: { ...ready, state } }, at), null, state)
+})
+
+test('homework, a past or handed-in test, or no study map at all keeps the usual button', () => {
+  assert.equal(studyAction({ ...exam, isTest: false }, {}, at), null, 'homework')
+  assert.equal(studyAction({ ...exam, dueAt: '2026-03-01T14:00:00Z' }, {}, at), null, 'a test that has passed')
+  assert.equal(studyAction({ ...exam, status: 'done' }, {}, at), null, 'handed in')
+  assert.equal(studyAction(exam, undefined, at), null, 'an older worker sends no map: nothing is known about guides')
+  assert.equal(studyAction(null, {}, at), null, 'nothing blocking')
 })

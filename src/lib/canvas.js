@@ -8,11 +8,94 @@ import { normalizeScheme } from './grades.js'
 import { htmlToText, trimSources } from './study.js'
 
 export class CanvasError extends Error {
-  /** @param {string} message @param {'login'|'address'|'network'|'server'|'busy'|'unavailable'} kind */
+  /**
+   * @param {string} message
+   * @param {'login'|'address'|'network'|'server'|'busy'|'unavailable'|'permission'|'too-big'|'not-pdf'|'bad'} kind
+   *   The last four only come from downloading a PDF (`studyFile`).
+   */
   constructor(message, kind) {
     super(message)
     this.kind = kind
   }
+}
+
+/**
+ * Where Instructure-hosted Canvas keeps the bytes of a file: a file's download link redirects there.
+ * Chrome only lets the worker read it with this host permission, which the study page asks for when a PDF is ticked.
+ */
+export const FILES_ORIGINS = ['https://*.inscloudgate.net/*']
+/** The largest PDF read, the same cap Anthropic puts on one document. */
+export const PDF_MAX_BYTES = 10_000_000
+const MOST_FILES = 6
+
+/** Bytes as base64. In slices, because spreading a few megabytes into one call overflows the stack. */
+export function toBase64(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  let binary = ''
+  for (let i = 0; i < view.length; i += 0x8000) binary += String.fromCharCode.apply(null, view.subarray(i, i + 0x8000))
+  return btoa(binary)
+}
+
+/** Whether a file's final address is one a PDF may come from: the Canvas site itself, or Instructure's file store. */
+export function allowedFileUrl(url, baseUrl) {
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (parsed.origin === new URL(baseUrl).origin) return true
+  return parsed.protocol === 'https:' && parsed.hostname.endsWith('.inscloudgate.net')
+}
+
+/**
+ * A response's bytes, stopping as soon as there are more than `max`: a server that leaves out its length, or
+ * gives the wrong one, still can't make the worker hold a huge file.
+ */
+export async function readCapped(response, max) {
+  const tooBig = () => new CanvasError('That PDF is bigger than 10 MB.', 'too-big')
+  if (!response.body?.getReader) {
+    const whole = new Uint8Array(await response.arrayBuffer())
+    if (whole.length > max) throw tooBig()
+    return whole
+  }
+  const reader = response.body.getReader()
+  const chunks = []
+  let total = 0
+  for (;;) {
+    let step
+    try {
+      step = await reader.read()
+    } catch {
+      throw new CanvasError("Couldn't reach Canvas. Check your connection.", 'network')
+    }
+    if (step.done) break
+    total += step.value.length
+    if (total > max) {
+      reader.cancel().catch(() => {})
+      throw tooBig()
+    }
+    chunks.push(step.value)
+  }
+  const bytes = new Uint8Array(total)
+  let at = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, at)
+    at += chunk.length
+  }
+  return bytes
+}
+
+/** A module's file the student could read and send: a PDF small enough, not locked or hidden. */
+export function readablePdf(file) {
+  return (
+    Boolean(file) &&
+    file['content-type'] === 'application/pdf' &&
+    Number(file.size) > 0 &&
+    Number(file.size) <= PDF_MAX_BYTES &&
+    !file.locked_for_user &&
+    !file.hidden_for_user
+  )
 }
 
 const TEST_WORDS = /\b(test|exam|quiz|midterm|final|assessment|frq)\b/i
@@ -479,8 +562,9 @@ export function canvasClient(baseUrl, { fetch: fetchFn = fetch, token } = {}) {
      * What Canvas has about a test and the lessons leading up to it, most useful first, for writing a study guide:
      * the test's own description, the pages and homework before it in its module (or, with no module, the homework
      * due since the last test), recent announcements, and the parts of the syllabus that mention it.
-     * About a dozen requests. A part Canvas won't share is named in `skipped`; a logged-out or busy Canvas is thrown.
-     * @returns {Promise<{ sources: { kind: string, title: string, date: string|null, text: string }[], skipped: string[] }>}
+     * About a dozen requests, plus one for each of up to 6 files in the unit. A part Canvas won't share is named in
+     * `skipped`; a logged-out or busy Canvas is thrown. `files` are the unit's PDFs the student could send, nearest first.
+     * @returns {Promise<{ sources: { kind: string, title: string, date: string|null, text: string }[], skipped: string[], files: { id: string, name: string, size: number }[] }>}
      */
     async studyMaterial(courseId, item, now = new Date()) {
       if (!isId(courseId)) throw new CanvasError('That course can’t be read from Canvas.', 'server')
@@ -513,7 +597,17 @@ export function canvasClient(baseUrl, { fetch: fetchFn = fetch, token } = {}) {
         lessons.push(...(await Promise.all(readable.slice(i, i + 3).map((entry) => part('pages', () => readLesson(course, entry))))))
       }
       const read = lessons.filter(Boolean)
-      // Files (PDFs, slides) aren't downloaded: their names alone say what the unit covered.
+      // PDFs the student could pick to send with the guide: each one's details are asked for, nearest the test first.
+      // Only listed here; nothing is downloaded until the student ticks one (see `studyFile`).
+      const candidates = entries.filter((entry) => entry?.type === 'File' && isId(entry.content_id)).slice(0, MOST_FILES)
+      const details = []
+      for (let i = 0; i < candidates.length; i += 3) {
+        details.push(...(await Promise.all(candidates.slice(i, i + 3).map((entry) => get(`${course}/files/${entry.content_id}`, WONT_SHARE).then((r) => r.data, () => null)))))
+      }
+      const pdfs = details
+        .filter(readablePdf)
+        .map((file) => ({ id: String(file.id), name: String(file.display_name ?? file.filename ?? 'Untitled.pdf'), size: Number(file.size) }))
+      // Every file is still named (slides, a locked PDF, and a PDF the student leaves unticked): the names alone say what the unit covered.
       const files = entries.filter((entry) => entry?.type === 'File' && entry.title).map((entry) => entry.title)
 
       // No module holds the test, or nothing readable comes before it: use the homework from the same stretch instead.
@@ -534,7 +628,61 @@ export function canvasClient(baseUrl, { fetch: fetchFn = fetch, token } = {}) {
         ...(news ?? []),
         syllabus,
       ].filter((s) => s && s.text)
-      return { sources: trimSources(sources), skipped }
+      return { sources: trimSources(sources), skipped, files: pdfs }
+    },
+
+    /**
+     * Download one PDF from a course, for the student to send with their guide: its details first, then its bytes.
+     * Canvas answers a file's download link with a redirect, to the file store on Instructure's own sites
+     * (`*.inscloudgate.net`) or to itself on a school's own server, so the redirect is followed here (`get()` reads
+     * any redirect as "logged out"). Anything that ends up somewhere else is refused.
+     * Throws a CanvasError whose kind is 'permission', 'too-big', 'not-pdf', 'unavailable', 'login', 'network' or 'bad'.
+     * @param {{ hasOrigins?: (origins: string[]) => Promise<boolean> }} [options] Whether Chrome has given the file store's host permission.
+     * @returns {Promise<{ name: string, mediaType: 'application/pdf', data: string, size: number }>}
+     */
+    async studyFile(courseId, fileId, { hasOrigins = async () => true } = {}) {
+      if (!isId(courseId) || !isId(fileId)) throw new CanvasError('That file can’t be read from Canvas.', 'bad')
+      let file
+      try {
+        file = (await get(`/api/v1/courses/${courseId}/files/${fileId}`, { refused: "Canvas won't share that file." })).data
+      } catch (error) {
+        const kind = error?.kind === 'login' ? 'login' : error?.kind === 'network' || error?.kind === 'busy' ? 'network' : 'unavailable'
+        throw new CanvasError(error?.message ?? 'That file can’t be read from Canvas.', kind)
+      }
+      if (!file || typeof file !== 'object' || file.locked_for_user || file.hidden_for_user || typeof file.url !== 'string' || !file.url)
+        throw new CanvasError('That file isn’t open to you in Canvas.', 'unavailable')
+      if (file['content-type'] && file['content-type'] !== 'application/pdf') throw new CanvasError('That file isn’t a PDF.', 'not-pdf')
+      if (Number(file.size) > PDF_MAX_BYTES) throw new CanvasError('That PDF is bigger than 10 MB.', 'too-big')
+      // The download link itself must be on the Canvas site; only its redirect may go to the file store.
+      if (!allowedFileUrl(file.url, baseUrl) || new URL(file.url).origin !== new URL(baseUrl).origin)
+        throw new CanvasError('That file is kept somewhere Homework Lock doesn’t read from.', 'unavailable')
+
+      let response
+      try {
+        response = await fetchFn(file.url, {
+          credentials: token ? 'omit' : 'include',
+          redirect: 'follow',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        })
+      } catch {
+        // Chrome refuses the file store without its host permission, and says only that the request failed.
+        if (!(await hasOrigins(FILES_ORIGINS).catch(() => false)))
+          throw new CanvasError('Homework Lock needs permission to read files from Canvas.', 'permission')
+        throw new CanvasError("Couldn't reach Canvas. Check your connection.", 'network')
+      }
+      const finalUrl = response.url || file.url
+      if (!allowedFileUrl(finalUrl, baseUrl)) throw new CanvasError('That file is kept somewhere Homework Lock doesn’t read from.', 'unavailable')
+      // Logged out: Canvas answers 401, or sends the download to its login page.
+      if (response.status === 401 || (new URL(finalUrl).origin === new URL(baseUrl).origin && /^\/login(\/|$)/.test(new URL(finalUrl).pathname)))
+        throw new CanvasError(`Log in to Canvas at ${new URL(baseUrl).host} in this browser, then try again.`, 'login')
+      if (!response.ok) throw new CanvasError(`Canvas couldn't send that file (${response.status}).`, 'unavailable')
+      if (Number(response.headers.get('Content-Length')) > PDF_MAX_BYTES) throw new CanvasError('That PDF is bigger than 10 MB.', 'too-big')
+
+      const bytes = await readCapped(response, PDF_MAX_BYTES)
+      // "%PDF": anything else (an HTML page, a renamed Word file) can't be sent as a PDF.
+      if (bytes.length < 4 || bytes[0] !== 0x25 || bytes[1] !== 0x50 || bytes[2] !== 0x44 || bytes[3] !== 0x46)
+        throw new CanvasError('That file isn’t a PDF.', 'not-pdf')
+      return { name: String(file.display_name ?? file.filename ?? 'Untitled.pdf'), mediaType: 'application/pdf', data: toBase64(bytes), size: bytes.length }
     },
 
     /** Work due from two weeks ago (to catch missing work) to four weeks ahead. */
