@@ -203,15 +203,16 @@ export function inboxView(inbox, items, manualDone, now) {
     }
     const due = item.dueAt ? new Date(item.dueAt).getTime() : null
     const late = due !== null && due < now.getTime()
-    const timing = due === null ? 'No due date' : late ? 'Late' : `${item.isTest ? 'Is' : 'Due'} ${when(due, now)}`
+    const timing = due === null ? 'No due date' : late ? 'Late' : `${item.isTest ? 'Test' : 'Due'} ${when(due, now)}`
     const lead = entry.kind === 'new' ? 'New' : entry.kind === 'moved' ? 'Date changed' : null
     out.push({
       id: entry.id,
       kind: entry.kind,
       itemId: item.id,
       title: item.title,
-      // "Due in 3 hours (Bio)", "New: late (Bio)"
-      detail: `${lead ? `${lead}: ${timing.toLowerCase()}` : timing}${item.course ? ` (${item.course})` : ''}`,
+      // "Due in 3 hours (Bio)", "New: late (Bio)", "New: test Friday at 2:45 PM (Bio)". Only the first letter is
+      // lowered, so day and month names and AM/PM keep their capitals.
+      detail: `${lead ? `${lead}: ${timing[0].toLowerCase()}${timing.slice(1)}` : timing}${item.course ? ` (${item.course})` : ''}`,
       url: item.url ?? null,
       late,
       isTest: Boolean(item.isTest),
