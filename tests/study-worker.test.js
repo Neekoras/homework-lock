@@ -24,6 +24,7 @@ const pick = (keys) => {
 }
 const listener = () => ({ addListener() {} })
 let onMessage
+let onClicked
 const logged = []
 for (const level of ['log', 'info', 'warn', 'error', 'debug']) console[level] = (...args) => logged.push(args.map(String).join(' '))
 
@@ -40,11 +41,11 @@ globalThis.chrome = {
     onChanged: listener(),
   },
   alarms: { get: async () => null, create() {}, clear: async () => true, clearAll: async () => true, onAlarm: listener() },
-  notifications: { create: async () => {}, clear() {}, getAll: async () => ({}), getPermissionLevel: async () => 'granted', onClicked: listener() },
+  notifications: { create: async () => {}, clear() {}, getAll: async () => ({}), getPermissionLevel: async () => 'granted', onClicked: { addListener: (fn) => (onClicked = fn) } },
   declarativeNetRequest: { getDynamicRules: async () => [], updateDynamicRules: async () => {} },
   action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
   tabs: { query: async () => [], update() {}, create() {} },
-  permissions: { getAll: async () => ({ origins: [] }), remove: async () => true },
+  permissions: { getAll: async () => ({ origins: [] }), remove: async () => true, contains: async () => true },
 }
 
 // The fake Canvas wants its session cookie, as a browser would send it.
@@ -91,6 +92,10 @@ test('the fake Canvas answers what a study guide asks: the test, its module, an 
   ])
   assert.match(sources[0].text, /^Covers sections 5\.1 to 5\.4/)
   assert.match(sources[3].text, /π\/6: \(√3\/2, 1\/2\)/)
+  // The unit's PDF can be picked; its slides are only named.
+  const { files } = await canvasClient(CANVAS, { fetch: withSession }).studyMaterial(11, item)
+  assert.deepEqual(files.map(({ id, name }) => [id, name]), [['77', 'Unit 5 formula sheet.pdf']])
+  assert.match(sources.find((s) => s.title === 'Files in this unit').text, /Unit 5 slides\.pptx/)
   assert.equal(sources.at(-1).text, 'Unit 5: Trigonometric functions. The unit circle, graphs of sine and cosine, identities, equations.')
   // A quiz the fake Canvas knows nothing more about: not an error, just nothing to go on but the news and syllabus.
   const quiz = { id: 'quiz-2', type: 'quiz', title: 'Quiz 3: Neural network structure', dueAt: item.dueAt, courseId: 11, plannableId: 2 }
@@ -116,7 +121,7 @@ test('study-get: the test with its ids, no guide yet, the key and the model', as
   assert.deepEqual((await send('study-get', { itemId: item.id })).item, { ...old, courseId: 11, plannableId: '6' })
   assert.equal((await send('study-get', { itemId: 'custom-1' })).item.courseId, null)
   // Nothing in Canvas to read about the student's own task, and Canvas isn't asked.
-  assert.deepEqual(await send('study-material', { itemId: 'custom-1' }), { sources: [], skipped: [] })
+  assert.deepEqual(await send('study-material', { itemId: 'custom-1' }), { sources: [], skipped: [], files: [] })
 })
 
 test('study-material reads Canvas, and reports problems the way course-grades does', async () => {
@@ -160,7 +165,7 @@ test('every study failure says what kind it is, so the page never tells a studen
   assert.deepEqual(await send('study-material', { itemId: item.id }), { error: 'Connect Canvas first.', kind: 'login' })
   // The student's own task needs no Canvas at all.
   stored.customTasks = [{ id: 'custom-1', title: 'Study for the SAT', type: 'custom', isTest: true, isCustom: true, course: 'Personal', dueAt: null, url: null, status: 'todo' }]
-  assert.deepEqual(await send('study-material', { itemId: 'custom-1' }), { sources: [], skipped: [] })
+  assert.deepEqual(await send('study-material', { itemId: 'custom-1' }), { sources: [], skipped: [], files: [] })
 })
 
 test('a test Canvas has stopped listing can still have its guide remade, from the copy saved with the guide', async () => {
@@ -298,7 +303,7 @@ test('the sample: ready-made guides, no Canvas and no key needed, and the studen
   assert.equal((await send('study-material', { itemId: 'assignment-nope' })).kind, 'sample')
   // The student's own test has no Canvas course in the sample either: nothing to read, and no error.
   stored.customTasks = [...(stored.customTasks ?? []), { id: 'custom-7', title: 'Study for the SAT', type: 'custom', isTest: true, isCustom: true, course: 'Personal', dueAt: null, url: null, status: 'todo' }]
-  assert.deepEqual(await send('study-material', { itemId: 'custom-7' }), { sources: [], skipped: [] })
+  assert.deepEqual(await send('study-material', { itemId: 'custom-7' }), { sources: [], skipped: [], files: [] })
   stored.customTasks = stored.customTasks.filter((task) => task.id !== 'custom-7')
   // Progress on the ready-made guide is kept while the sample is on.
   const progress = { answers: { q1: { right: 1, wrong: 0, lastDay: dayKey(new Date()), sure: 'knew' } }, sessionsDone: { 0: dayKey(new Date()) } }
@@ -348,4 +353,81 @@ test('a refresh tidies old guides away and leaves the rest', async () => {
   stored.studyGuides['assignment-777'] = { ...entryOf(), item: { id: 'assignment-777', dueAt: new Date(Date.now() - 15 * DAY).toISOString() } }
   await send('refresh')
   assert.deepEqual(Object.keys(stored.studyGuides), [item.id])
+})
+
+// ---- PDFs, the study map and study reminders -----------------------------------------------------
+
+test('study-file downloads a PDF the unit lists, following Canvas’s redirect, and refuses what it can’t read', async () => {
+  const item = await connected()
+  const { files } = await send('study-material', { itemId: item.id })
+  const file = await send('study-file', { itemId: item.id, fileId: files[0].id })
+  assert.equal(file.name, 'Unit 5 formula sheet.pdf')
+  assert.equal(file.mediaType, 'application/pdf')
+  assert.equal(file.size, files[0].size)
+  assert.equal(Buffer.from(file.data, 'base64').subarray(0, 4).toString(), '%PDF')
+  // Slides are not a PDF; an unknown file isn't Canvas's to share; nonsense is refused before Canvas is asked.
+  assert.equal((await send('study-file', { itemId: item.id, fileId: '78' })).kind, 'not-pdf')
+  assert.equal((await send('study-file', { itemId: item.id, fileId: '79' })).kind, 'unavailable')
+  assert.equal((await send('study-file', { itemId: item.id, fileId: '../x' })).kind, 'bad')
+  assert.equal((await send('study-file', { itemId: 'assignment-nope', fileId: '77' })).kind, 'gone')
+  // Logged out of Canvas.
+  globalThis.fetch = realFetch
+  const failed = await send('study-file', { itemId: item.id, fileId: '77' })
+  globalThis.fetch = withSession
+  assert.equal(failed.kind, 'login')
+  assert.equal(typeof failed.error, 'string')
+  // Nothing about the file is kept.
+  assert.ok(!JSON.stringify(stored).includes(file.data.slice(0, 40)))
+})
+
+test('the sample hands over its own small PDF, without asking anyone', async () => {
+  await connected()
+  await send('disconnect')
+  await send('start-demo')
+  let asked = 0
+  globalThis.fetch = () => (asked++, Promise.reject(new Error('no requests in the sample')))
+  const sampleTest = demoItems(new Date()).find((i) => i.title === 'Unit 5 test')
+  const { files } = await send('study-material', { itemId: sampleTest.id })
+  assert.equal(files.length, 1)
+  const file = await send('study-file', { itemId: sampleTest.id, fileId: files[0].id })
+  assert.equal(file.mediaType, 'application/pdf')
+  assert.equal(Buffer.from(file.data, 'base64').subarray(0, 4).toString(), '%PDF')
+  assert.equal((await send('study-file', { itemId: sampleTest.id, fileId: '77' })).kind, 'sample')
+  assert.equal(asked, 0)
+  globalThis.fetch = withSession
+  await send('leave-demo')
+})
+
+test('get-state carries where each guide is today, and a study day sends one reminder that opens the session', async () => {
+  const item = await connected()
+  const today = dayKey(new Date())
+  const sessions = [{ day: today, kind: 'learn', questionIds: ['q1'] }, { day: dayKey(new Date(Date.now() + 2 * DAY)), kind: 'mock', questionIds: ['q1'] }]
+  await send('study-save', { itemId: item.id, entry: entryOf({ sessions }) })
+  assert.deepEqual((await send('get-state')).study, { [item.id]: { state: 'ready', index: 0, total: 2, kind: 'learn' } })
+
+  const shown = []
+  chrome.notifications.create = async (id, options) => void shown.push({ id, ...options })
+  const opened = []
+  chrome.tabs.create = ({ url }) => void opened.push(url)
+  // A summary time of midnight, so the reminder is due whatever time the test runs.
+  const settings = (await send('get-state')).settings
+  await send('save-settings', { settings: { ...settings, notify: { ...settings.notify, dailyAt: '00:00' } } })
+  await send('refresh')
+  const study = shown.filter((n) => n.id.startsWith('study:'))
+  assert.equal(study.length, 1)
+  assert.equal(study[0].title, 'Study session 1 of 2: Unit 5 test')
+  assert.equal(study[0].message, `${item.course}: about 10 minutes`)
+  assert.ok(stored.inbox.some((entry) => entry.id === study[0].id && entry.kind === 'study'))
+  await send('refresh')
+  assert.equal(shown.filter((n) => n.id.startsWith('study:')).length, 1) // once a day
+  await onClicked(study[0].id)
+  assert.deepEqual(opened, [`chrome-extension://test/src/study/study.html?item=${encodeURIComponent(item.id)}`])
+
+  // Turned off: nothing tomorrow either.
+  stored.sent = {}
+  await send('save-settings', { settings: { ...stored.settings, studyReminders: false } })
+  await send('refresh')
+  assert.equal(shown.filter((n) => n.id.startsWith('study:')).length, 1)
+  chrome.notifications.create = async () => {}
+  chrome.tabs.create = () => {}
 })

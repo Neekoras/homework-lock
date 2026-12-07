@@ -46,6 +46,7 @@ const inbox = createInbox({
   redraw: () => render(),
   onSettings: () => openDashboard('#settings'),
   onSeeList: () => render(), // the list is the pop-up itself
+  newTab: true, // a study session doesn't fit in the pop-up
 })
 
 async function render(view) {

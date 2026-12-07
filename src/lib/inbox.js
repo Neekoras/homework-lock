@@ -7,6 +7,7 @@
 //   redraw()        draw again with what it has (used when the panel closes)
 //   onSettings()    the gear: go to the notification settings
 //   onSeeList()     a summary card's "See list": show the to-do list
+// and `newTab: true` (the pop-up) opens a study session in a new tab rather than in place.
 import { el } from './render.js'
 import { flip, positions } from './motion.js'
 
@@ -35,7 +36,7 @@ export const ICONS = {
   summary: () => icon(svg('path', { d: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01' })),
 }
 
-export function createInbox({ root, send, rerender, redraw, onSettings, onSeeList }) {
+export function createInbox({ root, send, rerender, redraw, onSettings, onSeeList, newTab = false }) {
   let open = false
   let opening = false // the panel grows out of the bell once, not on every redraw
 
@@ -56,6 +57,14 @@ export function createInbox({ root, send, rerender, redraw, onSettings, onSeeLis
     if (e.key !== 'Escape' || !open || document.querySelector('dialog[open]')) return
     close()
   })
+
+  /** The pop-up opens the session in a tab of its own, as it opens the dashboard; the dashboard opens it in place. */
+  function startSession(e, url) {
+    open = false
+    if (!newTab || !globalThis.chrome?.tabs?.create) return
+    e.preventDefault()
+    chrome.tabs.create({ url })
+  }
 
   function button(view) {
     const notices = view.inbox ?? []
@@ -103,7 +112,9 @@ export function createInbox({ root, send, rerender, redraw, onSettings, onSeeLis
         { class: `notice-card${notice.late ? ' is-late' : ''}`, 'data-key': notice.id },
         el('span', { class: 'notice-icon' }, (notice.kind === 'summary' ? ICONS.summary : notice.isTest ? ICONS.test : ICONS.work)()),
         el('div', { class: 'notice-text' }, el('strong', { text: notice.title, title: notice.title }), el('span', { text: notice.detail, title: notice.detail })),
-        notice.url
+        notice.studyUrl
+          ? el('a', { class: 'notice-action', href: notice.studyUrl, ...(newTab ? { target: '_blank' } : {}), text: 'Start session', onclick: (e) => startSession(e, notice.studyUrl) })
+          : notice.url
           ? el('a', { class: 'notice-action', href: notice.url, target: '_blank', rel: 'noreferrer', text: 'Open in Canvas' })
           : notice.canTick
             ? el('button', { class: 'notice-action', type: 'button', text: 'Mark done', onclick: () => leaveThen(node, () => send('mark-done', { id: notice.itemId, done: true })) })

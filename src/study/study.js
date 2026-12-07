@@ -8,12 +8,34 @@ import { dayKey, daysAway, groupOf, whyImportant } from '../lib/lock.js'
 import { holdFocus } from '../lib/focus.js'
 import { settle } from '../lib/motion.js'
 import { confetti } from '../lib/confetti.js'
-import { answerRun, buildPrompt, checkGuide, finishSession, mastery, planSessions, recordAnswer, startRun, todaysSession, trimSources } from '../lib/study.js'
+import { FILES_ORIGINS } from '../lib/canvas.js'
+import {
+  ATTACH_LIMITS,
+  acceptCheck,
+  answerRun,
+  buildCheckPrompt,
+  buildExplainPrompt,
+  buildMarkPrompt,
+  buildPrompt,
+  checkGuide,
+  dropFromRun,
+  finishSession,
+  flagQuestion,
+  mastery,
+  planSessions,
+  recordAnswer,
+  startRun,
+  todaysSession,
+  trimSources,
+  usableAttachments,
+} from '../lib/study.js'
 
 const app = document.getElementById('app')
 const itemId = new URLSearchParams(location.search).get('item') ?? ''
 const inExtension = Boolean(globalThis.chrome?.runtime?.id)
 const ANTHROPIC = ['https://api.anthropic.com/*']
+// Files and photos together stay well under what one request to Anthropic can carry (32 MB, and base64 adds a third).
+const TOTAL_BYTES = 20_000_000
 const SETTINGS = '../dashboard/dashboard.html#settings'
 const DASHBOARD = '../dashboard/dashboard.html'
 const WHAT_IS_SENT = '../privacy/privacy.html#study-guides'
@@ -27,6 +49,15 @@ let maker = null // the AbortController of the guide being made
 let firstDraw = true
 let unsaved = false // the last try at saving progress failed
 const opened = new Map() // which disclosures are open, so a redraw doesn't shut them
+// For the make form. What Canvas has is asked for when the form opens, so its PDFs can be listed, and
+// the same answer is used when the guide is made.
+let material = null // { promise, result } of `study-material`
+let picked = null // the ids of the Canvas PDFs that are ticked; null until the list arrives
+// Files the student added: { id, kind: 'pdf'|'image', name, mediaType, size, data } (data is null while
+// it is being read). Only ever in this page's memory, for the guide being made; never stored.
+let uploads = []
+let preparing = new Set() // the promises of files still being read
+let attachNote = [] // why files weren't added, one sentence each
 
 // ---- small pieces ---------------------------------------------------------------
 
@@ -43,6 +74,7 @@ const icon = (...paths) =>
 const ICONS = {
   check: () => icon('M5 12.5l4.5 4.5L19 7.5'),
   cross: () => icon('M6 6l12 12M18 6L6 18'),
+  partly: () => icon('M6 12h12'),
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -60,7 +92,7 @@ function dayInSentence(day, now) {
 }
 
 const KIND_WORDS = { learn: 'Learn', relearn: 'Go over misses', mock: 'Practice test' }
-const SOURCE_WORDS = { test: 'The test', page: 'Pages', assignment: 'Assignments', announcement: 'Announcements', syllabus: 'Syllabus', discussion: 'Discussions', notes: 'Your notes' }
+const SOURCE_WORDS = { test: 'The test', page: 'Pages', assignment: 'Assignments', announcement: 'Announcements', syllabus: 'Syllabus', discussion: 'Discussions', file: 'PDFs from Canvas', upload: 'Your files', notes: 'Your notes' }
 const SKIPPED_WORDS = { modules: 'modules', pages: 'pages', page: 'pages', announcements: 'announcements', assignments: 'assignments', discussions: 'discussions', syllabus: 'the syllabus', files: 'files', quiz: 'the quiz questions', test: 'the test’s own page' }
 const COUNT_WORDS = ['', 'the session', 'both sessions', 'all three sessions']
 
@@ -68,8 +100,16 @@ const questionsOf = (entry) => entry?.guide?.questions ?? []
 const byId = (entry) => new Map(questionsOf(entry).map((q) => [q.id, q]))
 // Entries from before `lastRight` was recorded only have counts to go on (the same rule lib/study.js uses).
 const lastRight = (a) => a?.lastRight ?? (a ? a.right > 0 && a.wrong === 0 : false)
+const isFlagged = (entry, id) => Boolean(entry?.progress?.flagged?.[id])
+/** The questions still in play: one the student flagged as wrong is never asked again. */
+const askable = (entry) => questionsOf(entry).filter((q) => !isFlagged(entry, q.id))
 /** Questions answered at least once whose last answer was wrong. */
-const missedIds = (entry) => questionsOf(entry).filter((q) => entry.progress?.answers?.[q.id] && !lastRight(entry.progress.answers[q.id])).map((q) => q.id)
+const missedIds = (entry) => askable(entry).filter((q) => entry.progress?.answers?.[q.id] && !lastRight(entry.progress.answers[q.id])).map((q) => q.id)
+
+/** "a", "a and b", "a, b and c". */
+const listWords = (parts) => (parts.length < 3 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`)
+const MB = 1_000_000
+const sizeLabel = (bytes) => (bytes >= MB ? `${(bytes / MB).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`)
 
 /** A bar that is filled by scaling, as the focus bar is. Decoration: the words beside it say the same. */
 const bar = (share, cls = '') => el('div', { class: `focus-progress study-bar ${cls}`.trim(), 'aria-hidden': 'true' }, el('span', { style: `transform:scaleX(${Math.max(0, Math.min(1, share)).toFixed(3)})` }))
@@ -122,7 +162,7 @@ async function load() {
   // on this page is kept here instead.
   if (next.demo && data?.entry) next.entry = data.entry
   if (next.entry && !next.entry.sessions?.length) next.entry = { ...next.entry, sessions: planSessions(next.entry.guide, next.item?.dueAt ?? null, new Date()) }
-  if (next.entry) next.entry.progress = { answers: next.entry.progress?.answers ?? {}, sessionsDone: next.entry.progress?.sessionsDone ?? {} }
+  if (next.entry) next.entry.progress = { ...next.entry.progress, answers: next.entry.progress?.answers ?? {}, sessionsDone: next.entry.progress?.sessionsDone ?? {} }
   data = next
   skipEmptySessions()
 }
@@ -146,11 +186,22 @@ function skipEmptySessions() {
     sessionsDone[i] = typeof day === 'string' && day < today ? day : yesterday
     skipped = true
   }
-  if (skipped) keep({ answers: entry.progress.answers, sessionsDone })
+  if (skipped) keep({ ...entry.progress, sessionsDone })
+}
+
+/** While a guide is being made, closing the tab would throw it away, so Chrome asks first. Only then. */
+const holdTab = (event) => {
+  event.preventDefault()
+  event.returnValue = ''
+}
+function guardTab() {
+  if (ui.mode === 'making') addEventListener('beforeunload', holdTab)
+  else removeEventListener('beforeunload', holdTab)
 }
 
 /** Redraw. `focus: true` moves keyboard focus to the screen's own heading (a new question, a new screen). */
 function render({ focus = false, top = false } = {}) {
+  guardTab()
   const page = ui.mode === 'failed' ? loadFailed() : !data?.item ? unknown() : SCREENS[screen()]()
   const refocus = focus ? null : holdFocus(app)
   app.classList.toggle('enter-soft', firstDraw)
@@ -208,7 +259,7 @@ function noKey() {
       { class: 'card study-card', 'aria-labelledby': 'nokey-title' },
       el('h2', { id: 'nokey-title', tabindex: -1, 'data-focus': true, text: 'Add a key to make study guides' }),
       el('p', { text: 'Study guides are written by Claude, using your own Anthropic key. Each guide costs a few cents, billed to you by Anthropic.' }),
-      sentLine('muted', '', 'any notes you paste'),
+      sentLine('muted', '', 'any notes or files you add'),
       el('div', { class: 'actions' }, el('a', { class: 'btn primary', href: SETTINGS, 'data-primary': true, text: 'Add a key in Settings' })),
     ),
   ]
@@ -216,7 +267,206 @@ function noKey() {
 
 // ---- 3. ready to make ---------------------------------------------------------------
 
+/** What Canvas has for this test, asked for once per form. A failed ask is forgotten, so making the guide asks again. */
+function askMaterial() {
+  if (material) return material.promise
+  const mine = (material = { promise: null, result: null })
+  mine.promise = Promise.resolve()
+    .then(() => send('study-material', { itemId }))
+    .then(
+      (result) => {
+        if (material !== mine) return result
+        mine.result = result
+        // The two nearest the test are ticked to start with: enough to help, small enough to send quickly.
+        if (picked === null) {
+          // Each one only if it fits under the PDF count and the size limit with what is already there.
+          picked = new Set()
+          for (const file of canvasFiles().slice(0, 2)) {
+            if (pdfCount() < ATTACH_LIMITS.pdfs && bytesSoFar() + (file.size || 0) <= TOTAL_BYTES) picked.add(file.id)
+          }
+        }
+        if (ui.mode === 'form' || screen() === 'form') render()
+        return result
+      },
+      () => {
+        if (material === mine) material = null
+        return null
+      },
+    )
+  return mine.promise
+}
+
+const canvasFiles = () => (Array.isArray(material?.result?.files) ? material.result.files : [])
+const tickedFiles = () => canvasFiles().filter((file) => picked?.has(file.id))
+const pdfCount = () => tickedFiles().length + uploads.filter((file) => file.kind === 'pdf').length
+const bytesSoFar = () => tickedFiles().reduce((sum, file) => sum + (file.size || 0), 0) + uploads.reduce((sum, file) => sum + (file.size || 0), 0)
+
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const isHeic = (file) => /^image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name)
+const isPdf = (file) => file.type === 'application/pdf' || (!file.type && /\.pdf$/i.test(file.name))
+
+/** Base64 of a file, a piece at a time with a pause between, so a 10 MB PDF doesn't freeze the page. */
+async function base64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  const PIECE = 3 * 256 * 1024 // a multiple of 3, so the pieces join without padding in the middle
+  const parts = []
+  for (let start = 0; start < bytes.length; start += PIECE) {
+    const piece = bytes.subarray(start, start + PIECE)
+    let binary = ''
+    for (let i = 0; i < piece.length; i += 0x8000) binary += String.fromCharCode.apply(null, piece.subarray(i, i + 0x8000))
+    parts.push(btoa(binary))
+    await new Promise((done) => setTimeout(done, 0))
+  }
+  return parts.join('')
+}
+
+/** A photo made smaller before it is sent: at most 1600 px on its long edge, as a JPEG. Enough to read notes. */
+async function photoData(file) {
+  const bitmap = await createImageBitmap(file)
+  const scale = Math.min(1, ATTACH_LIMITS.imageEdge / Math.max(bitmap.width, bitmap.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+  const paint = canvas.getContext('2d')
+  // A see-through PNG would turn black as a JPEG: it goes on white paper first.
+  paint.fillStyle = 'white'
+  paint.fillRect(0, 0, canvas.width, canvas.height)
+  paint.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  bitmap.close()
+  const blob = await new Promise((done, fail) => canvas.toBlob((made) => (made ? done(made) : fail(new Error('photo'))), 'image/jpeg', 0.85))
+  return { mediaType: 'image/jpeg', size: blob.size, data: await base64(blob) }
+}
+
+async function pdfData(file) {
+  const start = new Uint8Array(await file.slice(0, 5).arrayBuffer())
+  if (String.fromCharCode(...start).slice(0, 4) !== '%PDF') throw new Error('not-pdf')
+  return { mediaType: 'application/pdf', size: file.size, data: await base64(file) }
+}
+
+let uploadCount = 0
+/** Files picked with "Add files". Anything that can't be sent is refused here with a sentence saying what to do. */
+function addFiles(list) {
+  const notes = []
+  for (const file of list) {
+    const pdf = isPdf(file)
+    const photo = PHOTO_TYPES.includes(file.type)
+    if (isHeic(file)) notes.push(`${file.name} is a HEIC photo, which can’t be read here. Save it as a JPEG or PNG, then add it again.`)
+    else if (!pdf && !photo) notes.push(`${file.name} isn’t a PDF or a photo. Add a PDF, JPEG, PNG or WebP file.`)
+    else if (pdf && file.size > ATTACH_LIMITS.pdfBytes) notes.push(`${file.name} is over 10 MB. Add a smaller PDF, or save just the pages you need.`)
+    else if (pdf && pdfCount() >= ATTACH_LIMITS.pdfs) notes.push(`${file.name} wasn’t added: a guide can use ${ATTACH_LIMITS.pdfs} PDFs at most, counting the ones from Canvas. Remove or untick one first.`)
+    else if (photo && uploads.filter((u) => u.kind === 'image').length >= ATTACH_LIMITS.images) notes.push(`${file.name} wasn’t added: a guide can use ${ATTACH_LIMITS.images} photos at most.`)
+    // A photo's size is only known once it is made smaller, so only a PDF is counted against the total here.
+    else if (pdf && bytesSoFar() + file.size > TOTAL_BYTES) notes.push(`${file.name} wasn’t added: the files together would be over 20 MB. Remove or untick one first.`)
+    else {
+      const upload = { id: `u${++uploadCount}`, kind: pdf ? 'pdf' : 'image', name: file.name, mediaType: '', size: pdf ? file.size : 0, data: null }
+      uploads = [...uploads, upload]
+      const job = (pdf ? pdfData(file) : photoData(file)).then(
+        (ready) => {
+          if (!uploads.includes(upload)) return
+          if (bytesSoFar() - upload.size + ready.size > TOTAL_BYTES) {
+            uploads = uploads.filter((u) => u !== upload)
+            attachNote = [...attachNote, `${file.name} wasn’t added: the files together would be over 20 MB. Remove or untick one first.`]
+          } else Object.assign(upload, ready)
+        },
+        () => {
+          uploads = uploads.filter((u) => u !== upload)
+          attachNote = [...attachNote, pdf ? `${file.name} couldn’t be read as a PDF. Try saving it again as a PDF.` : `${file.name} couldn’t be opened as a photo. Try saving it again as a JPEG.`]
+        },
+      )
+      preparing.add(job)
+      job.finally(() => {
+        preparing.delete(job)
+        if (screen() === 'form') render()
+      })
+    }
+  }
+  attachNote = notes
+  render()
+}
+
+function removeUpload(upload) {
+  uploads = uploads.filter((u) => u !== upload)
+  attachNote = []
+  render()
+  // The row is gone: the student carries on from the button that adds files.
+  document.getElementById('add-files')?.focus()
+}
+
+function tick(file, on, box) {
+  if (on && pdfCount() >= ATTACH_LIMITS.pdfs) {
+    box.checked = false
+    attachNote = [`A guide can use ${ATTACH_LIMITS.pdfs} PDFs at most, counting the ones you added. Untick or remove one first.`]
+    return render()
+  }
+  if (on && bytesSoFar() + (file.size || 0) > TOTAL_BYTES) {
+    box.checked = false
+    attachNote = ['The files together would be over 20 MB. Untick or remove one first.']
+    return render()
+  }
+  picked = new Set(picked)
+  if (on) picked.add(file.id)
+  else picked.delete(file.id)
+  attachNote = []
+  render()
+}
+
+function canvasPicker() {
+  const files = canvasFiles()
+  if (!files.length) return null
+  return el(
+    'fieldset',
+    { class: 'study-pick', 'aria-describedby': 'pick-hint' },
+    el('legend', { text: 'PDFs from Canvas' }),
+    el(
+      'ul',
+      { class: 'study-files' },
+      files.map((file) =>
+        el(
+          'li',
+          { 'data-key': file.id },
+          el(
+            'label',
+            { class: 'file-row' },
+            el('input', { type: 'checkbox', checked: Boolean(picked?.has(file.id)), onchange: (e) => tick(file, e.target.checked, e.target) }),
+            el('span', { class: 'file-name', text: file.name }),
+            el('span', { class: 'file-size num', text: sizeLabel(file.size || 0) }),
+          ),
+        ),
+      ),
+    ),
+    el('p', { id: 'pick-hint', class: 'muted', text: 'Chrome may ask for permission to read files from Canvas.' }),
+  )
+}
+
+function ownFiles() {
+  const input = el('input', { type: 'file', id: 'attach', multiple: true, hidden: true, accept: 'application/pdf,image/jpeg,image/png,image/webp', 'aria-label': 'Add files', onchange: (e) => (addFiles([...e.target.files]), (e.target.value = '')) })
+  return el(
+    'div',
+    { class: 'study-field study-attach', role: 'group', 'aria-labelledby': 'attach-label' },
+    el('p', { id: 'attach-label', class: 'field-label', text: 'Your files (optional)' }),
+    el('p', { id: 'attach-hint', class: 'muted', text: `A PDF or photos of your notes, as JPEG, PNG or WebP. Up to ${ATTACH_LIMITS.pdfs} PDFs in all, 10 MB each, and ${ATTACH_LIMITS.images} photos.` }),
+    uploads.length
+      ? el(
+          'ul',
+          { class: 'study-files' },
+          uploads.map((upload) =>
+            el(
+              'li',
+              { class: 'file-row', 'data-key': upload.id },
+              el('span', { class: 'file-name', text: upload.name }),
+              el('span', { class: 'file-size num', text: upload.data ? sizeLabel(upload.size) : 'Getting it ready' }),
+              el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Remove ${upload.name}`, text: 'Remove', onclick: () => removeUpload(upload) }),
+            ),
+          ),
+        )
+      : null,
+    input,
+    el('div', { class: 'actions' }, el('button', { class: 'btn', id: 'add-files', type: 'button', 'aria-describedby': 'attach-hint', text: 'Add files', onclick: () => input.click() })),
+  )
+}
+
 function form() {
+  askMaterial()
   const remaking = Boolean(data.entry)
   const box = el('textarea', { id: 'notes', rows: 7, 'aria-describedby': 'notes-hint', oninput: (e) => (notes = e.target.value) })
   box.value = notes
@@ -229,13 +479,16 @@ function form() {
       el('p', { text: 'Reads what your class has posted for this unit in Canvas, then writes practice questions spread over the days before the test.' }),
       remaking ? el('p', { class: 'study-note', text: 'A new guide replaces the one you have and clears your progress on it.' }) : null,
       el('div', { class: 'field study-field' }, el('label', { for: 'notes', text: 'Your notes (optional)' }), box, el('p', { id: 'notes-hint', class: 'muted', text: 'Paste class notes or a study sheet. The guide follows them first.' })),
+      canvasPicker(),
+      ownFiles(),
+      attachNote.length ? el('div', { class: 'study-note', role: 'status' }, attachNote.map((line) => el('p', { text: line }))) : null,
       el(
         'div',
         { class: 'actions' },
         el('button', { class: 'btn primary', type: 'button', 'data-primary': true, text: 'Make study guide', onclick: make }),
         remaking ? el('button', { class: 'btn', type: 'button', text: 'Keep this guide', onclick: () => go({ mode: 'home' }) }) : null,
       ),
-      sentLine('muted study-small', 'Uses your Anthropic key. ', 'these notes'),
+      sentLine('muted study-small', 'Uses your Anthropic key. ', 'the notes, PDFs and photos you pick here'),
     ),
   ]
 }
@@ -245,8 +498,11 @@ function form() {
 /** How full the bar is after `chars` of the reply: it grows quickly, then ever more slowly, and never reaches the end. */
 const written = (chars) => 0.04 + 0.88 * (1 - Math.exp(-chars / 5000))
 
+const STEP_SAYS = { read: 'Reading Canvas', write: 'Reading Canvas is done. Writing questions.', check: 'Writing questions is done. Checking answers.' }
+
 function making() {
   const reading = ui.step === 'read'
+  const checking = ui.step === 'check'
   const step = (label, state, extra = null) =>
     el(
       'li',
@@ -264,10 +520,11 @@ function making() {
         'ol',
         { class: 'study-steps' },
         step('Reading Canvas', reading ? 'now' : 'done'),
-        step('Writing questions', reading ? 'wait' : 'now', reading ? null : el('div', { class: 'focus-progress study-bar', role: 'progressbar', 'aria-label': 'Writing questions' }, el('span', { id: 'write-bar', style: `transform:scaleX(${written(ui.chars ?? 0).toFixed(3)})` }))),
+        step('Writing questions', reading ? 'wait' : checking ? 'done' : 'now', ui.step === 'write' ? el('div', { class: 'focus-progress study-bar', role: 'progressbar', 'aria-label': 'Writing questions' }, el('span', { id: 'write-bar', style: `transform:scaleX(${written(ui.chars ?? 0).toFixed(3)})` })) : null),
+        step('Checking answers', checking ? 'now' : 'wait'),
       ),
-      el('p', { class: 'muted', text: 'This takes about a minute.' }),
-      el('p', { class: 'sr-only', role: 'status', 'aria-live': 'polite', text: reading ? 'Reading Canvas' : 'Reading Canvas is done. Writing questions.' }),
+      el('p', { class: 'muted', text: 'This takes about a minute. Keep this tab open while the guide is made.' }),
+      el('p', { class: 'sr-only', role: 'status', 'aria-live': 'polite', text: STEP_SAYS[ui.step] ?? STEP_SAYS.read }),
       el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: cancelMaking })),
     ),
   ]
@@ -283,49 +540,110 @@ function cancelMaking() {
 const WORKER_PROBLEMS = { login: 'canvas-login', address: 'canvas-login', network: 'offline', busy: 'canvas-busy', gone: 'gone', sample: 'sample' }
 const workerProblem = (kind) => WORKER_PROBLEMS[kind] ?? 'wrong'
 
+/**
+ * Every request to Claude goes through here. It is also the one seam for working on this page outside
+ * the extension: the stand-in worker (dev/fake-chrome.js) answers with canned replies, so no key is
+ * needed and nothing is sent.
+ */
+async function claude(call, args) {
+  if (!inExtension) return send('study-fake', { call, ...args })
+  const lib = await import('../lib/claude.js')
+  return lib[call]({ apiKey: data.aiKey, ...args })
+}
+
+/** What Canvas has, from the form's earlier ask when that worked, or asked for now. */
+async function readMaterial() {
+  const first = await askMaterial()
+  if (first && !first.error) return first
+  material = null
+  return askMaterial()
+}
+
 async function make() {
   const mine = (maker = new AbortController())
   const stopped = () => mine.signal.aborted
   const fail = (kind) => stopped() || go({ mode: 'error', kind })
   try {
-    // Asked for on this click. Chrome answers straight away when the access is already there.
-    const allowed = await requestOrigins(ANTHROPIC).catch(() => false)
-    if (!allowed) return fail('permission')
+    const fromCanvas = tickedFiles()
+    // Asked for on this click, both at once (a second ask would come too late to count as the click's).
+    // Chrome answers straight away when the access is already there.
+    const allowed = await requestOrigins(fromCanvas.length ? [...ANTHROPIC, ...FILES_ORIGINS] : ANTHROPIC).catch(() => false)
+    if (!allowed) return fail(fromCanvas.length ? 'permission-files' : 'permission')
     go({ mode: 'making', step: 'read', chars: 0 })
 
-    const material = await send('study-material', { itemId })
+    const found = await readMaterial()
     if (stopped()) return
-    if (!material || material.error || !Array.isArray(material.sources)) return fail(workerProblem(material?.kind))
+    if (!found || found.error || !Array.isArray(found.sources)) return fail(workerProblem(found?.kind))
+    // A Canvas PDF that can't be fetched is left out, and named on the guide afterwards.
+    const fetched = []
+    const unread = []
+    for (const file of fromCanvas) {
+      const got = await Promise.resolve()
+        .then(() => send('study-file', { itemId, fileId: file.id }))
+        .catch(() => null)
+      if (stopped()) return
+      if (got && !got.error && typeof got.data === 'string') fetched.push({ kind: 'pdf', name: got.name || file.name, mediaType: 'application/pdf', data: got.data, from: 'canvas' })
+      else unread.push(file.name)
+    }
+    await Promise.all(preparing)
+    if (stopped()) return
+    const added = uploads.filter((u) => u.data).map(({ kind, name, mediaType, data: base }) => ({ kind, name, mediaType, data: base, from: 'upload' }))
+    // Only what will really be sent, so "Built from" says what Claude saw.
+    const attachments = usableAttachments([...fetched, ...added])
+    for (const a of [...fetched, ...added]) if (!attachments.some((b) => b.name === a.name && b.from === a.from)) unread.push(a.name)
+
     const pasted = notes.trim()
     // Trimmed here, notes first, so what is saved as "Built from" is what was really sent.
-    const sources = trimSources([...(pasted ? [{ kind: 'notes', title: 'Your notes', date: null, text: pasted }] : []), ...material.sources])
+    const sources = trimSources([...(pasted ? [{ kind: 'notes', title: 'Your notes', date: null, text: pasted }] : []), ...found.sources])
     const now = new Date()
-    const { system, user } = buildPrompt({ item: data.item, sources, now })
+    const model = data.model
+    const { system, user, content } = buildPrompt({ item: data.item, sources, attachments, now })
     go({ mode: 'making', step: 'write', chars: 0 }, { focus: false })
 
-    let raw
-    // The one seam for working on this page outside the extension: the stand-in worker
-    // (dev/fake-chrome.js) hands back a canned guide, so no key is needed and nothing is sent.
-    if (!inExtension) raw = await send('study-fake-guide')
-    else {
-      const { makeGuide } = await import('../lib/claude.js')
-      const onProgress = (chars) => {
-        ui.chars = chars
-        const fill = document.getElementById('write-bar')
-        if (fill) fill.style.transform = `scaleX(${written(chars).toFixed(3)})`
-      }
-      raw = await makeGuide({ apiKey: data.aiKey, model: data.model, system, user, onProgress, signal: mine.signal })
+    const onProgress = (chars) => {
+      ui.chars = chars
+      const fill = document.getElementById('write-bar')
+      if (fill) fill.style.transform = `scaleX(${written(chars).toFixed(3)})`
     }
+    const raw = await claude('makeGuide', { model, system, user, content, onProgress, signal: mine.signal })
     if (stopped()) return
-    const guide = checkGuide(raw)
+    let guide = checkGuide(raw)
+
+    // A second, cheaper model answers the multiple-choice questions from the same material. Any it
+    // answers differently are dropped: a wrong key would otherwise mark the student wrong for being right.
+    go({ mode: 'making', step: 'check' }, { focus: false })
+    const choices = guide.questions.filter((q) => q.kind === 'choice').length
+    let checked = { ran: true, dropped: 0, choices }
+    if (choices) {
+      try {
+        const ask = buildCheckPrompt({ guide, sources, attachments })
+        const answers = await claude('checkAnswers', { model, system: ask.system, content: ask.content, signal: mine.signal })
+        if (stopped()) return
+        // A reply that answers too little, or a check that would leave too few questions, isn't used:
+        // the guide is kept unchecked, and the guide says so.
+        const result = acceptCheck(guide, answers)
+        guide = result.guide
+        checked = { ran: result.ran, dropped: result.dropped.length, choices }
+      } catch (error) {
+        if (stopped() || error?.name === 'AbortError') return
+        // The guide is still worth having: it is kept unchecked, and the guide says so.
+        checked = { ran: false, dropped: 0, choices }
+      }
+    }
+
     const entry = {
       guide,
       sessions: planSessions(guide, data.item.dueAt ?? null, now),
       madeAt: now.toISOString(),
-      model: data.model,
-      sources: sources.filter((source) => source.kind !== 'notes').map(({ kind, title }) => ({ kind, title })),
-      skipped: material.skipped ?? [],
+      model,
+      sources: [
+        ...sources.filter((source) => source.kind !== 'notes').map(({ kind, title }) => ({ kind, title })),
+        ...attachments.map((a) => ({ kind: a.from === 'canvas' ? 'file' : 'upload', title: a.name })),
+      ],
+      skipped: found.skipped ?? [],
+      unreadFiles: unread,
       usedNotes: sources.some((source) => source.kind === 'notes'),
+      checked,
       progress: { answers: {}, sessionsDone: {} },
     }
     const saved = await send('study-save', { itemId, entry })
@@ -333,12 +651,17 @@ async function make() {
     if (saved?.error) return fail(saved.kind === 'gone' ? 'gone' : 'save')
     data = { ...data, entry }
     notes = ''
+    material = null
+    picked = null
+    uploads = []
+    attachNote = []
     maker = null
     opened.clear()
     go({ mode: 'home' })
   } catch (error) {
     // Only the kind of failure is read. The message is never shown: it could carry anything.
-    const kind = error?.kind ?? (error?.message === 'empty' ? 'empty' : navigator.onLine === false ? 'offline' : 'bad')
+    // A 413 is the request being over Anthropic's size limit: the files picked are too big together.
+    const kind = error?.status === 413 ? 'too-big' : (error?.kind ?? (error?.message === 'empty' ? 'empty' : navigator.onLine === false ? 'offline' : 'bad'))
     fail(kind)
   }
 }
@@ -351,9 +674,11 @@ const PROBLEMS = {
   offline: ['No internet connection', 'Check your connection, then try again.'],
   refused: ['Claude wouldn’t write a guide for this test', 'Try again, or add your notes so it has more to work from.'],
   unfinished: ['The guide came back unfinished', 'Try again. Nothing was saved, and a second try usually works.'],
+  'too-big': ['Those files are too big to send together', 'Untick one and try again.'],
   'canvas-login': ['Canvas needs you to sign in again', 'Open Canvas in another tab and sign in, then try again.'],
   'canvas-busy': ['Canvas didn’t answer', 'Wait a minute, then try again.'],
   permission: ['Chrome needs your OK to reach Anthropic', 'Press Try again, then choose Allow when Chrome asks.'],
+  'permission-files': ['Chrome needs your OK to reach Anthropic and read your PDFs', 'Press Try again, then choose Allow when Chrome asks. Or go back and untick the PDFs from Canvas.'],
   save: ['The guide couldn’t be saved', 'Try again. Nothing was kept from this try.'],
   gone: ['This test isn’t in your list any more', 'Canvas no longer lists it, so there is nothing to read for a guide.'],
   sample: ['There’s no sample guide for this test', 'The sample data has guides for its own tests only.'],
@@ -361,10 +686,12 @@ const PROBLEMS = {
 }
 // Trying again can't help with these.
 const NO_RETRY = ['gone', 'sample']
+// Sending the same thing again can't work: the way on is back to the form to change it.
+const BACK_FIRST = ['too-big']
 
 function problem() {
   const [title, todo] = PROBLEMS[ui.kind] ?? PROBLEMS.unfinished
-  const retry = !NO_RETRY.includes(ui.kind)
+  const retry = !NO_RETRY.includes(ui.kind) && !BACK_FIRST.includes(ui.kind)
   const back = { class: retry ? 'btn ghost' : 'btn primary', type: 'button', ...(retry ? {} : { 'data-primary': true }) }
   return [
     header(),
@@ -379,9 +706,9 @@ function problem() {
         retry ? el('button', { class: 'btn primary', type: 'button', 'data-primary': true, text: 'Try again', onclick: make }) : null,
         ui.kind === 'key' ? el('a', { class: 'btn', href: SETTINGS, text: 'Open Settings' }) : null,
         // With nothing to go back to on this page, the way out is the list.
-        !retry && !data.entry
+        NO_RETRY.includes(ui.kind) && !data.entry
           ? el('a', { class: 'btn primary', href: DASHBOARD, 'data-primary': true, text: 'Back to Homework Lock' })
-          : el('button', { ...back, text: ui.kind === 'refused' ? 'Add notes' : 'Go back', onclick: () => go({ mode: data.entry && ui.kind !== 'refused' ? 'home' : 'form' }) }),
+          : el('button', { ...back, text: ui.kind === 'refused' ? 'Add notes' : 'Go back', onclick: () => go({ mode: data.entry && !['refused', 'permission-files', ...BACK_FIRST].includes(ui.kind) ? 'home' : 'form' }) }),
       ),
     ),
   ]
@@ -391,8 +718,9 @@ function problem() {
 
 function builtFrom(entry) {
   const sources = entry.sources ?? []
-  const things = sources.length ? `${plural(sources.length, 'thing')} in Canvas` : ''
-  const label = `Built from ${[things, entry.usedNotes ? 'your notes' : ''].filter(Boolean).join(' and ') || 'the test’s title'}`
+  const inCanvas = sources.filter((s) => s.kind !== 'upload').length
+  const things = inCanvas ? `${plural(inCanvas, 'thing')} in Canvas` : ''
+  const label = `Built from ${listWords([things, entry.usedNotes ? 'your notes' : '', sources.some((s) => s.kind === 'upload') ? 'your files' : ''].filter(Boolean)) || 'the test’s title'}`
   if (!sources.length) return el('p', { class: 'study-quiet', text: label })
   const kinds = [...new Set(sources.map((s) => s.kind))]
   return disclosure(
@@ -418,7 +746,7 @@ function todayCard(entry, today, now) {
     const answers = entry.progress.answers
     const begun = session.questionIds.some((id) => answers[id]?.lastDay === dayKey(now))
     // The count is the plan's, as the Plan row says it. A later session also opens with a few from before.
-    const planned = session.questionIds.length
+    const planned = session.questionIds.filter((id) => !isFlagged(entry, id)).length
     const extra = startRun(entry, today.index).queue.filter((id) => !session.questionIds.includes(id)).length
     const count = `${plural(planned, 'question')}${extra ? `, plus ${extra} to go over from last time` : ''}.`
     const what = {
@@ -470,7 +798,7 @@ function plan(entry, today) {
           'li',
           { class: isDone ? 'is-done' : isNow ? 'is-now' : null },
           el('span', { class: 'plan-day num', text: dateOf(session.day).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) }),
-          el('span', { class: 'plan-what' }, el('span', { class: 'plan-kind', text: KIND_WORDS[session.kind] ?? 'Session' }), el('span', { class: 'plan-count num', text: plural(session.questionIds.length, 'question') })),
+          el('span', { class: 'plan-what' }, el('span', { class: 'plan-kind', text: KIND_WORDS[session.kind] ?? 'Session' }), el('span', { class: 'plan-count num', text: plural(session.questionIds.filter((id) => !isFlagged(entry, id)).length, 'question') })),
           isDone ? el('span', { class: 'plan-state is-done' }, ICONS.check(), 'Done') : isNow ? el('span', { class: 'plan-state is-now', text: 'Today' }) : el('span', { class: 'plan-state' }),
         )
       }),
@@ -547,6 +875,46 @@ function guideActions() {
   return el('div', { class: 'study-ask actions', role: 'group', 'aria-label': 'This guide' }, el('button', { class: 'btn ghost', type: 'button', text: 'Remake guide', onclick: ask('remake') }), el('button', { class: 'btn ghost', type: 'button', text: 'Delete guide', onclick: ask('delete') }))
 }
 
+/** One quiet line about the second model's check, only when there is something to say. */
+function checkLine(entry) {
+  const checked = entry.checked
+  if (!checked) return null
+  if (!checked.ran) return el('p', { class: 'study-quiet', text: 'Answers weren’t double-checked this time.' })
+  if (!checked.dropped) return null
+  const many = checked.choices && checked.dropped > checked.choices / 2
+  return el('p', { class: 'study-quiet', text: `Checked by a second model: ${plural(checked.dropped, 'question')} removed.${many ? ' Check the rest against your notes.' : ''}` })
+}
+
+function unflag(id) {
+  const { [id]: _back, ...flagged } = data.entry.progress.flagged ?? {}
+  keep({ ...data.entry.progress, flagged })
+  render()
+}
+
+/** The questions the student said have a wrong answer, each with a way to put it back. */
+function flaggedList(entry) {
+  const flagged = questionsOf(entry).filter((q) => isFlagged(entry, q.id))
+  if (!flagged.length) return null
+  return disclosure(
+    'flagged',
+    `Flagged as wrong: ${flagged.length}`,
+    false,
+    el('p', { class: 'study-quiet', text: 'These don’t come up in your sessions. Undo puts one back.' }),
+    el(
+      'ul',
+      { class: 'study-flagged' },
+      flagged.map((q) =>
+        el(
+          'li',
+          { 'data-key': q.id },
+          el('div', { class: 'flag-text' }, el('p', { class: 'flag-prompt', text: q.prompt }), el('p', { class: 'study-quiet', text: `Answer it gave: ${q.answer}` })),
+          el('button', { class: 'btn small', type: 'button', 'aria-label': `Undo flag: ${q.prompt.slice(0, 80)}`, text: 'Undo', onclick: () => unflag(q.id) }),
+        ),
+      ),
+    ),
+  )
+}
+
 async function removeGuide() {
   asking = null
   await send('study-delete', { itemId })
@@ -575,7 +943,16 @@ function home() {
     plan(entry, today),
     progressCard(entry),
     outline(entry),
-    el('footer', { class: 'study-foot' }, thin ? null : builtFrom(entry), skipped.length ? el('p', { class: 'study-quiet', text: `Couldn’t read: ${skipped.join(', ')}` }) : null, guideActions()),
+    el(
+      'footer',
+      { class: 'study-foot' },
+      thin ? null : builtFrom(entry),
+      skipped.length ? el('p', { class: 'study-quiet', text: `Couldn’t read: ${skipped.join(', ')}` }) : null,
+      entry.unreadFiles?.length ? el('p', { class: 'study-quiet', text: `Couldn’t use these files: ${entry.unreadFiles.join(', ')}` }) : null,
+      checkLine(entry),
+      flaggedList(entry),
+      guideActions(),
+    ),
   ]
 }
 
@@ -616,7 +993,7 @@ function beginSession(index, resume) {
 /** A run outside the plan: what was missed, or a short mix when nothing was. Never counts as a session. */
 function beginPractice() {
   const misses = missedIds(data.entry)
-  const queue = misses.length ? misses : questionsOf(data.entry).slice(0, 10).map((q) => q.id)
+  const queue = misses.length ? misses : askable(data.entry).slice(0, 10).map((q) => q.id)
   startRunning({ kind: 'practice', queue, asked: 0, right: 0, missed: [] }, null)
 }
 
@@ -626,10 +1003,12 @@ function startRunning(run, index) {
     skipEmptySessions()
     return go({ mode: 'home' })
   }
-  go({ mode: 'run', run, index, total: new Set(run.queue).size, turn: 0, shown: null, typed: '', picked: null, sure: null, before: null, leaving: false, results: new Map() })
+  go({ mode: 'run', run, index, total: new Set(run.queue).size, turn: 0, ...FRESH_TURN, leaving: false, results: new Map(), explained: new Set() })
 }
 
 const currentQuestion = () => byId(data.entry).get(ui.run.queue[0])
+/** What a new question starts with. `marking` is Claude's mark of a written answer, `explain` the "Explain more" panel. */
+const FRESH_TURN = { shown: null, typed: '', picked: null, sure: null, before: null, marking: null, checker: null, typedSent: false, explain: null, notice: '' }
 
 /** An answer to the question on screen. `chosen` is the option picked, for a choice question. */
 function answer(right, chosen = null) {
@@ -660,9 +1039,104 @@ function reveal() {
   render({ focus: true })
 }
 
+/** "Got it" moves on. "Missed it" stays, so the student can ask for more on it before going on. */
 function selfMark(right) {
+  if (!ui.shown?.revealed || ui.shown.marked != null) return
+  stopChecking()
   answer(right)
-  next()
+  if (right) return next()
+  ui.shown = { ...ui.shown, marked: false }
+  render({ focus: true })
+}
+
+/** "This answer looks wrong": the question is flagged, leaves this run and every later one, and the next comes up. */
+function flagWrong() {
+  const q = ui.shown?.q
+  if (!q) return
+  stopExplaining()
+  keep(flagQuestion(data.entry.progress, q.id, new Date()))
+  ui.results.delete(q.id)
+  ui.run = dropFromRun(ui.run, q.id)
+  ui.total = Math.max(0, ui.total - 1)
+  stopChecking()
+  const notice = 'Removed. It won’t come up again.'
+  if (!ui.run.queue.length) {
+    ui.notice = notice
+    return finishRun()
+  }
+  go({ ...ui, turn: ui.turn + 1, ...FRESH_TURN, notice })
+}
+
+const MARKS = {
+  right: { words: 'Right', icon: ICONS.check, cls: 'is-right' },
+  partly: { words: 'Partly right', icon: ICONS.partly, cls: 'is-partly' },
+  wrong: { words: 'Not right', icon: ICONS.cross, cls: 'is-wrong' },
+}
+
+/** "Check my answer": Claude marks what the student typed. They can still mark it either way. */
+async function checkMine() {
+  const shown = ui.shown
+  const typed = ui.typed.trim()
+  if (!shown?.revealed || !typed || ui.marking || !canAsk()) return
+  const controller = new AbortController()
+  ui.marking = 'busy'
+  ui.checker = controller
+  // From here what they typed has been sent, so "Explain more" may send it too.
+  ui.typedSent = true
+  render()
+  let marking = 'failed'
+  try {
+    const ask = buildMarkPrompt({ question: shown.q, answerText: typed })
+    const result = await claude('markAnswer', { system: ask.system, user: ask.user, signal: controller.signal })
+    if (MARKS[result?.verdict]) marking = { verdict: result.verdict, feedback: String(result.feedback ?? '').trim() }
+  } catch {
+    // Said on the page as "Couldn't check it": the student marks it themselves, as without a key.
+  }
+  if (ui.checker === controller) ui.checker = null
+  if (controller.signal.aborted || ui.mode !== 'run' || ui.shown !== shown) return
+  ui.marking = marking
+  render({ focus: true })
+}
+
+function stopExplaining() {
+  ui.explain?.controller?.abort()
+}
+
+/** Stops a "Check my answer" still on its way: on leave, next, or once the student marks it themself. */
+function stopChecking() {
+  ui.checker?.abort()
+  ui.checker = null
+  if (ui.marking === 'busy') ui.marking = null
+}
+
+/** "Explain more" after a miss: Claude's longer explanation streams into the answer panel. Once per question per run. */
+async function explainMore() {
+  const shown = ui.shown
+  const q = shown?.q
+  if (!q || !canAsk() || ui.explained.has(q.id) || ui.explain?.busy) return
+  ui.explained.add(q.id)
+  const mine = { text: '', busy: true, failed: false, controller: new AbortController() }
+  ui.explain = mine
+  render()
+  const show = (text) => {
+    mine.text = text
+    const box = document.getElementById('explain-text')
+    if (box && ui.explain === mine) box.textContent = text
+  }
+  try {
+    // A typed answer goes only if "Check my answer" already sent it; the privacy page promises no more.
+    const ask = buildExplainPrompt({ question: q, chosen: shown.chosen ?? (ui.typedSent ? ui.typed.trim() : ''), sources: data.entry.sources ?? [] })
+    const text = await claude('explainQuestion', { model: data.entry.model ?? data.model, system: ask.system, user: ask.user, onText: show, signal: mine.controller.signal })
+    if (typeof text === 'string' && text) mine.text = text
+  } catch (error) {
+    // Stopped by the student: what came is kept. A failure that left nothing can be tried again.
+    if (!mine.controller.signal.aborted && error?.name !== 'AbortError') {
+      mine.failed = true
+      if (!mine.text) ui.explained.delete(q.id)
+    }
+  }
+  mine.busy = false
+  if (ui.mode === 'run' && ui.explain === mine) render()
 }
 
 /** "How sure were you?": the answer is recorded again from the progress before it, this time with the rating. */
@@ -673,6 +1147,8 @@ function rate(sure) {
 }
 
 function next() {
+  stopExplaining()
+  stopChecking()
   if (ui.run.kind === 'mock' && !ui.shown) {
     const q = currentQuestion()
     if (q.kind === 'choice') {
@@ -685,7 +1161,7 @@ function next() {
     }
   }
   if (!ui.run.queue.length) return finishRun()
-  go({ ...ui, turn: ui.turn + 1, shown: null, typed: '', picked: null, sure: null, before: null })
+  go({ ...ui, turn: ui.turn + 1, ...FRESH_TURN })
 }
 
 function finishRun() {
@@ -705,6 +1181,8 @@ function endRun() {
 }
 
 function leave() {
+  stopExplaining()
+  stopChecking()
   go({ mode: 'home' })
 }
 
@@ -754,6 +1232,47 @@ function sureRow() {
   )
 }
 
+/** Claude's longer explanation, inside the answer panel. The text is replaced as it streams in. */
+function explainPanel() {
+  const ex = ui.explain
+  if (!ex) return null
+  const stopped = !ex.busy && !ex.failed && ex.controller.signal.aborted
+  return el(
+    'div',
+    { class: 'run-explain' },
+    el('p', { class: 'run-label', text: 'More on this' }),
+    el('p', { id: 'explain-text', class: 'run-explain-text', 'aria-live': 'polite', text: ex.text }),
+    // Hidden by the stylesheet as soon as the first words arrive, without a redraw.
+    ex.busy ? el('p', { class: 'study-quiet explain-wait', text: 'Writing an explanation…' }) : null,
+    ex.failed ? el('p', { class: 'study-quiet', text: ex.text ? 'The rest didn’t come through.' : 'Couldn’t explain it right now. Try again in a minute.' }) : null,
+    stopped ? el('p', { class: 'study-quiet', text: 'Stopped.' }) : null,
+    ex.busy ? el('div', {}, el('button', { class: 'btn small', type: 'button', text: 'Stop', onclick: stopExplaining })) : null,
+  )
+}
+
+/** Whether Claude can be asked about a question. Not without a key, as in the sample data: the student marks it themself. */
+const canAsk = () => Boolean(data.aiKey)
+
+/** "Explain more", once per question per run, while the answer is wrong on screen. */
+const explainButton = (q) => (!canAsk() || ui.explained.has(q.id) ? null : el('button', { class: 'btn', type: 'button', text: 'Explain more', onclick: explainMore }))
+
+/** The quiet way out for a question whose answer is itself wrong. Never the main button. */
+const flagRow = () => el('p', { class: 'run-flag' }, el('button', { class: 'linklike', type: 'button', text: 'This answer looks wrong', onclick: flagWrong }))
+
+/** Claude's mark of a typed answer, in words and a mark, never colour alone. */
+function markingNote() {
+  const marking = ui.marking
+  if (!marking || marking === 'busy') return null
+  if (marking === 'failed') return el('p', { class: 'run-check', id: 'check-says', tabindex: -1, 'data-focus': true, role: 'status', text: 'Couldn’t check it. Mark it yourself.' })
+  const mark = MARKS[marking.verdict]
+  return el(
+    'div',
+    { class: `run-check ${mark.cls}`, role: 'status' },
+    el('p', { class: 'run-verdict', id: 'check-says', tabindex: -1, 'data-focus': true }, mark.icon(), `Claude’s mark: ${mark.words}`),
+    marking.feedback ? el('p', { text: marking.feedback }) : null,
+  )
+}
+
 function run() {
   const kind = ui.run.kind
   const mock = kind === 'mock'
@@ -762,7 +1281,7 @@ function run() {
   // A missed question comes back, so the number is how many different questions have come up: it never
   // passes the total. The bar is how many are finished with.
   const left = new Set(ui.run.queue).size
-  const answeredNow = shown && !shown.revealed
+  const answeredNow = shown && (!shown.revealed || shown.marked != null)
   const doneCount = ui.total - left
   const number = Math.min(ui.total, new Set([...ui.results.keys(), q.id]).size)
   const again = ui.results.has(q.id) && !answeredNow
@@ -771,7 +1290,8 @@ function run() {
   const typedBox = () => {
     const box = el('textarea', { id: 'typed', rows: 4, 'aria-describedby': 'typed-hint', oninput: (e) => (ui.typed = e.target.value) })
     box.value = ui.typed
-    return el('div', { class: 'field study-field' }, el('label', { for: 'typed', text: 'Your answer (optional)' }), box, el('p', { id: 'typed-hint', class: 'muted', text: 'Only for you. It isn’t checked or sent anywhere.' }))
+    const hint = mock || !canAsk() ? 'Only for you. It isn’t checked or sent anywhere.' : 'Stays on this device unless you press Check my answer.'
+    return el('div', { class: 'field study-field' }, el('label', { for: 'typed', text: 'Your answer (optional)' }), box, el('p', { id: 'typed-hint', class: 'muted', text: hint }))
   }
   const nextButton = (disabled = false) => el('button', { class: 'btn primary', type: 'button', 'data-primary': true, disabled, text: last ? (mock ? 'Finish test' : 'Finish session') : 'Next', onclick: next })
 
@@ -786,29 +1306,57 @@ function run() {
         { class: `run-result ${shown.right ? 'is-right' : 'is-wrong'}`, 'data-appear': `result:${ui.turn}` },
         el('p', { class: 'run-verdict', id: 'verdict', tabindex: -1, 'data-focus': true }, shown.right ? ICONS.check() : ICONS.cross(), shown.right ? 'Right' : `Not quite. The answer is: ${q.answer}`),
         because(q),
+        explainPanel(),
       ),
       shown.right ? sureRow() : null,
-      el('div', { class: 'actions' }, nextButton()),
+      el('div', { class: 'actions' }, nextButton(), shown.right ? null : explainButton(q)),
+      flagRow(),
     ]
   } else if (mock) {
     body = [typedBox(), el('div', { class: 'actions' }, nextButton())]
   } else if (!shown) {
     body = [typedBox(), el('div', { class: 'actions' }, el('button', { class: 'btn primary', type: 'button', 'data-primary': true, text: 'Show answer', onclick: reveal }))]
   } else {
+    const typed = ui.typed.trim()
+    const marked = shown.marked === false
+    // Claude's mark picks the button the student would most likely press; either can still be pressed.
+    const suggest = ui.marking?.verdict ? (ui.marking.verdict === 'right' ? 'got' : 'missed') : null
+    const markButton = (which, right, label, key) =>
+      el('button', { class: suggest === which ? 'btn primary' : 'btn', type: 'button', 'data-primary': suggest === which || null, 'aria-keyshortcuts': key, onclick: () => selfMark(right) }, el('span', { class: 'option-key', 'aria-hidden': 'true', text: key }), label)
+    const noteFocus = ui.marking && ui.marking !== 'busy'
     body = [
-      ui.typed.trim() ? el('div', { class: 'run-mine' }, el('p', { class: 'run-label', text: 'You wrote' }), el('p', { class: 'run-typed', text: ui.typed.trim() })) : null,
-      el('div', { class: 'run-result', 'data-appear': `answer:${ui.turn}` }, el('p', { class: 'run-label', id: 'verdict', tabindex: -1, 'data-focus': true, text: 'Answer' }), el('p', { class: 'run-answer', text: q.answer }), because(q)),
+      typed
+        ? el(
+            'div',
+            { class: 'run-mine' },
+            el('p', { class: 'run-label', text: 'You wrote' }),
+            el('p', { class: 'run-typed', text: typed }),
+            canAsk() && (!ui.marking || ui.marking === 'busy') ? el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'button', disabled: ui.marking === 'busy', text: ui.marking === 'busy' ? 'Checking…' : 'Check my answer', onclick: checkMine })) : null,
+            markingNote(),
+          )
+        : null,
       el(
         'div',
-        { class: 'run-mark', role: 'group', 'aria-labelledby': 'mark-label' },
-        el('p', { id: 'mark-label', class: 'muted', text: 'How did you do?' }),
-        el(
-          'div',
-          { class: 'actions' },
-          el('button', { class: 'btn', type: 'button', 'aria-keyshortcuts': '1', onclick: () => selfMark(true) }, el('span', { class: 'option-key', 'aria-hidden': 'true', text: '1' }), 'Got it'),
-          el('button', { class: 'btn', type: 'button', 'aria-keyshortcuts': '2', onclick: () => selfMark(false) }, el('span', { class: 'option-key', 'aria-hidden': 'true', text: '2' }), 'Missed it'),
-        ),
+        { class: 'run-result', 'data-appear': `answer:${ui.turn}` },
+        el('p', { class: 'run-label', id: 'verdict', tabindex: -1, 'data-focus': noteFocus || marked ? null : true, text: 'Answer' }),
+        el('p', { class: 'run-answer', text: q.answer }),
+        because(q),
+        explainPanel(),
       ),
+      marked
+        ? el(
+            'div',
+            { class: 'run-mark' },
+            el('p', { class: 'run-verdict', id: 'marked', tabindex: -1, 'data-focus': true }, ICONS.cross(), 'Marked as missed. It comes back later in this session.'),
+            el('div', { class: 'actions' }, nextButton(), explainButton(q)),
+          )
+        : el(
+            'div',
+            { class: 'run-mark', role: 'group', 'aria-labelledby': 'mark-label' },
+            el('p', { id: 'mark-label', class: 'muted', text: 'How did you do?' }),
+            el('div', { class: 'actions' }, markButton('got', true, 'Got it', '1'), markButton('missed', false, 'Missed it', '2')),
+          ),
+      flagRow(),
     ]
   }
 
@@ -820,6 +1368,7 @@ function run() {
       el('div', { class: 'run-top' }, el('p', { class: 'run-count num', text: `Question ${number} of ${ui.total}` }), el('p', { class: 'run-topic', text: q.topic })),
       bar(ui.total ? doneCount / ui.total : 0),
       el('p', { class: 'study-quiet run-unsaved', id: 'unsaved', role: 'status', text: unsaved ? UNSAVED : '' }),
+      ui.notice ? el('p', { class: 'study-quiet', role: 'status', text: ui.notice }) : null,
       mock ? el('p', { class: 'study-quiet', text: 'Practice test: answers at the end' }) : again ? el('p', { class: 'study-quiet', text: 'You missed this one earlier. Try it again.' }) : null,
       el('h2', { class: `run-prompt${q.prompt.length > 180 ? ' is-long' : ''}`, id: 'prompt', tabindex: -1, 'data-focus': shown ? null : true, 'data-appear': `q:${ui.turn}`, text: q.prompt }),
       body,
@@ -902,6 +1451,7 @@ function end() {
       'section',
       { class: 'card study-card', 'aria-labelledby': 'end-title' },
       el('h2', { id: 'end-title', tabindex: -1, 'data-focus': true, text: kind === 'practice' ? 'Practice done' : 'Session done' }),
+      ui.notice ? el('p', { class: 'study-quiet', role: 'status', text: ui.notice }) : null,
       // Nothing was asked in this sitting when a session is picked back up with every answer already in.
       !asked.length
         ? null

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CanvasError, canvasClient, isTest, nextPage, normalizeBaseUrl, normalizeItem, parseCanvasJson, pastWork, pickEnrollment, schemeRows, studyIds, subjectPattern, syllabusParts, unitBefore } from '../src/lib/canvas.js'
+import { CanvasError, FILES_ORIGINS, PDF_MAX_BYTES, allowedFileUrl, canvasClient, readablePdf, isTest, nextPage, normalizeBaseUrl, normalizeItem, parseCanvasJson, pastWork, pickEnrollment, schemeRows, studyIds, subjectPattern, syllabusParts, toBase64, unitBefore } from '../src/lib/canvas.js'
 import { letterFor, normalizeScheme } from '../src/lib/grades.js'
 
 const BASE = 'https://school.instructure.com'
@@ -491,7 +491,7 @@ test('a part Canvas won’t share is named and the rest still comes back', async
   assert.deepEqual(partly.sources.slice(0, 3).map((s) => s.title), ['Unit 5 test', 'Problem set 6', '5.1 The unit circle'])
   // Nothing readable at all is not an error: the guide is then written from the test's name.
   const nothing = await canvasClient(BASE, { fetch: fakeFetch({}) }).studyMaterial(11, TEST, NOW)
-  assert.deepEqual({ ...nothing, skipped: nothing.skipped.sort() }, { sources: [], skipped: ['announcements', 'assignments', 'modules', 'syllabus', 'test'] })
+  assert.deepEqual({ ...nothing, skipped: nothing.skipped.sort() }, { sources: [], skipped: ['announcements', 'assignments', 'modules', 'syllabus', 'test'], files: [] })
 })
 
 test('being logged out, a busy Canvas or no connection is reported, not skipped over', async () => {
@@ -554,4 +554,135 @@ test('the syllabus is only searched for what the test’s title is about', () =>
   assert.ok(named.test('We read the Constitution in week 3.') && !named.test('Quiz every Friday.') && !named.test('constitutional'))
   assert.equal(syllabusParts('<div><p>Rules.</p><ul><li>Week 3: the Constitution</li><li>Week 4: the Civil War</li></ul></div>', named), '- Week 3: the Constitution')
   assert.equal(syllabusParts(null, named), '')
+})
+
+// ---- PDFs from the unit -----------------------------------------------------------------
+
+const pdfInfo = (id, extra = {}) => ({ id, display_name: `File ${id}.pdf`, 'content-type': 'application/pdf', size: 1000 + id, url: `${BASE}/files/${id}/download?download_frd=1`, ...extra })
+
+test('study material lists the unit’s readable PDFs, nearest the test first, at most six, and still names every file', async () => {
+  const files = [
+    ...Array.from({ length: 8 }, (_, i) => entry(i + 1, 'File', `Unit file ${i + 1}`, { content_id: 70 + i + 1 })),
+    entry(20, 'Assignment', 'Unit 5 test', { content_id: 6 }),
+  ]
+  const fetch = fakeFetch(course({
+    [`${C}/modules`]: { body: [{ id: 2, items: files }] },
+    [`${C}/files/78`]: { body: pdfInfo(78) }, // nearest
+    [`${C}/files/77`]: { body: pdfInfo(77, { 'content-type': 'application/vnd.ms-powerpoint' }) }, // slides: named only
+    [`${C}/files/76`]: { body: pdfInfo(76, { locked_for_user: true }) },
+    [`${C}/files/75`]: { body: pdfInfo(75, { size: PDF_MAX_BYTES + 1, hidden_for_user: true }) },
+    [`${C}/files/74`]: { status: 404, body: {} }, // a file Canvas won't describe is only left out
+    [`${C}/files/73`]: { body: pdfInfo(73, { size: PDF_MAX_BYTES }) },
+    [`${C}/files/72`]: { body: pdfInfo(72) }, // the seventh and eighth: never asked about
+    [`${C}/files/71`]: { body: pdfInfo(71) },
+  }))
+  const { sources, skipped, files: pdfs } = await canvasClient(BASE, { fetch }).studyMaterial(11, TEST, NOW)
+  assert.deepEqual(skipped, [])
+  assert.deepEqual(pdfs, [{ id: '78', name: 'File 78.pdf', size: 1078 }, { id: '73', name: 'File 73.pdf', size: PDF_MAX_BYTES }])
+  const asked = paths(fetch).filter((path) => path.includes('/files/'))
+  assert.deepEqual(asked.map((path) => path.split('/').pop()).sort(), ['73', '74', '75', '76', '77', '78'])
+  assert.equal(sources.find((s) => s.title === 'Files in this unit').text.split('\n').length, 8)
+  assert.ok(readablePdf(pdfInfo(1)))
+  for (const extra of [{ hidden_for_user: true }, { locked_for_user: true }, { size: 0 }, { size: PDF_MAX_BYTES + 1 }, { 'content-type': 'image/png' }]) assert.ok(!readablePdf(pdfInfo(1, extra)), JSON.stringify(extra))
+})
+
+/** A response as fetch gives it after redirects: `url` is where it ended up. */
+const landed = (url, body, init = {}) => {
+  const response = new Response(body, init)
+  Object.defineProperty(response, 'url', { value: url })
+  return response
+}
+const pdfBytes = (n = 64) => {
+  const bytes = new Uint8Array(n).fill(0x20)
+  bytes.set([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]) // %PDF-1.4
+  return bytes
+}
+const STORE = 'https://inst-fs-iad-prod.inscloudgate.net/files/abc/unit5.pdf?token=t'
+
+/** Canvas describing file 77 as `info`, and its download link answering with `download(init)`. */
+function fileFetch(info, download) {
+  const calls = []
+  const fn = async (url, init) => {
+    calls.push({ url, init })
+    if (url === `${BASE}/api/v1/courses/11/files/77`) return typeof info === 'function' ? info() : new Response('while(1);' + JSON.stringify(info))
+    if (url.startsWith(`${BASE}/files/77/download`)) return download(init)
+    return new Response('nope', { status: 404 })
+  }
+  fn.calls = calls
+  return fn
+}
+const kindOf = (promise, kind) => assert.rejects(promise, (e) => e instanceof CanvasError && e.kind === kind)
+
+test('downloading a PDF follows Canvas’s redirect to the file store and sends the bytes as base64', async () => {
+  const bytes = pdfBytes()
+  const fetch = fileFetch(pdfInfo(77, { display_name: 'Unit 5 notes.pdf' }), () => landed(STORE, bytes, { headers: { 'Content-Length': String(bytes.length) } }))
+  const file = await canvasClient(BASE, { fetch }).studyFile(11, 77)
+  assert.deepEqual(file, { name: 'Unit 5 notes.pdf', mediaType: 'application/pdf', data: Buffer.from(bytes).toString('base64'), size: bytes.length })
+  const download = fetch.calls[1]
+  assert.equal(download.init.redirect, 'follow')
+  assert.equal(download.init.credentials, 'include')
+  assert.equal(fetch.calls[0].init.redirect, 'manual') // the details still come through the usual reader
+  assert.deepEqual(FILES_ORIGINS, ['https://*.inscloudgate.net/*'])
+  // A school's own Canvas server keeps files on itself.
+  const own = fileFetch(pdfInfo(77), () => landed(`${BASE}/files/77/download?download_frd=1`, pdfBytes()))
+  assert.equal((await canvasClient(BASE, { fetch: own }).studyFile(11, 77)).size, 64)
+})
+
+test('a PDF from anywhere but Canvas or its file store is refused', async () => {
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77), () => landed('https://evil.example/unit5.pdf', pdfBytes())) }).studyFile(11, 77), 'unavailable')
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77), () => landed('http://x.inscloudgate.net/a.pdf', pdfBytes())) }).studyFile(11, 77), 'unavailable')
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77), () => landed('https://inscloudgate.net.evil.example/a.pdf', pdfBytes())) }).studyFile(11, 77), 'unavailable')
+  // The download link itself must be on the Canvas site.
+  const elsewhere = fileFetch(pdfInfo(77, { url: STORE }), () => assert.fail('not downloaded'))
+  await kindOf(canvasClient(BASE, { fetch: elsewhere }).studyFile(11, 77), 'unavailable')
+  assert.equal(elsewhere.calls.length, 1)
+  assert.ok(allowedFileUrl(STORE, BASE))
+  assert.ok(!allowedFileUrl('not a url', BASE))
+})
+
+test('a file that isn’t a PDF, or is locked, is refused', async () => {
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77), () => landed(STORE, '<html>Log in</html>')) }).studyFile(11, 77), 'not-pdf')
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77), () => landed(STORE, '')) }).studyFile(11, 77), 'not-pdf')
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77, { 'content-type': 'text/plain' }), () => assert.fail()) }).studyFile(11, 77), 'not-pdf')
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77, { locked_for_user: true }), () => assert.fail()) }).studyFile(11, 77), 'unavailable')
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(() => new Response('{}', { status: 404 }), () => assert.fail()) }).studyFile(11, 77), 'unavailable')
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77), () => landed(STORE, 'gone', { status: 403 })) }).studyFile(11, 77), 'unavailable')
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77), () => assert.fail()) }).studyFile(11, 'x'), 'bad')
+})
+
+test('a PDF over 10 MB is refused, by its details, its header, or once its bytes go past the cap', async () => {
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77, { size: PDF_MAX_BYTES + 1 }), () => assert.fail()) }).studyFile(11, 77), 'too-big')
+  const byHeader = fileFetch(pdfInfo(77), () => landed(STORE, pdfBytes(), { headers: { 'Content-Length': String(PDF_MAX_BYTES + 1) } }))
+  await kindOf(canvasClient(BASE, { fetch: byHeader }).studyFile(11, 77), 'too-big')
+  // No length given: reading stops at the first megabyte past the cap, however much more the server would send.
+  let pulled = 0
+  const endless = new ReadableStream({
+    pull(controller) {
+      pulled++
+      controller.enqueue(pulled === 1 ? pdfBytes(1_000_000) : new Uint8Array(1_000_000))
+    },
+  })
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77), () => landed(STORE, endless)) }).studyFile(11, 77), 'too-big')
+  assert.ok(pulled <= 12, String(pulled))
+})
+
+test('downloading a PDF says when the student is logged out, offline, or Chrome hasn’t given access to the file store', async () => {
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(() => new Response('{}', { status: 401 }), () => assert.fail()) }).studyFile(11, 77), 'login')
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77), () => landed(`${BASE}/login/canvas`, '<html>Log in</html>')) }).studyFile(11, 77), 'login')
+  await kindOf(canvasClient(BASE, { fetch: fileFetch(pdfInfo(77), () => landed(STORE, 'no', { status: 401 })) }).studyFile(11, 77), 'login')
+  const refused = () => fileFetch(pdfInfo(77), () => Promise.reject(new TypeError('Failed to fetch')))
+  let asked = null
+  const without = async (origins) => ((asked = origins), false)
+  await kindOf(canvasClient(BASE, { fetch: refused() }).studyFile(11, 77, { hasOrigins: without }), 'permission')
+  assert.deepEqual(asked, FILES_ORIGINS)
+  await kindOf(canvasClient(BASE, { fetch: refused() }).studyFile(11, 77, { hasOrigins: async () => true }), 'network')
+  await kindOf(canvasClient(BASE, { fetch: async () => Promise.reject(new TypeError('offline')) }).studyFile(11, 77), 'network')
+})
+
+test('base64 of a few megabytes, without running out of stack', () => {
+  const bytes = new Uint8Array(3_000_001)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31) & 255
+  assert.equal(toBase64(bytes), Buffer.from(bytes).toString('base64'))
+  assert.equal(toBase64(bytes.buffer), Buffer.from(bytes).toString('base64'))
+  assert.equal(toBase64(new Uint8Array(0)), '')
 })

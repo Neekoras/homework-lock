@@ -183,6 +183,7 @@ const FOUNDING = {
 const STUDY = {
   // Precalculus, Unit 5 test
   [itemId(9)]: {
+    file: { id: 'sample-pdf-9', name: 'Unit 5 formula sheet (sample).pdf', line: 'Sample notes: the unit circle, sine and cosine graphs, trig identities.' },
     sources: (now) => [
       { kind: 'test', title: TRIG.test, date: at(now, 3, 9, 0), text: 'Covers sections 5.1 to 5.4: the unit circle, graphs of sine and cosine, the basic identities, and solving trig equations.\nPart 1 is without a calculator. Show your work on every problem.' },
       { kind: 'assignment', title: TRIG.identities, date: at(now, 0), text: 'Simplify each expression using the Pythagorean, quotient and reciprocal identities.\nThen solve each equation for 0 ≤ x < 2π.' },
@@ -222,6 +223,7 @@ const STUDY = {
   },
   // US History, Quiz: The Constitution
   'quiz-demo-6': {
+    file: { id: 'sample-pdf-6', name: 'Chapter 7 slides (sample).pdf', line: 'Sample notes: the Articles of Confederation, the three branches, ratification.' },
     sources: (now) => [
       { kind: 'test', title: 'Quiz: The Constitution', date: at(now, 1, 10, 0), text: 'Covers chapter 7: the Articles of Confederation, the Constitutional Convention, the three branches, and ratification.\n20 questions. Time limit: 25 minutes.' },
       { kind: 'discussion', title: FOUNDING.discussion, date: at(now, -2), text: 'Federalists wanted a stronger national government and argued for the Constitution in the Federalist Papers. Anti-Federalists feared it would threaten liberty and wanted a bill of rights. Which side would you have taken, and why?' },
@@ -263,7 +265,49 @@ const STUDY = {
 /** What "Canvas" has about a sample test, in the shape `canvasClient().studyMaterial()` gives. Null for anything that isn't a sample test. */
 export function demoStudyMaterial(id, now = new Date()) {
   const sample = STUDY[id]
-  return sample ? { sources: sample.sources(now), skipped: [] } : null
+  return sample ? { sources: sample.sources(now), skipped: [], files: [{ id: sample.file.id, name: sample.file.name, size: samplePdf(sample).length }] } : null
+}
+
+/**
+ * A one-page PDF with one line of text on it, built by hand so it is a real, readable file.
+ * Only plain ASCII goes in: anything else is dropped rather than risk an unreadable file.
+ * @returns {Uint8Array}
+ */
+export function minimalPdf(line) {
+  const text = String(line ?? '').replace(/[^\x20-\x7e]/g, '').replace(/[\\()]/g, (c) => `\\${c}`)
+  const stream = `BT /F1 14 Tf 72 720 Td (${text}) Tj ET`
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]
+  let out = '%PDF-1.4\n'
+  const offsets = objects.map((body, i) => {
+    const at = out.length
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`
+    return at
+  })
+  const xref = out.length
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((at) => `${String(at).padStart(10, '0')} 00000 n \n`).join('')}`
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return new TextEncoder().encode(out)
+}
+
+const samplePdf = (sample) => minimalPdf(sample.file.line)
+
+/**
+ * The PDF a sample test's class "posted", in the shape `canvasClient().studyFile()` gives.
+ * Null when that test or file isn't in the sample. Nothing is downloaded.
+ */
+export function demoStudyFile(id, fileId) {
+  const sample = STUDY[id]
+  if (!sample || sample.file.id !== String(fileId)) return null
+  const bytes = samplePdf(sample)
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return { name: sample.file.name, mediaType: 'application/pdf', data: btoa(binary), size: bytes.length }
 }
 
 /**

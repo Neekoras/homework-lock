@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { withDefaults } from '../src/lib/lock.js'
-import { addToInbox, dueReminders, freshNotices, inboxView, pruneSent, openSummary } from '../src/lib/notify.js'
+import { addToInbox, dueReminders, freshNotices, inboxView, pruneSent, openSummary, studyReminders } from '../src/lib/notify.js'
 
 const NOW = new Date(2026, 10, 18, 15, 0)
 const inHours = (h) => new Date(NOW.getTime() + h * 3_600_000).toISOString()
@@ -121,4 +121,70 @@ test('a reminder three days out names the day, not "tomorrow"', () => {
   const s = withDefaults({ notify: { dailyAt: null, hoursBefore: [72] } })
   const [reminder] = run([item('a', inHours(60))], {}, s)
   assert.match(reminder.title, /^Due Saturday at /)
+})
+
+// ---- study sessions ---------------------------------------------------------------
+
+const day = (offset) => {
+  const d = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + offset)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const guideFor = (sessionsDone = {}) => ({
+  guide: { questions: [] },
+  sessions: [{ day: day(-2), kind: 'learn', questionIds: [] }, { day: day(0), kind: 'relearn', questionIds: [] }, { day: day(2), kind: 'mock', questionIds: [] }],
+  progress: { answers: {}, sessionsDone },
+})
+const unitTest = item('t', inHours(80), { title: 'Unit 5 test', isTest: true, course: 'Precalculus' })
+const study = ({ at = new Date(2026, 10, 18, 16, 30), s = withDefaults({}), guides = { t: guideFor({ 0: day(-2) }) }, sent = {}, manualDone = {}, items = [unitTest] } = {}) =>
+  studyReminders({ items, guides, settings: s, manualDone, sent, now: at, studyUrl: (id) => `chrome-extension://x/src/study/study.html?item=${id}` })
+
+test('a study session due today is reminded once, with the daily summary, and opens the session', () => {
+  const [reminder, ...rest] = study()
+  assert.equal(rest.length, 0)
+  assert.equal(reminder.title, 'Study session 2 of 3: Unit 5 test')
+  assert.equal(reminder.message, 'Precalculus: about 10 minutes')
+  assert.equal(reminder.clickUrl, 'chrome-extension://x/src/study/study.html?item=t')
+  assert.equal(reminder.url, 'https://c/t')
+  assert.equal(reminder.kind, 'study')
+  assert.equal(reminder.key, 'study:t:2026-11-18')
+  // Before the summary time (4 PM by default): nothing yet.
+  assert.deepEqual(study({ at: new Date(2026, 10, 18, 15, 59) }), [])
+  // Once a day.
+  assert.deepEqual(study({ sent: { 'study:t:2026-11-18': 1 } }), [])
+  // With no daily summary, it waits for 3 PM.
+  const noSummary = withDefaults({ notify: { dailyAt: null } })
+  assert.deepEqual(study({ s: noSummary, at: new Date(2026, 10, 18, 14, 59) }), [])
+  assert.equal(study({ s: noSummary, at: new Date(2026, 10, 18, 15, 0) }).length, 1)
+  // A summary set for the morning brings it forward.
+  assert.equal(study({ s: withDefaults({ notify: { dailyAt: '07:30' } }), at: new Date(2026, 10, 18, 8, 0) }).length, 1)
+})
+
+test('no study reminder when it is off, done today, not yet due, finished, or the test is gone or over', () => {
+  assert.equal(withDefaults({}).studyReminders, true)
+  assert.deepEqual(study({ s: withDefaults({ studyReminders: false }) }), [])
+  assert.deepEqual(study({ s: withDefaults({ notify: { studyReminders: false } }) }), [])
+  assert.deepEqual(study({ s: withDefaults({ notify: { enabled: false } }) }), [])
+  assert.deepEqual(study({ guides: { t: guideFor({ 0: day(0) }) } }), []) // a session already done today
+  assert.deepEqual(study({ guides: { t: { ...guideFor(), sessions: [{ day: day(1), kind: 'learn', questionIds: [] }] } } }), []) // 'later'
+  assert.deepEqual(study({ guides: { t: guideFor({ 0: day(-2), 1: day(-1), 2: day(-1) }) } }), []) // finished
+  assert.deepEqual(study({ guides: { t: { ...guideFor(), sessions: [] } } }), [])
+  assert.deepEqual(study({ manualDone: { t: '2026-11-18' } }), []) // ticked as studied today
+  assert.deepEqual(study({ items: [] }), [])
+  assert.deepEqual(study({ items: [{ ...unitTest, dueAt: inHours(-1) }] }), [])
+  assert.deepEqual(study({ guides: null }), [])
+  // A missed day rolls forward: the first session, never done, is still today's.
+  assert.equal(study({ guides: { t: guideFor() } })[0].title, 'Study session 1 of 3: Unit 5 test')
+})
+
+test('a study reminder in the Notification Center keeps its wording, opens the session, and lasts the day', () => {
+  const [reminder] = study()
+  const inbox = addToInbox([], [reminder], NOW)
+  assert.equal(inbox[0].studyUrl, reminder.clickUrl)
+  const [shown] = inboxView(inbox, [unitTest], {}, NOW)
+  assert.deepEqual(shown, {
+    id: 'study:t:2026-11-18', kind: 'study', itemId: 't', title: 'Study session 2 of 3: Unit 5 test', detail: 'Precalculus: about 10 minutes',
+    url: 'https://c/t', studyUrl: reminder.clickUrl, late: false, isTest: true, canTick: false,
+  })
+  assert.deepEqual(inboxView(inbox, [unitTest], {}, new Date(NOW.getTime() + 86_400_000)), [])
+  assert.deepEqual(inboxView(inbox, [unitTest], { t: '2026-11-18' }, NOW), [])
 })

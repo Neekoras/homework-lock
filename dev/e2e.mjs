@@ -24,9 +24,11 @@ const manifest = JSON.parse(readFileSync(path.join(ext, 'manifest.json'), 'utf8'
 manifest.host_permissions = ['<all_urls>']
 writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(manifest, null, 2))
 
-const CANVAS = 'http://localhost:9009'
+// The fake Canvas port. Another program on 9009 (127.0.0.1 or ::1) breaks the run in odd ways, so it can be moved: E2E_PORT=9019
+const PORT = Number(process.env.E2E_PORT ?? 9009)
+const CANVAS = `http://localhost:${PORT}`
 const SITE = 'distraction.test' // resolves to the fake server below; stands in for a blocked site
-const server = await startMockCanvas(9009)
+const server = await startMockCanvas(PORT)
 const context = await chromium.launchPersistentContext(path.join(work, 'profile'), {
   channel: 'chromium',
   headless: true,
@@ -39,7 +41,7 @@ const context = await chromium.launchPersistentContext(path.join(work, 'profile'
 async function visit(tab) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await tab.goto(`http://${SITE}:9009/`)
+      return await tab.goto(`http://${SITE}:${PORT}/`)
     } catch (error) {
       if (attempt >= 3 || !/interrupted by another navigation/.test(String(error.message))) throw error
       await new Promise((r) => setTimeout(r, 500))
@@ -74,6 +76,34 @@ function sse(text) {
   return events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join('')
 }
 
+// The study page sends four kinds of request. They are told apart the way the API sees them: by the
+// properties of the structured-output schema, and a request with no schema is "Explain more".
+const DISPUTED = 'q8' // the one multiple-choice question the checker answers differently from the key
+const MARK_FEEDBACK = 'It names the period but gets the midline wrong: it is y = 1, not y = 0.'
+const EXPLAIN_TEXT = 'The midline is the value the graph swings around. In y = a sin(bx) + d it is y = d, so here it is y = 1.'
+function requestKind(body) {
+  if (!body) return 'other'
+  const props = Object.keys(body.output_config?.format?.schema?.properties ?? {})
+  if (props.includes('answers')) return 'check'
+  if (props.includes('verdict')) return 'mark'
+  if (props.includes('questions')) return 'guide'
+  return body.output_config?.format ? 'other' : 'explain'
+}
+const textOf = (body) => {
+  const content = body?.messages?.[0]?.content
+  return typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('\n')
+}
+function replyFor(kind, body) {
+  if (kind === 'check') {
+    // The right option for every choice question the request asks about, except one.
+    const asked = GUIDE.questions.filter((q) => q.kind === 'choice' && textOf(body).includes(`id="${q.id}"`))
+    return JSON.stringify({ answers: asked.map((q) => ({ id: q.id, choice: q.id === DISPUTED ? q.options.find((o) => o !== q.answer) : q.answer })) })
+  }
+  if (kind === 'mark') return JSON.stringify({ verdict: 'wrong', feedback: MARK_FEEDBACK })
+  if (kind === 'explain') return EXPLAIN_TEXT
+  return JSON.stringify(GUIDE)
+}
+
 await context.route('https://api.anthropic.com/**', async (route) => {
   const request = route.request()
   claude.seen++
@@ -85,8 +115,9 @@ await context.route('https://api.anthropic.com/**', async (route) => {
   } catch {
     // not JSON: kept as text only
   }
-  claude.calls.push({ method: request.method(), url: request.url(), headers: await request.allHeaders().catch(() => request.headers()), raw: request.postData() ?? '', body })
-  if (claude.mode === 'guide') return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: sse(JSON.stringify(GUIDE)) })
+  const kind = requestKind(body)
+  claude.calls.push({ method: request.method(), url: request.url(), headers: await request.allHeaders().catch(() => request.headers()), raw: request.postData() ?? '', body, kind })
+  if (claude.mode === 'guide') return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: sse(replyFor(kind, body)) })
   const type = claude.mode === 401 ? 'authentication_error' : 'overloaded_error'
   return route.fulfill({ status: claude.mode, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify({ type: 'error', error: { type, message: `${RAW_ERROR} ${type}` } }) })
 })
@@ -129,7 +160,7 @@ try {
   await dash.goto(page('dashboard'))
 
   await step('before logging in to Canvas, connecting explains what to do', async () => {
-    await dash.getByLabel('Your school’s Canvas address').fill('localhost:9009/courses/5')
+    await dash.getByLabel('Your school’s Canvas address').fill(`localhost:${PORT}/courses/5`)
     await dash.getByRole('button', { name: 'Connect Canvas' }).click()
     await dash.getByText("couldn't read Canvas at").waitFor()
     await dash.screenshot({ path: path.join(shots, '1-connect-not-logged-in.png') })
@@ -248,15 +279,15 @@ try {
 
   await step('ticking the work off clears the lock and the site loads', async () => {
     // Open one particular page of the site: once clear, the link goes back to that page, not the home page.
-    await tab.goto(`http://${SITE}:9009/watch?v=42`).catch(() => {})
-    assert.match(tab.url(), /blocked\.html\?site=distraction\.test#http:\/\/distraction\.test:9009\/watch\?v=42$/)
+    await tab.goto(`http://${SITE}:${PORT}/watch?v=42`).catch(() => {})
+    assert.match(tab.url(), new RegExp(`blocked\\.html\\?site=distraction\\.test#http://distraction\\.test:${PORT}/watch\\?v=42$`))
     for (const title of ['Cell respiration lab report', 'Quiz 3: Neural network structure', 'DBQ: Causes of the Civil War']) {
       await tab.getByLabel(new RegExp(`: ${title}$`)).check()
     }
     await tab.getByRole('heading', { name: 'You’re clear.' }).waitFor()
     await tab.screenshot({ path: path.join(shots, '4-clear.png') })
     await tab.getByRole('link', { name: `Go to ${SITE}` }).waitFor()
-    assert.equal(await tab.getByRole('link', { name: `Go to ${SITE}` }).getAttribute('href'), `http://${SITE}:9009/watch?v=42`)
+    assert.equal(await tab.getByRole('link', { name: `Go to ${SITE}` }).getAttribute('href'), `http://${SITE}:${PORT}/watch?v=42`)
     await visit(tab)
     await tab.locator('#distraction').waitFor()
     assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), '')
@@ -666,7 +697,8 @@ try {
 
   /**
    * Answer the question on screen, right or wrong, the way a student would: pick an option, or for a
-   * written one "Show answer" then "Got it". Leaves a choice question on its answer (press Next after).
+   * written one "Show answer" then "Got it" (which moves on) or "Missed it" (which stays, for "Explain more").
+   * Leaves a choice question, and a missed written one, on its answer: press Next after.
    */
   async function answerQuestion(study, guide, how) {
     const prompt = await study.locator('#prompt').textContent()
@@ -679,13 +711,20 @@ try {
     } else {
       await study.getByRole('button', { name: 'Show answer' }).click()
       assert.equal(await study.locator('.run-answer').textContent(), q.answer)
-      await study.getByRole('button', { name: how === 'wrong' ? 'Missed it' : 'Got it' }).click() // moves on by itself
+      await study.getByRole('button', { name: how === 'wrong' ? 'Missed it' : 'Got it' }).click()
+      if (how === 'wrong') await study.getByText('Marked as missed. It comes back later in this session.').waitFor()
     }
     return q
   }
   const nextQuestion = (study) => study.getByRole('button', { name: /^(Next|Finish session)$/ }).click()
 
-  await step('a test gets a study guide made from Canvas and the student’s notes, and a session can be worked through', async () => {
+  const PDF_NAME = 'Unit 5 formula sheet.pdf' // file 77 in the fake Canvas, served through a download redirect
+  const PHOTO_NAME = 'class-notes.png'
+  // A 1x1 PNG: the page re-encodes every photo as a JPEG before sending it.
+  const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  let entry = null // the guide made in the first study step, used by the two after it
+
+  await step('a test gets a study guide made from Canvas, its PDF, the student’s notes and a photo, and a second model checks the answers', async () => {
     const MARKER = 'zebrafinch4417'
     const today = dayKey()
     await dash.goto(page('dashboard'))
@@ -714,20 +753,34 @@ try {
     assert.equal(synced.aiKey, undefined)
     assert.equal(claude.seen, 0, 'saving a key asks Anthropic nothing')
 
-    // Back on the study page, with notes.
+    // Back on the study page, with notes, the unit's PDF from Canvas and a photo of the student's notes.
     await dash.getByRole('tab', { name: 'To do' }).click()
     await link.first().click()
     await dash.waitForURL((url) => String(url) === studyUrl)
     await dash.getByRole('heading', { name: 'Make a study guide' }).waitFor()
     await dash.getByLabel('Your notes (optional)').fill(`From class on Tuesday. ${MARKER}: cofunction pairs will be on part 2.`)
+    const pdfs = dash.getByRole('group', { name: 'PDFs from Canvas' })
+    const sheet = pdfs.getByRole('checkbox', { name: new RegExp(`^${PDF_NAME.replace(/\./g, '\\.')}`) })
+    await sheet.waitFor()
+    assert.equal(await sheet.isChecked(), true, 'the nearest PDFs start ticked')
+    await sheet.check()
+    assert.deepEqual(await pdfs.locator('.file-name').allTextContents(), [PDF_NAME], 'only the PDF is offered, not the slides')
+    await dash.locator('#attach').setInputFiles({ name: PHOTO_NAME, mimeType: 'image/png', buffer: PNG_1PX })
+    const photoRow = dash.locator('.study-attach li', { hasText: PHOTO_NAME })
+    await photoRow.waitFor()
+    await until(() => photoRow.locator('.file-size').textContent(), (size) => size !== 'Getting it ready', 'the photo made ready to send')
+    await photoRow.getByRole('button', { name: `Remove ${PHOTO_NAME}` }).waitFor()
+    await dash.waitForTimeout(800)
+    await dash.screenshot({ path: path.join(shots, '19-study-form-files.png'), fullPage: true })
     await dash.getByRole('button', { name: 'Make study guide' }).click()
     await dash.getByRole('heading', { name: 'Session 1 of 3: learn' }).waitFor({ timeout: 30_000 })
-    await dash.getByText(/^Built from \d+ things in Canvas and your notes$/).waitFor()
+    await dash.getByText(/^Built from \d+ things in Canvas, your notes,? and your files$/).waitFor()
+    await dash.getByText('Checked by a second model: 1 question removed.', { exact: true }).waitFor()
     await dash.waitForTimeout(800)
     await dash.screenshot({ path: path.join(shots, '19-study-guide.png'), fullPage: true })
 
-    // What was sent to Anthropic: the key in its header, and only the test, the unit's material and the notes.
-    assert.equal(posts().length, 1, `one request to Claude, saw ${claude.calls.map((c) => `${c.method} ${c.url}`)}`)
+    // Two requests: the guide, then the check of its answer key by a second model.
+    assert.deepEqual(posts().map((call) => call.kind), ['guide', 'check'], `requests were ${claude.calls.map((c) => `${c.method} ${c.kind}`)}`)
     const sent = posts()[0]
     // The vendored SDK (1.4.0) sends an API key as "Authorization: Bearer <key>", not as x-api-key.
     const auth = Object.entries(sent.headers).filter(([, value]) => value.includes(KEY))
@@ -738,36 +791,175 @@ try {
     assert.equal(sent.body.stream, true)
     assert.equal(sent.body.messages.length, 1)
     const content = sent.body.messages[0].content
-    const user = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('\n')
+    assert.ok(Array.isArray(content), 'with files attached, the content is a list of blocks')
+    const user = content.map((part) => part.text ?? '').join('\n')
     assert.ok(user.includes(TEST.title), 'the test’s title is in the request')
     assert.ok(user.includes('A negative a flips the graph over its midline'), 'text from a Canvas page in the test’s unit is in the request')
     assert.ok(user.includes(MARKER), 'the student’s notes are in the request')
     assert.ok(!sent.raw.includes(KEY), 'the key is not in the body')
     assert.ok(!/Alex|Rivera/.test(sent.raw), 'the student’s name is not in the body')
+    // The Canvas PDF, fetched through its download redirect, as a document block with its name in a label before it.
+    const docs = content.filter((part) => part.type === 'document')
+    assert.equal(docs.length, 1, `one PDF in the request, saw ${content.map((part) => part.type)}`)
+    assert.equal(docs[0].source.type, 'base64')
+    assert.equal(docs[0].source.media_type, 'application/pdf')
+    assert.equal(Buffer.from(docs[0].source.data, 'base64').subarray(0, 4).toString('latin1'), '%PDF', 'the PDF’s own bytes are sent')
+    const docAt = content.indexOf(docs[0])
+    assert.ok(content[docAt - 1]?.type === 'text' && content[docAt - 1].text.includes(PDF_NAME), `the PDF is named just before it: ${JSON.stringify(content[docAt - 1])}`)
+    // The photo, made smaller and sent as a JPEG whatever it was, with its name before it.
+    const images = content.filter((part) => part.type === 'image')
+    assert.equal(images.length, 1, 'one photo in the request')
+    assert.equal(images[0].source.media_type, 'image/jpeg')
+    const jpeg = Buffer.from(images[0].source.data, 'base64')
+    assert.ok(jpeg[0] === 0xff && jpeg[1] === 0xd8, 'the photo was re-encoded as a JPEG')
+    assert.ok(content[content.indexOf(images[0]) - 1]?.text?.includes(PHOTO_NAME), 'the photo is named just before it')
+    // The check: the helper model, the same material and files, the choice questions without their answers.
+    const check = posts()[1]
+    assert.equal(check.body.model, 'claude-sonnet-5-5', 'Opus guides are checked by Sonnet')
+    const checkContent = check.body.messages[0].content
+    assert.equal(checkContent.filter((part) => part.type === 'document').length, 1, 'the check sees the same PDF')
+    assert.equal(checkContent.filter((part) => part.type === 'image').length, 1, 'and the same photo')
+    const checkText = textOf(check.body)
+    const choiceIds = GUIDE.questions.filter((q) => q.kind === 'choice').map((q) => q.id)
+    for (const id of choiceIds) assert.ok(checkText.includes(`id="${id}"`), `choice question ${id} is checked`)
+    for (const q of GUIDE.questions.filter((one) => one.kind !== 'choice')) assert.ok(!checkText.includes(q.prompt), `a written question is not sent to be checked: ${q.id}`)
+    assert.ok(!check.raw.includes(KEY) && !/Alex|Rivera/.test(check.raw))
 
-    // What was kept.
-    const entry = await guideOf(TEST.id)
+    // What was kept: the guide without the question the checker disputed.
+    entry = await guideOf(TEST.id)
     assert.ok(entry, 'the guide is stored under the test’s id')
-    assert.equal(entry.guide.questions.length, GUIDE.questions.length)
+    assert.deepEqual(entry.guide.questions.map((q) => q.id), GUIDE.questions.map((q) => q.id).filter((id) => id !== DISPUTED), 'exactly the disputed question was dropped')
+    assert.deepEqual(entry.checked, { ran: true, dropped: 1, choices: choiceIds.length })
     assert.equal(entry.sessions.length, 3)
     assert.equal(entry.sessions[0].day, today)
+    assert.ok(entry.sessions.every((s) => !s.questionIds.includes(DISPUTED)), 'the dropped question is in no session')
     assert.equal(entry.usedNotes, true)
     assert.equal(entry.model, 'claude-opus-5-5')
     assert.ok(entry.sources.length >= 3, `sources were ${JSON.stringify(entry.sources)}`)
-    assert.ok(entry.sources.every((source) => !('text' in source)), 'no source text is stored')
+    assert.ok(entry.sources.some((s) => s.kind === 'file' && s.title === PDF_NAME), 'the Canvas PDF is listed as a source')
+    assert.ok(entry.sources.some((s) => s.kind === 'upload' && s.title === PHOTO_NAME), 'the photo is listed as a source')
+    assert.ok(entry.sources.every((source) => !('text' in source) && !('data' in source)), 'no source text or file is stored')
+    assert.deepEqual(entry.unreadFiles, [])
     assert.ok(!JSON.stringify(entry).includes(MARKER), 'the notes themselves are not stored')
     assert.deepEqual(entry.progress, { answers: {}, sessionsDone: {} })
+  })
 
-    // Today's session: the first question wrong, the rest right. The miss comes back later.
+  await step('while a test is blocking and its session is ready, the blocked page’s main button starts the session', async () => {
+    assert.ok(entry, 'needs the guide made in the step before')
+    // The test is days away, beyond any blocking window, so it is moved to later today in the fake Canvas,
+    // and the homework ahead of it is ticked for the moment, so the test is the top blocking item.
+    const test = ITEMS.find((i) => i.plannable_id === 6)
+    const wasDue = test.plannable.due_at
+    const ticked = []
+    try {
+      test.plannable.due_at = new Date(Date.now() + 40 * 60_000).toISOString()
+      await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
+      let view = await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'get-state' }))
+      for (const other of view.lock.blocking.filter((i) => i.id !== TEST.id)) {
+        await dash.evaluate((id) => chrome.runtime.sendMessage({ type: 'mark-done', id, done: true }), other.id)
+        ticked.push(other.id)
+      }
+      view = await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'get-state' }))
+      assert.deepEqual(view.lock.blocking.map((i) => i.id), [TEST.id], 'only the test is blocking')
+      assert.equal(view.study?.[TEST.id]?.state, 'ready', `the worker's view says the session is ready: ${JSON.stringify(view.study)}`)
+      assert.ok(!JSON.stringify(view.study).includes(GUIDE.questions[0].prompt), 'the view carries no guide content')
+      await visit(tab)
+      await tab.waitForURL(/blocked\.html/)
+      const start = tab.getByRole('link', { name: `Start today’s study session for ${TEST.title}`, exact: true })
+      await start.waitFor()
+      assert.equal(await start.textContent(), 'Start today’s study session')
+      assert.ok((await start.getAttribute('class')).split(' ').includes('primary'), 'it is the primary action')
+      await tab.getByRole('link', { name: 'Study guide for Unit 5 test', exact: true }).first().waitFor() // the row has its link too
+      await tab.waitForTimeout(800)
+      await tab.screenshot({ path: path.join(shots, '19-blocked-study.png'), fullPage: true })
+      await start.click()
+      await tab.waitForURL((url) => String(url) === studyUrl)
+      await tab.getByRole('heading', { name: 'Session 1 of 3: learn' }).waitFor()
+    } finally {
+      test.plannable.due_at = wasDue
+      for (const id of ticked) await dash.evaluate((one) => chrome.runtime.sendMessage({ type: 'mark-done', id: one, done: false }), id)
+      await dash.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }))
+    }
+  })
+
+  await step('a session can be worked through: a miss comes back, a wrong key can be flagged, a typed answer checked and explained', async () => {
+    assert.ok(entry, 'needs the guide made in the step before')
+    const today = dayKey()
+    if (!/study\.html/.test(dash.url()) || String(dash.url()) !== studyUrl) await dash.goto(studyUrl)
+    // Today's session. The first question wrong. The first written one: typed, checked by Claude
+    // (who says it's wrong), missed and explained. The next new written one: flagged as having a
+    // wrong answer. Everything else right. Each miss comes back later.
     await dash.getByRole('button', { name: /^Start today.s session$/ }).click()
     const planned = entry.sessions[0].questionIds
-    const asked = [] // question ids, in the order they came up
+    const asked = [] // question ids answered, in the order they came up
     const mine = {} // what storage should hold: { [id]: { right, wrong } }
+    let checkedId = null
+    let flaggedId = null
+    const TYPED = 'Amplitude 2, period 4π, midline y = 0'
     for (let turn = 0; turn < 30 && !(await dash.getByRole('heading', { name: 'Session done' }).count()); turn++) {
-      const how = turn === 0 ? 'wrong' : 'right'
       const again = dash.getByText('You missed this one earlier. Try it again.')
       const wasAgain = (await again.count()) > 0
-      const q = await answerQuestion(dash, entry.guide, how)
+      const prompt = await dash.locator('#prompt').textContent()
+      const onScreen = entry.guide.questions.find((one) => one.prompt === prompt)
+      assert.ok(onScreen, `the question on screen is from the guide: ${prompt}`)
+      assert.notEqual(onScreen.id, flaggedId, 'a flagged question never comes back in the run')
+      const fresh = !asked.includes(onScreen.id)
+      let how = turn === 0 ? 'wrong' : 'right'
+      let q
+      if (fresh && onScreen.kind !== 'choice' && !checkedId) {
+        // "Check my answer" on a typed answer.
+        q = onScreen
+        checkedId = q.id
+        how = 'wrong'
+        await dash.getByLabel('Your answer (optional)').fill(TYPED)
+        await dash.getByRole('button', { name: 'Show answer' }).click()
+        assert.equal(await dash.locator('.run-answer').textContent(), q.answer)
+        const before = posts().length
+        await dash.getByRole('button', { name: 'Check my answer' }).click()
+        await dash.getByText('Claude’s mark: Not right', { exact: true }).waitFor()
+        await dash.getByText(MARK_FEEDBACK, { exact: true }).waitFor()
+        const missed = dash.getByRole('button', { name: 'Missed it' })
+        const classes = async (button) => (await button.getAttribute('class')).split(' ')
+        assert.ok((await classes(missed)).includes('primary'), 'Missed it is suggested')
+        assert.ok(!(await classes(dash.getByRole('button', { name: 'Got it' }))).includes('primary'), 'Got it is not')
+        assert.equal(posts().length, before + 1)
+        const mark = posts().at(-1)
+        assert.equal(mark.kind, 'mark')
+        assert.equal(mark.body.model, 'claude-haiku-5-5', 'marking is always on Haiku')
+        assert.ok(textOf(mark.body).includes(TYPED), 'the typed answer is in the mark request')
+        assert.ok(!mark.raw.includes(KEY) && !/Alex|Rivera/.test(mark.raw))
+        await dash.waitForTimeout(800)
+        await dash.screenshot({ path: path.join(shots, '19-study-check-answer.png'), fullPage: true })
+        await missed.click()
+        await dash.getByText('Marked as missed. It comes back later in this session.').waitFor()
+        assert.ok(await dash.locator('#prompt').textContent() === q.prompt, '"Missed it" stays on the question')
+        await dash.getByRole('button', { name: 'Explain more' }).click()
+        await until(() => dash.locator('#explain-text').textContent(), (text) => text === EXPLAIN_TEXT, 'the streamed explanation on the page', 10_000)
+        await dash.getByText('Writing an explanation…').waitFor({ state: 'detached' })
+        assert.equal(await dash.getByRole('button', { name: 'Explain more' }).count(), 0, 'once per question per run')
+        const explain = posts().at(-1)
+        assert.equal(explain.kind, 'explain')
+        assert.equal(explain.body.model, 'claude-sonnet-5-5', 'an Opus guide is explained by Sonnet')
+        assert.equal(explain.body.stream, true)
+        assert.equal(explain.body.output_config?.format, undefined, 'the explanation is plain text')
+        assert.ok(textOf(explain.body).includes(q.prompt), 'the question is in the explain request')
+        await dash.waitForTimeout(800)
+        await dash.screenshot({ path: path.join(shots, '19-study-explain.png'), fullPage: true })
+      } else if (fresh && onScreen.kind !== 'choice' && checkedId && !flaggedId) {
+        // "This answer looks wrong", once the answer is shown: it leaves the run, and nothing is recorded for it.
+        flaggedId = onScreen.id
+        assert.equal(wasAgain, false)
+        await dash.getByRole('button', { name: 'Show answer' }).click()
+        await dash.getByRole('button', { name: 'This answer looks wrong' }).click()
+        await dash.getByText('Removed. It won’t come up again.', { exact: true }).waitFor()
+        await until(async () => (await dash.locator('#prompt').textContent()) !== onScreen.prompt, (moved) => moved, 'the next question after flagging')
+        const progress = await until(async () => (await guideOf(TEST.id)).progress, (p) => p.flagged?.[flaggedId], 'the flag in storage')
+        assert.equal(progress.flagged[flaggedId], today)
+        assert.equal(progress.answers[flaggedId], undefined, 'flagging records no answer')
+        continue
+      } else {
+        q = await answerQuestion(dash, entry.guide, how)
+      }
       assert.equal(wasAgain, asked.includes(q.id), `"${q.prompt}" ${asked.includes(q.id) ? 'is' : 'is not'} a second try`)
       asked.push(q.id)
       mine[q.id] = { right: (mine[q.id]?.right ?? 0) + (how === 'right' ? 1 : 0), wrong: (mine[q.id]?.wrong ?? 0) + (how === 'wrong' ? 1 : 0) }
@@ -777,8 +969,8 @@ try {
         await dash.waitForTimeout(800)
         await dash.screenshot({ path: path.join(shots, '19-study-answered.png'), fullPage: true })
       }
-      if (turn === 2) {
-        // One multiple-choice wrong, one written "Got it" and one multiple-choice right, as storage has them.
+      if (asked.length === 3) {
+        // One multiple-choice wrong, one written and one multiple-choice right, as storage has them.
         const kinds = asked.map((id) => entry.guide.questions.find((one) => one.id === id).kind)
         assert.deepEqual([kinds[0], kinds.slice(1).includes('choice'), kinds.slice(1).some((kind) => kind !== 'choice')], ['choice', true, true], `kinds were ${kinds}`)
         const tally = (answers = {}) => Object.fromEntries(Object.entries(answers).map(([id, a]) => [id, { right: a.right, wrong: a.wrong }]))
@@ -786,14 +978,16 @@ try {
         assert.deepEqual(tally(saved), mine)
         for (const a of Object.values(saved)) assert.equal(a.lastDay, today)
       }
-      if (q.kind === 'choice') await nextQuestion(dash)
+      if (q.kind === 'choice' || how === 'wrong') await nextQuestion(dash)
     }
     await dash.getByRole('heading', { name: 'Session done' }).waitFor()
+    assert.ok(checkedId && flaggedId, `a written answer was checked (${checkedId}) and one flagged (${flaggedId})`)
     const first = asked[0]
-    assert.equal(asked.filter((id) => id === first).length, 2, `the missed question was asked again: ${asked}`)
+    for (const missedId of [first, checkedId]) assert.equal(asked.filter((id) => id === missedId).length, 2, `the missed question ${missedId} was asked again: ${asked}`)
     assert.ok(asked.lastIndexOf(first) >= 3, `and not straight away: ${asked}`)
-    assert.deepEqual([...new Set(asked)].sort(), [...planned].sort(), 'every question planned for today was asked')
-    await dash.getByText(`${planned.length - 1} of ${planned.length} right first time.`).waitFor()
+    assert.ok(!asked.includes(flaggedId), 'the flagged question was not asked again')
+    assert.deepEqual([...new Set([...asked, flaggedId])].sort(), [...planned].sort(), 'every question planned for today came up')
+    await dash.getByText(`${planned.length - 3} of ${planned.length - 1} right first time.`).waitFor()
     await dash.waitForTimeout(800)
     await dash.screenshot({ path: path.join(shots, '19-study-session-done.png'), fullPage: true })
 
@@ -801,17 +995,32 @@ try {
     const after = await until(() => state(), (s) => s.studyGuides?.[TEST.id]?.progress?.sessionsDone?.[0] && s.manualDone?.[TEST.id], 'the finished session in storage')
     const progress = after.studyGuides[TEST.id].progress
     assert.equal(progress.sessionsDone[0], today)
-    assert.deepEqual({ right: progress.answers[first].right, wrong: progress.answers[first].wrong }, { right: 1, wrong: 1 })
-    assert.equal(Object.keys(progress.answers).length, planned.length)
+    for (const missedId of [first, checkedId]) assert.deepEqual({ right: progress.answers[missedId].right, wrong: progress.answers[missedId].wrong }, { right: 1, wrong: 1 })
+    assert.equal(Object.keys(progress.answers).length, planned.length - 1)
+    assert.deepEqual(Object.keys(progress.flagged), [flaggedId])
     assert.equal(after.manualDone[TEST.id], today)
     assert.equal(typeof after.doneAt[TEST.id], 'number')
-    assert.equal(posts().length, 1, 'a session asks Claude nothing')
+    assert.deepEqual(posts().map((call) => call.kind), ['guide', 'check', 'mark', 'explain'], 'the session asked Claude only to mark and to explain')
     await dash.getByRole('button', { name: 'Back to guide' }).click()
     await dash.getByRole('heading', { name: 'Done for today' }).waitFor()
+    // The flag is listed on the guide, with a way to see it.
+    await dash.getByText('Flagged as wrong: 1').waitFor()
     await dash.goto(page('dashboard'))
     await dash.getByRole('button', { name: /Done today/ }).click()
     assert.equal(await dash.locator('section.todo-card ul.work').getByLabel(`Studied today: ${TEST.title}`).isChecked(), true)
     // The guide is left in place: the Disconnect step checks that it goes and the key stays.
+  })
+
+  await step('Settings has a switch for study session reminders', async () => {
+    await dash.goto(page('dashboard'))
+    await dash.getByRole('tab', { name: 'Settings' }).click()
+    const remind = dash.getByLabel('Remind me on study session days')
+    await remind.waitFor()
+    assert.equal(await remind.isChecked(), true, 'on to start with')
+    await remind.uncheck()
+    await until(async () => (await state()).settings.studyReminders, (on) => on === false, 'studyReminders off in storage')
+    await remind.check()
+    await until(async () => (await state()).settings.studyReminders, (on) => on === true, 'studyReminders back on in storage')
   })
 
   await step('a rejected key and a busy Claude each end on a screen that says what to do, and the old guide is kept', async () => {
@@ -849,9 +1058,10 @@ try {
     // Neither failure touched the guide that was already there.
     await dash.getByRole('button', { name: 'Go back' }).click()
     await dash.getByRole('heading', { name: 'Done for today' }).waitFor()
-    const entry = await guideOf(TEST.id)
-    assert.equal(entry.progress.sessionsDone[0], dayKey())
-    assert.equal(entry.guide.questions.length, GUIDE.questions.length)
+    const kept = await guideOf(TEST.id)
+    assert.equal(kept.progress.sessionsDone[0], dayKey())
+    assert.equal(kept.guide.questions.length, GUIDE.questions.length - 1, 'the checked guide, less the disputed question')
+    assert.ok(kept.progress.flagged, 'and the flag on it')
   })
 
   await step('turning blocking off unblocks; disconnecting clears the data', async () => {

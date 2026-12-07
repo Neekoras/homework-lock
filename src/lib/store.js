@@ -45,6 +45,8 @@ import {
   recentFirst,
 } from './lock.js'
 import { inboxView } from './notify.js'
+import { planSessions, todaysSession } from './study.js'
+import { demoStudyGuide } from './demo.js'
 
 export async function readAll() {
   const raw = await chrome.storage.local.get(null)
@@ -106,7 +108,34 @@ export function viewOf(state, now = new Date()) {
     focusWeek: weekFocusSeries(focusHistory, now),
     gradePrefs: state.gradePrefs ?? {},
     inbox: inboxView(state.inbox, allItems, state.manualDone, now),
+    study: studyView(state, allRaw, now),
   }
+}
+
+/**
+ * Where each study guide is today, for the pages that point at it: `{ [itemId]: { state, index, total, kind } }`.
+ * `state` and `index` are `todaysSession`'s ('ready'|'done'|'later'|'finished', 0-based, -1 when finished),
+ * `total` is how many sessions there are and `kind` the next one's ('learn'|'relearn'|'mock', null when finished).
+ * Never any of the guide itself. In the sample, each sample test counts as having its ready-made guide.
+ */
+export function studyView(state, items, now = new Date()) {
+  const guides = { ...(state.studyGuides ?? {}) }
+  if (state.demo) {
+    for (const item of items ?? []) if (item?.isTest && !guides[item.id]) {
+      const sample = demoStudyGuide(item.id, now)
+      if (sample) guides[item.id] = sample
+    }
+  }
+  const dueOf = new Map((items ?? []).map((item) => [item.id, item.dueAt ?? null]))
+  const out = {}
+  for (const [id, entry] of Object.entries(guides)) {
+    if (!entry?.guide) continue
+    // A sample guide is planned by the study page when it opens, from the test's date: plan it the same way here.
+    const sessions = entry.sessions?.length ? entry.sessions : planSessions(entry.guide, dueOf.get(id) ?? entry.item?.dueAt ?? null, now)
+    const today = todaysSession({ sessions, progress: entry.progress }, now)
+    out[id] = { state: today.state, index: today.index, total: sessions.length, kind: today.session?.kind ?? null }
+  }
+  return out
 }
 
 /** Host-permission patterns: the Canvas site, and each blocked site with its subdomains. */

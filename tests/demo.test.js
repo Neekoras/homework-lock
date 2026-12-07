@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEMO_CANVAS, DEMO_COURSE_NAMES, demoCourses, demoGrades, demoItems, demoRefresh, demoStudyGuide, demoStudyMaterial, disconnectPatch, enterDemo, leaveDemo, startDemo } from '../src/lib/demo.js'
+import { DEMO_CANVAS, DEMO_COURSE_NAMES, demoCourses, demoGrades, demoItems, demoRefresh, demoStudyFile, demoStudyGuide, demoStudyMaterial, disconnectPatch, minimalPdf, enterDemo, leaveDemo, startDemo } from '../src/lib/demo.js'
 import { DEFAULT_MODEL, checkGuide, planSessions } from '../src/lib/study.js'
 import { calculateGrade, finalWith, gpa, letterFor, solveTarget } from '../src/lib/grades.js'
 import { groupOf } from '../src/lib/lock.js'
-import { viewOf } from '../src/lib/store.js'
+import { studyView, viewOf } from '../src/lib/store.js'
 
 const NOW = new Date(2026, 10, 18, 15, 0) // Wed 18 Nov 2026, 3:00 pm local
 const DAY = 86_400_000
@@ -296,4 +296,69 @@ test('the student’s own study guides and key are put aside by the sample and p
 test('disconnecting removes study guides and keeps the student’s key', () => {
   const raw = { canvas: { baseUrl: 'https://x.example' }, studyGuides: { 'assignment-5': {} }, aiKey: 'not-a-real-key', aiModel: 'claude-haiku-5-5' }
   assert.deepEqual(applyPatch(raw, disconnectPatch(raw)), { aiKey: 'not-a-real-key', aiModel: 'claude-haiku-5-5' })
+})
+
+test('each sample test has one small, real PDF to pick, and it is handed over without any request', () => {
+  for (const item of demoItems(NOW).filter((i) => i.isTest)) {
+    const [file, ...more] = demoStudyMaterial(item.id, NOW).files
+    assert.equal(more.length, 0)
+    assert.match(file.name, /\(sample\)\.pdf$/)
+    const got = demoStudyFile(item.id, file.id)
+    assert.equal(got.mediaType, 'application/pdf')
+    assert.equal(got.name, file.name)
+    const bytes = Buffer.from(got.data, 'base64')
+    assert.equal(bytes.length, got.size)
+    assert.equal(got.size, file.size)
+    assert.ok(got.size < 2000)
+    assert.equal(bytes.subarray(0, 5).toString(), '%PDF-')
+    assert.match(bytes.toString(), /\(Sample notes: [^)]+\) Tj/)
+    assert.equal(demoStudyFile(item.id, 'sample-pdf-0'), null)
+  }
+  assert.equal(demoStudyFile('assignment-demo-2', 'sample-pdf-9'), null)
+})
+
+test('the hand-built PDF is well formed: its cross-reference table points at each object', () => {
+  const text = new TextDecoder().decode(minimalPdf('Unit (5) notes \\ é'))
+  assert.ok(text.startsWith('%PDF-1.4\n') && text.endsWith('%%EOF\n'))
+  assert.match(text, /\(Unit \\\(5\\\) notes \\\\ \) Tj/) // brackets and backslashes escaped, anything not ASCII dropped
+  const xref = Number(text.match(/startxref\n(\d+)/)[1])
+  assert.ok(text.slice(xref).startsWith('xref\n0 6\n'))
+  const offsets = [...text.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]))
+  assert.equal(offsets.length, 5)
+  offsets.forEach((at, i) => assert.ok(text.slice(at).startsWith(`${i + 1} 0 obj`), String(i)))
+  const stream = text.match(/<< \/Length (\d+) >>\nstream\n([\s\S]*?)\nendstream/)
+  assert.equal(Number(stream[1]), stream[2].length)
+})
+
+test('the view says where each study guide is today, without any of the guide', () => {
+  const view = viewOf(enterDemo(NOW), NOW)
+  // In the sample, each sample test counts as having its ready-made guide, planned from the test's date.
+  const tests = demoItems(NOW).filter((i) => i.isTest)
+  assert.deepEqual(Object.keys(view.study).sort(), tests.map((t) => t.id).sort())
+  for (const t of tests) {
+    const { state, index, total, kind } = view.study[t.id]
+    assert.equal(state, 'ready')
+    assert.equal(index, 0)
+    assert.equal(kind, 'learn')
+    assert.equal(total, planSessions(demoStudyGuide(t.id, NOW).guide, t.dueAt, NOW).length)
+  }
+  assert.ok(!JSON.stringify(view.study).includes('Pythagorean'))
+  assert.deepEqual(viewOf({}, NOW).study, {})
+
+  const today = viewOf({}, NOW).focusLog.day
+  const sessions = [{ day: '2026-11-16', kind: 'learn', questionIds: ['q1'] }, { day: today, kind: 'relearn', questionIds: ['q1'] }, { day: '2026-11-20', kind: 'mock', questionIds: ['q1'] }]
+  const entry = (sessionsDone) => ({ guide: { questions: [{ id: 'q1' }] }, sessions, progress: { answers: {}, sessionsDone } })
+  const guides = {
+    ready: entry({ 0: '2026-11-16' }),
+    done: entry({ 0: '2026-11-16', 1: today }),
+    later: { ...entry({}), sessions: [{ day: '2026-11-19', kind: 'learn', questionIds: ['q1'] }] },
+    finished: entry({ 0: '2026-11-16', 1: '2026-11-17', 2: '2026-11-17' }),
+    broken: { sessions },
+  }
+  assert.deepEqual(studyView({ studyGuides: guides }, [], NOW), {
+    ready: { state: 'ready', index: 1, total: 3, kind: 'relearn' },
+    done: { state: 'done', index: 2, total: 3, kind: 'mock' },
+    later: { state: 'later', index: 0, total: 1, kind: 'learn' },
+    finished: { state: 'finished', index: -1, total: 3, kind: null },
+  })
 })

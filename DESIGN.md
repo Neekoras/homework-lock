@@ -109,7 +109,10 @@ while it is off.
   pop-up the panel hangs from the header across its width, over the list, at most 470px tall.
 - **Blocked page:** from 900px, two columns in a 1040px frame: left is what to do (headline at up to 64px, the sentence, the
   buttons, the wait, the quote); right is a 440px column with what's due and the note under it. Under 900px they stack with the
-  list straight after the sentence and before the buttons. The focus and clear states keep one column.
+  list straight after the sentence and before the buttons. The focus and clear states keep one column. The one primary button
+  goes to the most urgent blocking item; when that is a test, it is "Start today's study session" (a guide with today's session
+  ready) or "Make a study guide" (no guide yet), opening the study page in the same tab. A test whose session is done for today,
+  or not due yet, keeps the usual "Start:" link.
 - **Study page:** from 960px the guide's overview is two columns in a 1040px frame: left is today's session (padding 28px,
   heading 26px, as tall as the plan) and "What's on it"; right is a 380px column with the plan and progress. Question screens and
   every other state keep the one 680px reading column.
@@ -120,7 +123,8 @@ while it is off.
   date and the delete cross on their own line under the title and the meta line, starting where the title starts, so the title
   has the full row width. Rows without the menu (To do, the pop-up, the focus list) keep the due column on the right.
 - **"Study guide" on a test's row:** a `.btn.small` link, never primary, on every test that is still to come and not handed in
-  (the dashboard and the pop-up; not the blocked page, the focus list or the Notification Center). From 561px it sits in the
+  (the dashboard, the pop-up and the blocked page; not the focus list or the Notification Center). Its label stays "Study guide"
+  whatever the session state: the blocked page's main button is where a ready session is called out. From 561px it sits in the
   right-hand cluster, to the left of the "Takes…" menu and the due pill. Under 560px, and in the pop-up, it goes on its own line
   under the title, the meta line and "Tick when you've studied today", starting where the title starts; the due column stays
   where that list already puts it. On the Tonight card it is the Next test tile's button, placed like "Start focus".
@@ -212,6 +216,7 @@ One test's study guide (`src/study/`), opened from the "Study guide" button on a
 - **One question per screen:** the prompt, the answer control and one primary button. After answering, the explanation and what it was based on take the same place.
 - **The session plan:** up to three sessions on separate days, ending the day before the test (learn, relearn, mock). The page opens on today's session and says when the next one is. A missed question comes back later in the same session until it is answered right once.
 - **Honest about sources:** "Built from" lists what Canvas gave, and the page says so when the guide was written from the test's name alone.
+- **Honest about the answer key:** a second model checks the multiple-choice answers before the guide is saved, and every question has a quiet "This answer looks wrong" button. Both are said in quiet lines, never as warnings.
 - **No game mechanics:** no streaks, lives, timers or locked content.
 - **Follows this file:** the same tokens, cards, hairlines, type roles, buttons, 44px tap areas and motion rules as the dashboard. Nothing new is defined for it here.
 

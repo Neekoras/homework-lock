@@ -294,6 +294,22 @@ main:has(.b-cols) {
   .b-work {
     padding-top: 10px;
   }
+
+  /* The 440px column has no room for "Study guide" beside the menu and the date, so it goes on its own
+     line under the title, as it does on a phone, and the title keeps the row. */
+  .b-work .work li:has(> .study-link) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .b-work .work .study-link {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .b-work .work li:has(> .study-link) .due-col {
+    grid-column: 3;
+    grid-row: 1;
+  }
 }
 
 /* Stacked (under 900px): the list comes straight after the sentence, then the buttons, as before. */

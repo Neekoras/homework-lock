@@ -1,6 +1,7 @@
 // Working out which reminders to send now. Pure: the background worker does the sending.
 
 import { blockingItems, dayKey, isDone } from './lock.js'
+import { todaysSession } from './study.js'
 
 function when(due, now) {
   const hours = (due - now.getTime()) / 3_600_000
@@ -68,6 +69,46 @@ export function dueReminders({ items, settings, manualDone, sent, now }) {
   return out
 }
 
+// With no daily summary to go with, study reminders wait until the afternoon, when school is out.
+const STUDY_HOUR = 15
+
+/** Whether study reminders are on: notifications at all, and the study switch (kept at the top of settings). */
+const studyRemindersOn = (settings) => Boolean(settings.notify?.enabled) && settings.studyReminders !== false && settings.notify?.studyReminders !== false
+
+/**
+ * A reminder for each test whose next study session can be done today and hasn't been: "Study session 2 of 3: Unit 5 test".
+ * Sent once a day per guide, with the daily summary when that is on, otherwise at the first check after 3 PM.
+ * Nothing for a test that is over, done, ticked as studied today, or no longer listed.
+ * `clickUrl` is where clicking the notification goes (the study session); `url` stays the test's Canvas page.
+ * @param {{ items: object[], guides: Record<string, object>|undefined, settings: object, manualDone: object, sent: Record<string, number>, now: Date, studyUrl?: (itemId: string) => string }} input
+ */
+export function studyReminders({ items, guides, settings, manualDone, sent, now, studyUrl = (id) => `src/study/study.html?item=${encodeURIComponent(id)}` }) {
+  if (!studyRemindersOn(settings) || !guides) return []
+  const [h, m] = settings.notify.dailyAt ? settings.notify.dailyAt.split(':').map(Number) : [STUDY_HOUR, 0]
+  if (now.getHours() * 60 + now.getMinutes() < h * 60 + m) return []
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const out = []
+  for (const [itemId, entry] of Object.entries(guides)) {
+    const key = `study:${itemId}:${dayKey(now)}`
+    const item = byId.get(itemId)
+    if (sent?.[key] || !item || !entry?.sessions?.length) continue
+    if (isDone(item, manualDone, now) || (item.dueAt && new Date(item.dueAt).getTime() <= now.getTime())) continue
+    const today = todaysSession(entry, now)
+    if (today.state !== 'ready') continue
+    out.push({
+      key,
+      alsoMark: [],
+      title: `Study session ${today.index + 1} of ${entry.sessions.length}: ${item.title}`,
+      message: item.course ? `${item.course}: about 10 minutes` : 'About 10 minutes',
+      url: item.url ?? null,
+      clickUrl: studyUrl(itemId),
+      itemId,
+      kind: 'study',
+    })
+  }
+  return out
+}
+
 /**
  * The summary shown when Chrome starts: what's late and what's due in the next two days.
  * @returns {{ title: string, message: string } | null} null when there's nothing to say or it's turned off.
@@ -123,7 +164,16 @@ const INBOX_MAX = 30
  * only ever one summary.
  */
 export function addToInbox(inbox, notices, now) {
-  const added = notices.map((n) => ({ id: n.key, kind: n.kind ?? 'due', itemId: n.itemId ?? null, title: n.title, message: n.message, url: n.url ?? null, at: now.getTime() }))
+  const added = notices.map((n) => ({
+    id: n.key,
+    kind: n.kind ?? 'due',
+    itemId: n.itemId ?? null,
+    title: n.title,
+    message: n.message,
+    url: n.url ?? null,
+    ...(n.kind === 'study' ? { studyUrl: n.clickUrl ?? null } : {}),
+    at: now.getTime(),
+  }))
   const cutoff = now.getTime() - 14 * 86_400_000
   const replaced = (old) => added.some((n) => n.id === old.id || (n.itemId && n.itemId === old.itemId) || (n.kind === 'summary' && old.kind === 'summary'))
   return [...added, ...(inbox ?? []).filter((old) => old.at > cutoff && !replaced(old))].slice(0, INBOX_MAX)
@@ -132,7 +182,9 @@ export function addToInbox(inbox, notices, now) {
 /**
  * What the notification center shows. A notification about a piece of work follows that work:
  * its wording is written fresh from the due date, and it goes away once the work is done or gone.
- * @returns {{ id: string, kind: string, itemId: string|null, title: string, detail: string, url: string|null, late: boolean, isTest: boolean, canTick: boolean }[]}
+ * A study reminder keeps its own wording, opens the session (`studyUrl`), and only lasts the day it was sent:
+ * tomorrow's session has a different number.
+ * @returns {{ id: string, kind: string, itemId: string|null, title: string, detail: string, url: string|null, studyUrl?: string|null, late: boolean, isTest: boolean, canTick: boolean }[]}
  */
 export function inboxView(inbox, items, manualDone, now) {
   const byId = new Map(items.map((item) => [item.id, item]))
@@ -144,6 +196,11 @@ export function inboxView(inbox, items, manualDone, now) {
     }
     const item = byId.get(entry.itemId)
     if (!item || isDone(item, manualDone, now)) continue
+    if (entry.kind === 'study') {
+      if (dayKey(new Date(entry.at)) !== dayKey(now)) continue
+      out.push({ id: entry.id, kind: 'study', itemId: item.id, title: entry.title, detail: entry.message, url: item.url ?? null, studyUrl: entry.studyUrl ?? null, late: false, isTest: Boolean(item.isTest), canTick: false })
+      continue
+    }
     const due = item.dueAt ? new Date(item.dueAt).getTime() : null
     const late = due !== null && due < now.getTime()
     const timing = due === null ? 'No due date' : late ? 'Late' : `${item.isTest ? 'Is' : 'Due'} ${when(due, now)}`
