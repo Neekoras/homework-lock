@@ -593,6 +593,10 @@ try {
       const { settings } = await chrome.storage.local.get('settings')
       return settings.schedule?.enabled && settings.schedule.start === s && settings.schedule.end === e && settings.schedule.days.length === 7
     }, [start, end])
+    await dash.reload()
+    await dash.getByRole('tab', { name: 'Settings' }).click()
+    assert.equal(await dash.getByLabel('Blocked hours start').inputValue(), start)
+    assert.equal(await dash.getByLabel('Blocked hours end').inputValue(), end)
     await dash.screenshot({ path: path.join(shots, '13-focus-hours.png'), fullPage: true })
     await dash.evaluate(async () => {
       const { settings } = await chrome.storage.local.get('settings')

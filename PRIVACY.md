@@ -1,6 +1,6 @@
 # How Homework Lock handles your data
 
-The short version: it reads your schoolwork from Canvas, keeps it in this browser, and doesn't send it to us. One thing goes to another company, and only when you ask for it: if you make a study guide, the material for that one test is sent to Anthropic, using your own key, and so is a question you ask Claude to check or explain.
+The short version: it reads your schoolwork from Canvas, keeps it in this browser, and doesn't send it to us. Chrome can sync settings across your devices. Separately, if you make a study guide, the material for that one test is sent to Anthropic, using your own key, and so is a question you ask Claude to check or explain.
 
 The same text is inside the extension: Settings, "Canvas & sync", "How Homework Lock handles your data".
 
@@ -70,19 +70,19 @@ The finished guide and your progress through it are kept in this browser. "Disco
 ## What it never does
 
 - No account to make with us, and no server of ours. The only sites it talks to are your Canvas site, Canvas's file storage (inscloudgate.net) when you tick a PDF for a study guide, and Anthropic when you ask Claude for something.
-- No analytics, no tracking, no ads, and no selling of your data. Nothing is shared with anyone, except the study material and questions you send to Anthropic yourself.
+- No analytics, no tracking, no ads, and no selling of your data.
 - It doesn't change anything in Canvas. It only reads: it can't submit work, send messages or edit anything.
 - It doesn't read the pages you visit or keep a history of them. Chrome does the blocking from a list of site names.
 
 ## What Chrome lets it do, and why
 
-Chrome asks you about site access one site at a time. Nothing is granted for "all websites" when you install it.
+Chrome asks you about site access when needed, sometimes for several sites together. Nothing is granted for "all websites" when you install it.
 
 | What Chrome shows or grants | Why |
 |---|---|
 | "Read and change your data on [your Canvas site]" | Chrome shows this when you connect. It's Chrome's standard wording for any access to a site. Homework Lock uses it only to read the things listed above, and it changes nothing there. |
-| "Read and change your data on [a site you block]" | Chrome shows this for each site you add to your blocked list. It's needed to send that site to the "Not yet" page, and to move a tab that's already open on it. Homework Lock doesn't read what's on those sites. |
-| "Read and change your data on api.anthropic.com" | Chrome shows this when you save an Anthropic key. It's Chrome's standard wording. Homework Lock uses it only to send a study guide request to Anthropic and read the guide that comes back. You're never asked if you don't use study guides. |
+| "Read and change your data on [a site you block]" | Chrome shows this for sites on your blocked list. It's needed to send that site to the "Not yet" page, and to move a tab that's already open on it. Homework Lock doesn't read what's on those sites. |
+| "Read and change your data on api.anthropic.com" | Chrome shows this when you save an Anthropic key. It's Chrome's standard wording. Homework Lock uses it only for study guides, answer checks and explanations you request. You're never asked if you don't use study guides. |
 | "Read and change your data on inscloudgate.net" | Chrome shows this the first time you tick a Canvas PDF for a study guide and click "Make study guide". It's where Canvas keeps its files. Homework Lock uses it only to download the PDFs you ticked. You're never asked if you don't tick one. |
 | Storage | To keep your work, ticks, study guides and settings in this browser, and to sync settings if that's on. |
 | Alarms | A timer, so it can check Canvas every 15 minutes and end focus sessions and passes on time. |
@@ -100,10 +100,10 @@ If you use Homework Lock in more than one Chrome browser, do this in each one. R
 
 The use of information received from Google APIs will adhere to the Chrome Web Store User Data Policy, including the Limited Use requirements.
 
-In plain words: your data is used only to show your work, remind you about it, block the sites you chose and, when you ask, write a study guide. The only transfer is what you send to Anthropic yourself: the study material when you make a guide, and a question when you ask Claude to check or explain it. Nobody working on Homework Lock can see your data, and it's never used for ads or for deciding anything about credit or loans.
+In plain words: your data is used only to show your work, remind you about it, block the sites you chose and, when you ask, write a study guide. Chrome can sync your settings. You can also send data to Anthropic: the study material when you make a guide, and a question when you ask Claude to check or explain it. Nobody working on Homework Lock can see your data, and it's never used for ads or for deciding anything about credit or loans.
 
 ## Questions
 
-Contact: add your support email or issues link here
+For help, use the Support section of the Homework Lock listing in the Chrome Web Store. Do not post schoolwork, keys or tokens.
 
 Last updated: 5 December 2026 (2026-12-05)

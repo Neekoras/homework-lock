@@ -6,6 +6,7 @@
 
 body {
   width: 392px;
+  max-width: 100vw;
   background: var(--surface);
 }
 

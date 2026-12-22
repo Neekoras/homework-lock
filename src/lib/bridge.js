@@ -3,6 +3,7 @@
 // instead, so the screens can be worked on in any browser.
 
 import { cleanSite } from './lock.js'
+import { siteOrigins } from './store.js'
 
 const inExtension = Boolean(globalThis.chrome?.runtime?.id)
 const fake = inExtension ? null : await import('../../dev/fake-chrome.js')
@@ -17,6 +18,8 @@ export function send(type, payload = {}) {
 export function onChange(callback) {
   if (fake) return fake.onChange(callback)
   chrome.storage.onChanged.addListener(callback)
+  chrome.permissions.onAdded.addListener(() => callback())
+  chrome.permissions.onRemoved.addListener(() => callback(null, 'permissions-removed'))
 }
 
 /** Ask Chrome for access to some sites. Must be called from a click. */
@@ -28,6 +31,18 @@ export function requestOrigins(origins) {
 export function hasOrigins(origins) {
   if (fake) return Promise.resolve(true)
   return chrome.permissions.contains({ origins })
+}
+
+/** A lock decision alone doesn't mean Chrome lets us redirect every site. */
+export async function withSiteAccess(view) {
+  if (!view.connected || view.demo) return view
+  const { sites } = view.settings
+  let missing = []
+  if (sites.length && !(await hasOrigins(siteOrigins(sites)))) {
+    const allowed = await Promise.all(sites.map((site) => hasOrigins(siteOrigins([site]))))
+    missing = sites.filter((_, i) => !allowed[i])
+  }
+  return { ...view, missingSites: missing, allowedCount: sites.length - missing.length }
 }
 
 export function openDashboard(hash = '') {

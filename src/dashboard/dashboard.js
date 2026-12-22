@@ -1,7 +1,7 @@
 import { flip, positions, settle } from '../lib/motion.js'
 import { holdFocus } from '../lib/focus.js'
-import { hasOrigins, onChange, requestOrigins, send } from '../lib/bridge.js'
-import { ESTIMATE_CHOICES, GROUPS, PALETTES, REPEATS, SITE_PRESETS, byUrgency, cleanSite, groupOf, isDone } from '../lib/lock.js'
+import { onChange, requestOrigins, send, withSiteAccess } from '../lib/bridge.js'
+import { ESTIMATE_CHOICES, GROUPS, PALETTES, REPEATS, SITE_PRESETS, blockRules, byUrgency, cleanSite, groupOf, isDone } from '../lib/lock.js'
 import {
   applyTheme,
   courseColor,
@@ -73,12 +73,14 @@ function lockSvg() {
   return svg
 }
 
-async function render(view) {
+async function render(view, { startFocus = false } = {}) {
   if (!view || view.forceRenderOnly) view = { ...(await send('get-state')), forceRender: Boolean(view?.forceRenderOnly) }
+  view = await withSiteAccess(view)
   latestSound = view.settings?.focusSound !== false
   latestView = view
   applyTheme(view.settings)
   // Focus mode sits outside #app and is never rebuilt; it only hears about the new state.
+  if (startFocus) openFocusMode('tile', view)
   focusMode.update(view)
   if (!view.connected && focusMode.isOpen()) focusMode.close()
   // Don't redraw under someone typing in a settings or add-task field.
@@ -106,6 +108,7 @@ async function render(view) {
 
 // ---- connecting -------------------------------------------------------------
 
+let connecting = false
 function connect(view, message = null) {
   const address = el('input', { type: 'text', placeholder: 'e.g. canvas.myschool.edu', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Your school’s Canvas address' })
   const token = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Access token (optional)' })
@@ -134,6 +137,7 @@ function connect(view, message = null) {
       class: 'card connect',
       onsubmit: async (e) => {
         e.preventDefault()
+        if (connecting) return
         error.textContent = ''
         let baseUrl
         try {
@@ -149,6 +153,7 @@ function connect(view, message = null) {
         // Whatever goes wrong, the button comes back so the student can try again.
         try {
           // Chrome only lets an extension read a site the student has approved, and only asks from a click.
+          connecting = true
           const allowed = await requestOrigins([canvasOrigin(baseUrl)])
           if (!allowed) {
             error.textContent = 'Chrome didn’t give permission. Press Connect Canvas again and choose Allow.'
@@ -167,6 +172,8 @@ function connect(view, message = null) {
         } catch {
           ready()
           error.textContent = 'That didn’t work. Try again.'
+        } finally {
+          connecting = false
         }
       },
     },
@@ -190,7 +197,7 @@ function connect(view, message = null) {
       el('p', { class: 'muted', text: 'Some schools sign you in on a different address. You can use an access token instead: in Canvas, open Account, then Settings, then New Access Token.' }),
       el('label', { class: 'field' }, el('span', { text: 'Access token (optional)' }), token),
     ),
-    el('p', { class: 'muted' }, 'It never changes anything in Canvas. ', privacyLink()),
+    el('p', { class: 'muted' }, 'Allow Canvas access first. Then choose which sites Chrome can block. Nothing changes in Canvas. ', privacyLink()),
   )
   void view
   // Tasks and settings outlive a disconnect, so deleting them has to be reachable from here too.
@@ -306,7 +313,7 @@ async function dashboard(view) {
         el('div', { class: 'top-actions' }, refresh, inboxButton(view)),
       ),
       view.lastError ? el('p', { class: 'notice', role: 'alert', text: view.lastError.message }) : null,
-      view.demo ? demoBanner() : await setupCard(view, pick('settings')),
+      view.demo ? demoBanner() : setupCard(view, pick('settings')),
       addTaskPanel(view, (next) => render({ ...next, forceRender: true })),
       el(
         'div',
@@ -435,24 +442,57 @@ function openTaskDialog(view, from) {
   render({ ...view, forceRender: true })
 }
 
-/**
- * The last step of setting up: Chrome has to be asked, from a click, before any site can be blocked.
- * Shown on every tab until the student says yes, because until then "Locked" blocks nothing.
- */
-async function setupCard(view, openSettings) {
+/** Chrome enforces the worker's existing rules once access is granted. Don't overwrite settings from before the prompt. */
+async function allowBlocking(view, error) {
+  error.textContent = ''
+  try {
+    const ok = await requestOrigins(siteOrigins(view.missingSites))
+    if (!ok) return void (error.textContent = 'Chrome didn’t give permission. Press Allow blocking again and choose Allow.')
+    const next = await send('get-state')
+    if (next.error) return void (error.textContent = 'Couldn’t check blocking. Reload the dashboard to try again.')
+    await render({ ...next, forceRender: true })
+  } catch {
+    error.textContent = 'That didn’t work. Try again.'
+  }
+}
+
+function blockingTest() {
+  const result = el('p', { class: 'muted', role: 'status' })
+  const test = async () => {
+    result.textContent = 'Checking Chrome…'
+    try {
+      const current = await withSiteAccess(await send('get-state'))
+      const sites = current.settings.sites
+      if (!sites.length) return void (result.textContent = 'Add a site first.')
+      const rules = await chrome.declarativeNetRequest.getDynamicRules()
+      const permitted = sites.filter((site) => !current.missingSites.includes(site))
+      const expected = blockRules(sites, current.lock.locked, chrome.runtime.getURL('src/blocked/blocked.html'))
+      const matches = rules.length === expected.length && expected.every(({ condition, action }) => rules.some((rule) =>
+        rule.condition.regexFilter === condition.regexFilter && rule.condition.resourceTypes?.includes('main_frame') &&
+        rule.action.redirect?.regexSubstitution === action.redirect.regexSubstitution))
+      const access = `${permitted.length} of ${sites.length} sites allowed.`
+      result.textContent = !matches ? 'Chrome’s rules don’t match your settings. Try again in a moment.'
+        : !permitted.length ? 'No sites allowed. Choose Allow blocking first.'
+        : current.lock.locked ? `${access} Redirect rules verified for those sites.`
+        : `${access} No active block. Start focus to test redirects.`
+    } catch {
+      result.textContent = 'Couldn’t check Chrome’s rules. Try again.'
+    }
+  }
+  return el('div', {}, el('button', { class: 'btn small', type: 'button', text: 'Test blocking', onclick: test }), result)
+}
+
+function setupCard(view, openSettings) {
   const s = view.settings
-  if (!s.sites?.length || !(s.lockEnabled || s.schedule?.enabled)) return null
-  if (await hasOrigins(siteOrigins(s.sites))) return null
-  // Only ask for the sites Chrome hasn't already been told about.
-  const allowed = await Promise.all(s.sites.map((site) => hasOrigins(siteOrigins([site]))))
-  const missing = s.sites.filter((_, i) => !allowed[i])
+  const missing = view.missingSites
+  if (!missing.length || !(s.lockEnabled || s.schedule?.enabled || view.lock.locked)) return null
   const error = el('p', { class: 'error', role: 'alert' })
   return el(
     'section',
     { class: 'card setup-card', 'aria-label': 'Allow blocking' },
     el('h2', { text: 'One more step: allow blocking' }),
-    el('p', { class: 'muted', text: 'Chrome needs your OK before Homework Lock can block these sites while work is due:' }),
-    el('ul', { class: 'sites' }, s.sites.map((site) => el('li', { text: site }))),
+    el('p', { class: 'muted', text: 'Choose Allow blocking, then Allow in Chrome. Until then, these sites can still open:' }),
+    el('ul', { class: 'sites' }, missing.map((site) => el('li', { text: site }))),
     error,
     el(
       'div',
@@ -461,16 +501,7 @@ async function setupCard(view, openSettings) {
         class: 'btn primary',
         type: 'button',
         text: 'Allow blocking',
-        onclick: async () => {
-          try {
-            const ok = await requestOrigins(siteOrigins(missing.length ? missing : s.sites))
-            if (!ok) return void (error.textContent = 'Chrome didn’t give permission. Press Allow blocking again and choose Allow.')
-            // Saving the settings again makes the background worker put the blocking rules in place.
-            render({ ...(await send('save-settings', { settings: s })), forceRender: true })
-          } catch {
-            error.textContent = 'That didn’t work. Try again.'
-          }
-        },
+        onclick: () => allowBlocking(view, error),
       }),
       el('button', { class: 'linklike', type: 'button', text: 'Change the sites', onclick: openSettings }),
     ),
@@ -767,8 +798,7 @@ function focusFact(view) {
       // The default length, with no task attached: the same as Start focus on the Focus card.
       const next = await send('start-focus', { minutes: view.settings.focusMinutes })
       if (!next || next.error) return void (button.disabled = false)
-      openFocusMode('tile', next)
-      render({ ...next, forceRender: true })
+      await render({ ...next, forceRender: true }, { startFocus: true })
     },
   })
   return el('div', { class: 'fact fact-focus' }, el('dt', { text: 'Focused today' }), el('dd', {}, value, note ? el('span', { text: note, title: note }) : null, button))
@@ -1107,7 +1137,7 @@ function summary(view) {
   const open = byUrgency(view.items, view.manualDone, new Date()).length
   const blocking = view.lock.blocking.length
   if (!open) return 'Nothing to do'
-  if (view.demo || !view.settings.lockEnabled || !blocking) return `${open} to do`
+  if (view.demo || view.allowedCount === 0 || !view.settings.lockEnabled || !blocking) return `${open} to do`
   return `Finish ${blocking} to unblock your sites (${open} to do in all)`
 }
 
@@ -1173,7 +1203,7 @@ function focusSessionsPanel(view) {
 /** The list of sites, and Chrome's OK to block them. */
 async function sitesPanel(view) {
   const s = view.settings
-  const granted = await hasOrigins(siteOrigins(s.sites))
+  const permissionError = el('p', { class: 'error', role: 'alert' })
   const input = el('input', { type: 'text', placeholder: 'Add a site, like twitch.tv', 'aria-label': 'Site to block' })
   const addError = el('p', { class: 'error', role: 'alert' })
   const add = async (e) => {
@@ -1196,7 +1226,7 @@ async function sitesPanel(view) {
     'section',
     { class: 'card panel', 'aria-label': 'Blocked sites' },
     el('div', { class: 'panel-head' }, el('h2', { text: 'Blocked sites' }), savedNote()),
-    el('p', { class: 'muted', text: 'Blocked during focus sessions, during blocked hours, and while work is due.' }),
+    el('p', { class: 'muted', text: 'Finish the work marked “Blocks sites” to lift homework blocking. Focus sessions and blocked hours end on their own timers.' }),
     el('ul', { class: 'sites' }, s.sites.map((site) => el('li', { 'data-key': site }, site, el('button', { 'aria-label': `Stop blocking ${site}`, text: '×', onclick: () => save(view, { sites: s.sites.filter((x) => x !== site) }) })))),
     el('form', { class: 'add-site', onsubmit: add }, input, el('button', { class: 'btn', type: 'submit', text: 'Add' })),
     el(
@@ -1206,12 +1236,14 @@ async function sitesPanel(view) {
       Object.entries(SITE_PRESETS).map(([label, pack]) => el('button', { class: 'btn small', type: 'button', text: `+ ${label}`, onclick: () => addPreset(pack) })),
     ),
     addError,
-    !granted
+    view.demo ? null : blockingTest(),
+    view.missingSites?.length
       ? el(
           'div',
           { class: 'notice' },
-          'Chrome hasn’t been told it can block these sites yet, so nothing is blocked.',
-          el('button', { class: 'btn small primary', text: 'Allow blocking', onclick: async () => { await requestOrigins(siteOrigins(s.sites)); save(view, {}) } }),
+          'Some sites still need permission from Chrome.',
+          el('button', { class: 'btn small primary', text: 'Allow blocking', onclick: () => allowBlocking(view, permissionError) }),
+          permissionError,
         )
       : null,
   )
@@ -1221,8 +1253,12 @@ async function sitesPanel(view) {
 function whenPanel(view) {
   const s = view.settings
   const sch = s.schedule
-  const setHours = (patch) => save(view, { schedule: { ...sch, ...patch } })
-  const flip = (day) => setHours({ days: sch.days.includes(day) ? sch.days.filter((d) => d !== day) : [...sch.days, day].sort() })
+  const setHours = async (patch, day) => {
+    const next = await send('edit-schedule', { patch, day })
+    savedFlash = Date.now()
+    await render(next)
+  }
+  const flip = (day) => setHours({}, day)
   return el(
     'section',
     { class: 'card panel', 'aria-label': 'When to block' },
@@ -1518,7 +1554,8 @@ function number(value, min, max, onPick) {
 
 // Don't redraw while a countdown ("End early in 8s") is running, or it would reset.
 const busy = () => Boolean(document.querySelector('.slow strong'))
-onChange(() => busy() || render())
+// Keep the form (and any login error) until the first Canvas refresh finishes.
+onChange(() => connecting || busy() || render())
 const wakeTicker = startTicker(() => render({ forceRenderOnly: true }), { playSoundOnFinish: () => latestSound })
 render().then(() => {
   // A reload while focus mode was open comes straight back to it, without the entrance.

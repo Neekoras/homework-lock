@@ -76,6 +76,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 })
 chrome.runtime.onStartup.addListener(async () => {
   await ensureAlarms()
+  await apply() // Restore enforcement and timers before waiting for Canvas.
   await refresh()
   // Chrome has just been opened: say what's due soon, if that's turned on.
   const save = guardedWriter()
@@ -132,31 +133,23 @@ async function ensureAlarms() {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'refresh') await refresh()
-  else if (alarm.name === 'focus-end') {
-    // The session ran its full length: count it, and say the break has started.
-    // In the sample this counts towards the sample's own totals, which are thrown away on leaving.
-    const save = guardedWriter()
+  else {
+    const lock = await apply()
+    if (alarm.name !== 'rest-end' && alarm.name !== 'break-end') return
     const state = await readAll()
-    if (state.focus && !state.focus.logged) {
-      const now = new Date()
-      const counted = await save({
-        focus: { ...state.focus, logged: true },
-        focusLog: logFocus(state.focusLog, state.focus, now),
-        focusHistory: recordFocusHistory(state.focusHistory, state.focus, now),
-      })
-      // No "take a break" for a session that ended a while ago, behind the sample.
-      if (counted && now.getTime() - state.focus.until < 60_000) notify('focus-end', 'Focus done', `Nice work. Take a ${state.settings.focusBreakMinutes}-minute break.`)
-    }
-    await apply()
-  } else if (alarm.name === 'rest-end') {
-    await apply()
-    const state = await readAll()
-    notify('rest-end', 'Break’s over', viewOf(state).lock.locked ? 'Sites are blocked again until your work is done.' : 'Ready for another focus session?')
-  } else if (alarm.name === 'break-end') {
-    await apply()
-    const state = await readAll()
-    if (viewOf(state).lock.locked) notify('break-end', 'Pass over', 'Sites are blocked again until your work is done.')
-  } else await apply()
+    const rest = alarm.name === 'rest-end'
+    const until = rest ? state.focus?.breakUntil : state.breakState?.until
+    if (!until || until > Date.now() || Date.now() - until > 60_000) return
+    if (!lock.locked && !rest) return
+    const sites = state.settings.sites
+    const count = (await permittedSites(sites)).length
+    const message = !lock.locked ? 'Ready for another focus session?'
+      : !sites.length ? 'Add sites in Settings to start blocking.'
+      : !count ? 'Allow blocking on the dashboard to block sites.'
+      : count < sites.length ? `${count} of ${sites.length} sites blocked. Allow the rest on the dashboard.`
+      : 'Sites are blocked again.'
+    notify(alarm.name, rest ? 'Break’s over' : 'Pass over', message)
+  }
 })
 
 /** Fetch work from Canvas and store it. Errors are stored for the UI, never thrown. */
@@ -236,8 +229,12 @@ const modelOf = (aiModel) => (MODELS.some((model) => model.id === aiModel) ? aiM
 
 // Updates run one at a time: two at once could both try to add the same block rule and fail.
 let queue = Promise.resolve()
-function apply() {
-  queue = queue.then(applyNow, applyNow)
+function apply(before) {
+  const run = async () => {
+    if (before) await before()
+    return applyNow()
+  }
+  queue = queue.then(run, run)
   return queue
 }
 
@@ -246,6 +243,7 @@ async function applyNow() {
   const save = guardedWriter()
   const state = await readAll()
   const now = new Date()
+  await reconcileFocus(state, now, save)
   const allItems = [...state.items, ...state.customTasks]
   const lock = lockState({
     items: allItems,
@@ -258,12 +256,15 @@ async function applyNow() {
   })
 
   // With sample data the lock is only shown, never applied: no site is really blocked.
-  const blocked = lock.locked && !state.demo
+  const sites = lock.locked && !state.demo ? await permittedSites(state.settings.sites) : []
+  const blocked = sites.length > 0
 
   const existing = await chrome.declarativeNetRequest.getDynamicRules()
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds: existing.map((rule) => rule.id),
-    addRules: blockRules(state.settings.sites, blocked, chrome.runtime.getURL(BLOCKED_PAGE)),
+    // Chrome gates redirects on host access. Stage rules before the prompt so
+    // the very first navigation after a grant is covered, even before onAdded.
+    addRules: blockRules(state.settings.sites, lock.locked && !state.demo, chrome.runtime.getURL(BLOCKED_PAGE)),
   })
 
   // The badge shows minutes left while focusing, otherwise how many things are due.
@@ -275,11 +276,52 @@ async function applyNow() {
 
   // Tabs already sitting on a blocked site when the lock comes on don't navigate, so move them.
   // `wasLocked` records whether sites were really blocked, so the sample never leaves it saying they were.
-  if (blocked && state.wasLocked === false) await redirectOpenTabs(state.settings.sites)
+  if (blocked) await redirectOpenTabs(sites)
   if (state.wasLocked !== blocked) await save({ wasLocked: blocked })
 
   await sendReminders(state, allItems, now, save)
   return lock
+}
+
+// Recheck on grant and revocation even if the logical lock never changed.
+chrome.permissions.onAdded?.addListener(() => apply())
+chrome.permissions.onRemoved?.addListener(() => apply())
+
+async function permittedSites(sites) {
+  const allowed = await Promise.all(sites.map((site) => chrome.permissions.contains({ origins: siteOrigins([site]) })))
+  return sites.filter((_, index) => allowed[index])
+}
+
+// A new session or a skipped rest can arrive before a delayed alarm.
+function changeFocus(change) {
+  const save = guardedWriter()
+  return apply(async () => {
+    const state = await readAll()
+    await reconcileFocus(state, new Date(), save, true)
+    await change(state, save)
+  })
+}
+
+// One-shot alarms may disappear on restart. The stored deadline, not the event,
+// determines when a session finishes. Runs on the serialized apply queue.
+async function reconcileFocus(state, now, save, replacing = false) {
+  const { focus } = state
+  if (!focus?.until) return
+  if (!focus.logged && focus.until <= now.getTime()) {
+    const completed = new Date(focus.until)
+    const counted = await save({
+      focus: { ...focus, logged: true },
+      focusLog: logFocus(state.focusLog, focus, completed),
+      focusHistory: recordFocusHistory(state.focusHistory, focus, completed),
+    })
+    if (!replacing && counted && now.getTime() < focus.breakUntil && now.getTime() - focus.until < 60_000) {
+      notify('focus-end', 'Focus done', `Nice work. Take a ${state.settings.focusBreakMinutes}-minute break.`)
+    }
+  }
+  if (replacing) return
+  for (const [name, when] of [['focus-end', focus.until], ['rest-end', focus.breakUntil]]) {
+    if (when > now.getTime() && (await chrome.alarms.get(name))?.scheduledTime !== when) await chrome.alarms.create(name, { when })
+  }
 }
 
 async function redirectOpenTabs(sites) {
@@ -290,8 +332,16 @@ async function redirectOpenTabs(sites) {
     return // no permission for those sites yet
   }
   for (const tab of tabs) {
-    const site = sites.find((s) => tab.url && new URL(tab.url).hostname.endsWith(s))
-    if (tab.id != null && site) chrome.tabs.update(tab.id, { url: blockedPageUrl(chrome.runtime.getURL(BLOCKED_PAGE), site, tab.url) })
+    if (tab.id == null || !tab.url || tab.pendingUrl) continue
+    const host = new URL(tab.url).hostname
+    const site = sites.find((s) => host === s || host.endsWith(`.${s}`))
+    if (site) {
+      try {
+        await chrome.tabs.update(tab.id, { url: blockedPageUrl(chrome.runtime.getURL(BLOCKED_PAGE), site, tab.url) })
+      } catch {
+        // The tab may have closed since the query.
+      }
+    }
   }
 }
 
@@ -450,6 +500,25 @@ const handlers = {
     return viewOf(await readAll())
   },
 
+  // Adjacent time controls can still belong to the same render. Merge each
+  // edit with the latest schedule, not with the snapshot behind that control.
+  async 'edit-schedule'({ patch, day }) {
+    const save = guardedWriter()
+    await apply(async () => {
+      const { settings } = await readAll()
+      const schedule = { ...settings.schedule, ...patch }
+      if (day != null) {
+        const days = new Set(schedule.days)
+        if (days.has(day)) days.delete(day)
+        else days.add(day)
+        schedule.days = [...days].sort()
+      }
+      const next = { ...settings, schedule }
+      if (await save({ settings: next })) await pushSyncedSettings(next)
+    })
+    return viewOf(await readAll())
+  },
+
   async 'save-settings'({ settings }) {
     const next = withDefaults(settings)
     await write({ settings: next })
@@ -580,22 +649,24 @@ const handlers = {
 
   /** Block the sites for a set time, whatever is or isn't due, then give a break. */
   async 'start-focus'({ minutes, taskId, taskTitle }) {
-    const state = await readAll()
-    const focus = startFocus(state.settings, new Date(), minutes || state.settings.focusMinutes, taskTitle ? { id: taskId, title: taskTitle } : null)
-    await write({ focus })
-    chrome.alarms.create('focus-end', { when: focus.until })
-    chrome.alarms.create('rest-end', { when: focus.breakUntil })
-    await apply()
+    await changeFocus(async (state, save) => {
+      const focus = startFocus(state.settings, new Date(), minutes || state.settings.focusMinutes, taskTitle ? { id: taskId, title: taskTitle } : null)
+      await save({ focus })
+    })
     return viewOf(await readAll())
   },
 
   /** Stop a focus session early (no break is earned), or skip the rest of the break after one. */
-  async 'end-focus'() {
-    const state = await readAll()
-    if (state.focus) await write({ focus: { ...state.focus, until: 0, breakUntil: 0, logged: true } })
-    await chrome.alarms.clear('focus-end')
-    await chrome.alarms.clear('rest-end')
-    await apply()
+  async 'end-focus'({ deadline, restUntil } = {}) {
+    await changeFocus(async (state, save) => {
+      if (restUntil != null && state.focus?.breakUntil !== restUntil) return
+      if (deadline != null && state.focus?.until !== deadline) return
+      if (!state.focus) return
+      const stopped = { ...state.focus, until: 0, breakUntil: 0, logged: true }
+      if (!(await save({ focus: stopped }))) return
+      await chrome.alarms.clear('focus-end')
+      await chrome.alarms.clear('rest-end')
+    })
     return viewOf(await readAll())
   },
 

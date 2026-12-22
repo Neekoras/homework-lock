@@ -1544,6 +1544,15 @@ body::before {
   color: var(--ink-2);
 }
 
+.next-work {
+  margin-inline-start: auto;
+  color: var(--accent);
+}
+
+.todo-groups > :first-child .work.todo li:first-child {
+  background: var(--accent-soft);
+}
+
 .group-dot {
   width: 8px;
   height: 8px;

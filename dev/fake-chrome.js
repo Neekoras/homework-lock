@@ -441,6 +441,11 @@ export async function send(type, payload = {}) {
     state.inbox = state.inbox.filter((entry) => entry.id !== payload.id)
   } else if (type === 'clear-notices') {
     state.inbox = []
+  } else if (type === 'edit-schedule') {
+    const schedule = { ...state.settings.schedule, ...payload.patch }
+    const { day } = payload
+    if (day != null) schedule.days = schedule.days.includes(day) ? schedule.days.filter((d) => d !== day) : [...schedule.days, day].sort()
+    state.settings = { ...state.settings, schedule }
   } else if (type === 'save-settings') {
     state.settings = withDefaults(payload.settings)
   } else if (type === 'toggle-mute-course') {

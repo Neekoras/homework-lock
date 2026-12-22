@@ -1,4 +1,4 @@
-import { activeTabSite, hasOrigins, onChange, openDashboard, requestOrigins, send } from '../lib/bridge.js'
+import { activeTabSite, onChange, openDashboard, requestOrigins, send, withSiteAccess } from '../lib/bridge.js'
 import { applyTheme, doneList, el, firstName, focusControl, groupedTodo, minutesLabel, startTicker, strip } from '../lib/render.js'
 import { siteOrigins } from '../lib/store.js'
 import { holdFocus } from '../lib/focus.js'
@@ -57,7 +57,8 @@ async function render(view) {
 
   // Asked before the page is cleared: nothing below may wait, or two redraws would both add their content.
   const st = view.settings ?? {}
-  const needsSetup = Boolean(view.connected && !view.demo && st.sites?.length && (st.lockEnabled || st.schedule?.enabled) && !(await hasOrigins(siteOrigins(st.sites))))
+  view = await withSiteAccess(view)
+  const needsSetup = view.missingSites?.length && (st.lockEnabled || st.schedule?.enabled || view.lock.locked)
 
   const active = document.activeElement
   if (active && app.contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && active.type !== 'checkbox' && showQuickAdd) return
@@ -97,8 +98,6 @@ async function render(view) {
   const more = (list) =>
     list.total > list.shown ? el('div', { class: 'more' }, el('button', { class: 'linklike', onclick: () => openDashboard(), text: `See all ${list.total}` })) : null
 
-  // Until Chrome has been told it may block the sites, nothing is blocked. The popup closes when
-  // Chrome asks for permission, so the asking happens on the dashboard.
   const neverLoaded = Boolean(view.lastError) && !view.fetchedAt
   const refresh = async (e) => {
     e.target.textContent = 'Refreshing…'
@@ -154,7 +153,7 @@ async function render(view) {
         ? el(
             'div',
             { class: 'status-row', role: 'status' },
-            el('span', { class: 'error', text: 'Sites aren’t being blocked yet.' }),
+            el('span', { class: 'error', text: 'Allow blocking on the dashboard.' }),
             el('button', { class: 'btn small primary', type: 'button', text: 'Finish setup', onclick: () => openDashboard() }),
           )
         : null,

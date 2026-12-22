@@ -163,13 +163,13 @@ export function createFocusMode({ send, rerender, refresh, onClose }) {
 
   /** A session is running: the time left, what it's for, and the slow way out. */
   function running(lock) {
-    const end = slowButton('End early', 10, () => go('end-focus'))
+    const end = slowButton('End early', 10, () => go('end-focus', { deadline: lock.focusUntil }))
     // Pressing it swaps the button for a countdown; keep the keyboard on what took its place ("Never mind").
     end.addEventListener('click', () => end.contains(document.activeElement) || end.querySelector('button')?.focus())
     return [
       timer('Time left', lock.focusUntil, timeLeft(lock.focusUntil)),
       el('h2', { class: 'fm-task', text: lock.focusTask || 'Focus session' }),
-      el('p', { class: 'fm-note', text: 'Sites are blocked until the timer ends.' }),
+      el('p', { class: 'fm-note' }),
       el('div', { class: 'fm-actions' }, end, backButton()),
     ]
   }
@@ -181,7 +181,7 @@ export function createFocusMode({ send, rerender, refresh, onClose }) {
     return [
       timer('Break time left', lock.restUntil, timeLeft(lock.restUntil)),
       el('h2', { class: 'fm-task', text: doneLine(lock) }),
-      el('div', { class: 'fm-actions' }, el('button', { class: 'btn', type: 'button', text: 'Skip break', onclick: () => go('end-focus') }), backButton()),
+      el('div', { class: 'fm-actions' }, el('button', { class: 'btn', type: 'button', text: 'Skip break', onclick: () => go('end-focus', { restUntil: lock.restUntil }) }), backButton()),
     ]
   }
 
@@ -202,7 +202,7 @@ export function createFocusMode({ send, rerender, refresh, onClose }) {
     return [
       figure,
       el('h2', { class: 'fm-task', text: 'Focus session' }),
-      el('p', { class: 'fm-note', text: `Blocks distracting sites, then gives a ${view.settings.focusBreakMinutes} min break.` }),
+      el('p', { class: 'fm-note', text: `A ${view.settings.focusBreakMinutes} min break follows the timer.` }),
       el('div', { class: 'fm-actions' }, el('div', { class: 'fm-start' }, pick, start), backButton()),
     ]
   }
@@ -220,6 +220,15 @@ export function createFocusMode({ send, rerender, refresh, onClose }) {
       keepFocus(content, () => content.replaceChildren(...parts))
       // The button that had focus is gone ("End early" once the session is over): stay inside the view.
       if (isOpen && wasInside && !content.contains(document.activeElement)) dialog.focus()
+    }
+    // Permission changes shouldn't reset the timer or the End early countdown.
+    if (state === 'focus') {
+      const note = content.querySelector('.fm-note')
+      if (view.demo) note.textContent = 'Preview only. No sites are blocked.'
+      else if (!view.settings.sites.length) note.textContent = 'No sites are blocked. Add sites in Settings.'
+      else if (!view.allowedCount) note.textContent = 'No sites are blocked. Choose Allow blocking on the dashboard.'
+      else if (view.missingSites.length) note.textContent = `${view.allowedCount} of ${view.settings.sites.length} sites blocked. Allow the rest on the dashboard.`
+      else note.textContent = 'Sites are blocked until the timer ends.'
     }
     place()
   }

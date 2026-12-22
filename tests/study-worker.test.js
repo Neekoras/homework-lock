@@ -23,13 +23,14 @@ const pick = (keys) => {
   return copy(Object.fromEntries(wanted.filter((key) => key in stored).map((key) => [key, stored[key]])))
 }
 const listener = () => ({ addListener() {} })
+let onAlarm, onStartup, onAdded, onRemoved
 let onMessage
 let onClicked
 const logged = []
 for (const level of ['log', 'info', 'warn', 'error', 'debug']) console[level] = (...args) => logged.push(args.map(String).join(' '))
 
 globalThis.chrome = {
-  runtime: { onInstalled: listener(), onStartup: listener(), onMessage: { addListener: (fn) => (onMessage = fn) }, getURL: (path) => `chrome-extension://test/${path}`, openOptionsPage() {} },
+  runtime: { onInstalled: listener(), onStartup: { addListener: (fn) => (onStartup = fn) }, onMessage: { addListener: (fn) => (onMessage = fn) }, getURL: (path) => `chrome-extension://test/${path}`, openOptionsPage() {} },
   storage: {
     local: {
       get: async (keys) => pick(keys),
@@ -40,12 +41,15 @@ globalThis.chrome = {
     sync: { get: async () => ({}), set: async () => {}, remove: async () => {} },
     onChanged: listener(),
   },
-  alarms: { get: async () => null, create() {}, clear: async () => true, clearAll: async () => true, onAlarm: listener() },
+  alarms: { get: async () => null, create() {}, clear: async () => true, clearAll: async () => true, onAlarm: { addListener: (fn) => (onAlarm = fn) } },
   notifications: { create: async () => {}, clear() {}, getAll: async () => ({}), getPermissionLevel: async () => 'granted', onClicked: { addListener: (fn) => (onClicked = fn) } },
   declarativeNetRequest: { getDynamicRules: async () => [], updateDynamicRules: async () => {} },
   action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
   tabs: { query: async () => [], update() {}, create() {} },
-  permissions: { getAll: async () => ({ origins: [] }), remove: async () => true, contains: async () => true },
+  permissions: {
+    onAdded: { addListener: (fn) => (onAdded = fn) },
+    onRemoved: { addListener: (fn) => (onRemoved = fn) },
+    getAll: async () => ({ origins: [] }), remove: async () => true, contains: async () => true },
 }
 
 // The fake Canvas wants its session cookie, as a browser would send it.
@@ -430,4 +434,104 @@ test('get-state carries where each guide is today, and a study day sends one rem
   assert.equal(shown.filter((n) => n.id.startsWith('study:')).length, 1)
   chrome.notifications.create = async () => {}
   chrome.tabs.create = () => {}
+})
+
+test('restart restores timers; stale alarms and old end buttons cannot finish the replacement; wake counts once', async (t) => {
+  stored = { settings: { lockEnabled: false } }
+  const alarms = new Map()
+  t.mock.method(chrome.alarms, 'create', (name, { when }) => alarms.set(name, when))
+  await send('start-focus', { minutes: 5 })
+  const deadline = stored.focus.until
+  await send('start-focus', { minutes: 10 })
+  const replacement = stored.focus.until
+  alarms.clear()
+  await onStartup()
+  assert.equal(alarms.get('focus-end'), replacement)
+  assert.equal(alarms.get('rest-end'), stored.focus.breakUntil)
+  await onAlarm({ name: 'focus-end' })
+  await send('end-focus', { deadline })
+  assert.equal(stored.focus.until, replacement)
+  assert.equal(stored.focusLog, undefined)
+  stored.focus.until = Date.now() - 600_000
+  stored.focus.breakUntil = Date.now() - 300_000
+  await Promise.all([onAlarm({ name: 'tick' }), onAlarm({ name: 'focus-end' })])
+  assert.equal(stored.focusLog.sessions, 1)
+  assert.equal(stored.focusLog.minutes, 10)
+  assert.equal(stored.focus.logged, true)
+})
+
+test('grant during focus moves already-open matching tabs and revocation updates enforcement and reminders', async (t) => {
+  stored = { settings: { sites: ['one.test', 'two.test'] } }
+  const allowed = new Set()
+  let rules = []
+  t.mock.method(chrome.declarativeNetRequest, 'updateDynamicRules', async ({ addRules }) => { rules = addRules })
+  const moves = []
+  const messages = []
+  t.mock.method(chrome.permissions, 'contains', async ({ origins }) => origins.every((origin) => allowed.has(origin)))
+  t.mock.method(chrome.tabs, 'query', async () => ['sub.one.test', 'notone.test', 'two.test'].map((host, id) => ({ id, url: `https://${host}/watch` })))
+  t.mock.method(chrome.tabs, 'update', async (id, { url }) => moves.push([id, url]))
+  t.mock.method(chrome.notifications, 'create', async (_, { message }) => messages.push(message))
+  await send('start-focus', { minutes: 5 })
+  assert.equal(stored.wasLocked, false)
+  assert.equal(rules.length, 2, 'redirects are already installed before the grant')
+  allowed.add('*://*.one.test/*')
+  await onAdded()
+  assert.equal(stored.wasLocked, true)
+  assert.deepEqual(moves, [[0, 'chrome-extension://test/src/blocked/blocked.html?site=one.test#https://sub.one.test/watch']])
+  stored.breakState = { until: Date.now() - 1000 }
+  await onAlarm({ name: 'break-end' })
+  assert.match(messages.at(-1), /1 of 2 sites blocked/)
+  allowed.clear()
+  await onRemoved()
+  assert.equal(stored.wasLocked, false)
+  await onAlarm({ name: 'break-end' })
+  assert.match(messages.at(-1), /Allow blocking/)
+})
+
+test('skip or restart immediately after sleep preserves the completed session; stale skip cannot end the next one', async () => {
+  const finished = () => ({ minutes: 15, until: Date.now() - 120_000, breakUntil: Date.now() + 180_000 })
+  stored = { focus: finished() }
+  await send('end-focus', { restUntil: stored.focus.breakUntil })
+  assert.equal(stored.focusLog.minutes, 15)
+  stored.focus = finished()
+  const restUntil = stored.focus.breakUntil
+  await send('start-focus', { minutes: 25 })
+  assert.equal(stored.focusLog.minutes, 30)
+  await send('end-focus', { restUntil })
+  assert.ok(stored.focus.until > Date.now())
+  assert.equal(stored.focus.minutes, 25)
+})
+
+test('rapid blocked-hours edits keep both times and all selected days', async () => {
+  stored = {}
+  await Promise.all([
+    send('edit-schedule', { patch: { enabled: true } }),
+    send('edit-schedule', { patch: { start: '14:21' } }),
+    send('edit-schedule', { patch: { end: '16:21' } }),
+    send('edit-schedule', { day: 0 }),
+    send('edit-schedule', { day: 6 }),
+  ])
+  assert.deepEqual(stored.settings.schedule, { enabled: true, start: '14:21', end: '16:21', days: [0, 1, 2, 3, 4, 5, 6] })
+})
+
+test('deleting data cancels a queued focus start, including its assignment title', async (t) => {
+  stored = {}
+  const busy = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const erased = Promise.withResolvers()
+  t.mock.method(chrome.declarativeNetRequest, 'getDynamicRules', async () => {
+    busy.resolve()
+    await resume.promise
+    return []
+  })
+  t.mock.method(chrome.alarms, 'clearAll', async () => erased.resolve())
+  const tick = onAlarm({ name: 'tick' })
+  await busy.promise
+  const start = send('start-focus', { taskTitle: 'Private assignment', minutes: 25 })
+  const erase = send('erase-all')
+  await erased.promise
+  resume.resolve()
+  const [, , result] = await Promise.all([tick, start, erase])
+  assert.equal(result.error, undefined)
+  assert.equal(stored.focus, undefined)
 })

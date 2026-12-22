@@ -1,4 +1,5 @@
-import { onChange, openDashboard, send } from '../lib/bridge.js'
+import { hasOrigins, onChange, openDashboard, send } from '../lib/bridge.js'
+import { siteOrigins } from '../lib/store.js'
 import { cleanSite, ranked, returnUrl, PASS_MIN_MINUTES as PASS_MIN, PASS_MAX_MINUTES as PASS_MAX } from '../lib/lock.js'
 import { pickQuote } from './quotes.js'
 import { applyTheme, el, focusItem, minutesLabel, rankedList, slowButton, startTicker, studyAction, timeLeft, workList } from '../lib/render.js'
@@ -77,7 +78,8 @@ function wayOut(blocking, study) {
  * button goes there instead, in this tab. Still one button: the other blocking tests have their row links.
  */
 function startLink(view) {
-  const top = ranked(view.lock.blocking ?? [], view.manualDone, new Date())[0]
+  const candidates = view.lock.blocking?.length ? view.lock.blocking : view.items
+  const top = ranked(candidates, view.manualDone, new Date()).find((item) => studyAction(item, view.study) || /^https?:\/\//.test(item.url ?? ''))
   const study = top ? studyAction(top, view.study) : null
   if (study) return el('a', { class: 'btn primary', href: study.href, title: top.title, 'aria-label': `${study.label} for ${top.title}`, text: study.label })
   if (/^https?:\/\//.test(top?.url ?? '')) return el('a', { class: 'btn primary start-link', href: top.url, title: top.title }, 'Start: ', el('span', { class: 'start-title', text: top.title }))
@@ -105,6 +107,14 @@ async function render(view) {
 
 async function draw(view) {
   view ??= await send('get-state')
+  // A wall may outlive the permission or list entry that put it here.
+  let released = false
+  if (siteUrl && view.lock.locked && !view.demo) {
+    const host = new URL(siteUrl).hostname
+    const listed = view.settings.sites.some((s) => host === s || host.endsWith(`.${s}`))
+    released = !listed || !(await hasOrigins(siteOrigins([host])))
+    if (released) view = { ...view, lock: { ...view.lock, locked: false, reason: 'released' } }
+  }
   applyTheme(view.settings)
   latestSound = view.settings?.focusSound !== false
   app.classList.toggle('enter-soft', firstDraw)
@@ -139,7 +149,7 @@ async function draw(view) {
           'div',
           { class: 'actions' },
           focusLink(view),
-          slowButton('End focus early', 10, async () => render(await send('end-focus'))),
+          slowButton('End focus early', 10, async () => render(await send('end-focus', { deadline: view.lock.focusUntil }))),
         ),
       ].filter(Boolean),
     )
@@ -155,7 +165,7 @@ async function draw(view) {
       el('h1', { class: 'site', text: ['pass', 'break'].includes(view.lock.reason) ? 'Go ahead.' : resting ? 'Break time.' : 'You’re clear.' }),
       resting
         ? el('p', { class: 'lede' }, el('strong', { class: 'mono', 'data-until': until, text: timeLeft(until) }), ' left, then back to it.')
-        : el('p', { class: 'lede', text: 'Nothing is blocking right now.' }),
+        : el('p', { class: 'lede', text: released ? `${site} is no longer blocked. Other sites may still be blocked.` : 'Nothing is blocking right now.' }),
       el(
         'div',
         { class: 'actions' },
@@ -332,7 +342,9 @@ document.addEventListener('visibilitychange', watchPause)
 
 // Don't redraw while a countdown ("End early in 8s") is running, or it would reset; nor under a slider being dragged.
 const busy = () => Boolean(document.querySelector('.slow strong')) || document.activeElement?.id === 'pass-length'
-onChange(() => busy() || render())
+onChange((_, area) => {
+  if (!busy() || area === 'permissions-removed') render()
+})
 const wakeTicker = startTicker(() => render(), { playSoundOnFinish: () => latestSound })
 render()
 // Work handed in a moment ago should count straight away, so ask Canvas again when this page opens.

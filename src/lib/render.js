@@ -259,7 +259,7 @@ function lockGlyph() {
 
 /** The chip that marks a row as one that keeps the sites blocked. Nothing when it doesn't. */
 function blocksChip(item, view, blocking) {
-  if (!showsBlocksChip(item, view, blocking)) return null
+  if (view.allowedCount === 0 || !showsBlocksChip(item, view, blocking)) return null
   return el('span', { class: 'blocks-chip' }, lockGlyph(), 'Blocks sites')
 }
 
@@ -359,7 +359,7 @@ export function groupedTodo(items, { view, onToggle, onDelete, study = null, lim
       el(
         'section',
         { class: 'todo-group', 'data-group': name, 'aria-label': `${name}, ${list.total}` },
-        el('h3', { class: 'group-head' }, el('span', { class: 'group-dot', 'aria-hidden': 'true' }), el('span', { text: name }), el('span', { class: 'group-count', text: String(list.total) })),
+        el('h3', { class: 'group-head' }, el('span', { class: 'group-dot', 'aria-hidden': 'true' }), el('span', { text: name }), el('span', { class: 'group-count', text: String(list.total) }), groups.length ? null : el('span', { class: 'next-work', text: 'Start here' })),
         list.node,
       ),
     )
@@ -511,7 +511,7 @@ export function focusControl(view, { send, rerender, compact = false }) {
         el('div', { class: 'timer', 'data-until': lock.focusUntil, 'data-total-ms': totalMs, 'data-progress-id': 'focus-bar', text: timeLeft(lock.focusUntil) }),
         el('div', { class: 'focus-progress' }, el('span', { id: 'focus-bar', style: `transform:${progressScale(lock.focusUntil, totalMs)}` })),
       ),
-      slowButton('End early', 10, () => go('end-focus'), 'btn small'),
+      slowButton('End early', 10, () => go('end-focus', { deadline: lock.focusUntil }), 'btn small'),
     )
   }
   if (lock.reason === 'rest') {
@@ -519,7 +519,7 @@ export function focusControl(view, { send, rerender, compact = false }) {
       'div',
       { class: 'focus resting' },
       el('div', {}, el('div', { class: 'focus-label', text: 'Break' }), el('div', { class: 'timer', 'data-until': lock.restUntil, text: timeLeft(lock.restUntil) })),
-      el('button', { class: 'btn small', text: 'Skip break', onclick: () => go('end-focus') }),
+      el('button', { class: 'btn small', text: 'Skip break', onclick: () => go('end-focus', { restUntil: lock.restUntil }) }),
     )
   }
   const pick = focusLengthPicker(view)
@@ -539,7 +539,7 @@ export function focusControl(view, { send, rerender, compact = false }) {
     { class: 'focus idle' },
     compact
       ? el('div', {}, el('div', { class: 'focus-label', text: 'Focus session' }), el('div', { class: 'muted', style: 'font-size:12px', text: `then a ${view.settings.focusBreakMinutes} min break` }))
-      : el('div', {}, el('div', { class: 'focus-label', text: 'Focus session' }), el('p', { class: 'muted', style: 'font-size:12.5px', text: `Blocks distracting sites, then gives a ${view.settings.focusBreakMinutes} min break.` })),
+      : el('div', {}, el('div', { class: 'focus-label', text: 'Focus session' }), el('p', { class: 'muted', style: 'font-size:12.5px', text: `A ${view.settings.focusBreakMinutes} min break follows the timer.` })),
     taskPick,
     el(
       'div',
@@ -574,6 +574,13 @@ export function focusItem(view) {
 
 /** The sentence on the lock strip. */
 export function lockSentence(view) {
+  if (view.demo && view.lock.reason === 'focus') return { cls: 'focusing', main: 'Preview', sub: 'no sites are blocked' }
+  if (view.lock.locked && view.allowedCount === 0) {
+    return { cls: '', main: 'Not blocking', sub: view.settings.sites.length ? 'Chrome permission needed' : 'add sites in Settings' }
+  }
+  if (view.lock.locked && view.missingSites?.length) {
+    return { cls: 'locked', main: `${view.allowedCount} of ${view.settings.sites.length} sites blocked`, sub: 'finish setup for the rest' }
+  }
   const n = view.lock.blocking.length
   const things = `${n} thing${n === 1 ? '' : 's'}`
   switch (view.lock.reason) {
