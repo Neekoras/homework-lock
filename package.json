@@ -1,10 +1,12 @@
 {
   "name": "homework-lock",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "A Chrome extension that shows your Canvas assignments and tests, reminds you about them, and blocks distracting sites until today's work is done.",
   "type": "module",
   "scripts": {
+    "release": "python3 dev/release.py",
+    "release:qa": "python3 dev/release.py --qa",
     "test": "node --test tests/*.test.js",
     "mock-canvas": "node dev/mock-canvas.mjs",
     "e2e": "node dev/e2e.mjs",
