@@ -257,8 +257,10 @@ function needs(grade, target, cutoffs, pref, rerender, view, saveLeft, canvasGap
     el(
       'ul',
       { class: 'gr-list', 'aria-label': 'What each piece of work needs' },
-      list.map((need) => row(need, need)),
-      skipped.map((item) => row(item, null)),
+      // Ticked and unticked work in one order, soonest due first, so a row stays where it is when its tick changes.
+      [...list.map((need) => ({ item: need, need })), ...skipped.map((item) => ({ item, need: null }))]
+        .sort((a, b) => (a.item.dueAt ?? '9999').localeCompare(b.item.dueAt ?? '9999') || String(a.item.name).localeCompare(String(b.item.name)))
+        .map(({ item, need }) => row(item, need)),
     ),
     el('p', { class: 'muted gr-hint', text: 'Untick work only if it’s been cancelled or will never be graded. Work you skip is a zero, so leave it ticked. Ungraded work due over a month ago starts unticked.' }),
     choices.length > 1
@@ -314,7 +316,9 @@ function breakdown(grade, target, hidden = false) {
       .map((group) => {
         const key = String(group.id)
         const dropped = new Set(group.dropped)
-        const rows = [...group.remaining, ...group.assignments.filter((a) => !group.remaining.includes(a))]
+        // Ungraded work (ticked or not) first, then graded, so unticking a row doesn't move it.
+        const ungraded = [...group.remaining, ...group.skipped]
+        const rows = [...group.assignments.filter((a) => ungraded.includes(a)), ...group.assignments.filter((a) => !ungraded.includes(a))]
         return el(
           'details',
           { class: 'gr-group', 'data-key': `group-${key}`, open: openGroups.has(key), ontoggle: (e) => (e.target.open ? openGroups.add(key) : openGroups.delete(key)) },
