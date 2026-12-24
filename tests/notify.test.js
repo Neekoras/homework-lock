@@ -117,6 +117,14 @@ test('the notification center follows the work: fresh wording, gone once done or
   assert.equal(shown[2].detail, 'A, B, C')
 })
 
+test('a new test in the notification center keeps the capitals of its date', () => {
+  const inbox = addToInbox([], [{ key: 'new:t', kind: 'new', itemId: 't', title: 'old', message: 'old' }], NOW)
+  const due = new Date(NOW.getTime() + 10 * 86_400_000)
+  const [shown] = inboxView(inbox, [item('t', due.toISOString(), { isTest: true })], {}, NOW)
+  assert.match(shown.detail, /^New: test [A-Z][a-z]{2} \d{1,2} at /)
+  assert.doesNotMatch(shown.detail, /\bis\b/)
+})
+
 test('a reminder three days out names the day, not "tomorrow"', () => {
   const s = withDefaults({ notify: { dailyAt: null, hoursBefore: [72] } })
   const [reminder] = run([item('a', inHours(60))], {}, s)
