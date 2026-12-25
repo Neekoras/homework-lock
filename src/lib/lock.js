@@ -242,7 +242,9 @@ export function lockState({ items, settings, manualDone, breakState, focus, pass
   // In pause style, waiting out the pause opens the sites for a few minutes.
   // Focus hours always use the pause, whatever the style for homework is.
   const passUntil = (settings.blockStyle === 'pause' || scheduledUntil) && pass?.until > t ? pass.until : null
-  if ((reason === 'locked' || reason === 'schedule') && passUntil) reason = 'pass'
+  const passing = (reason === 'locked' || reason === 'schedule') && passUntil
+  // Old profiles may have a short-lived all-sites pass with no domain.
+  if (passing && !pass.site) reason = 'pass'
   return {
     locked: reason === 'locked' || reason === 'focus' || reason === 'schedule',
     reason,
@@ -251,6 +253,7 @@ export function lockState({ items, settings, manualDone, breakState, focus, pass
     focusUntil,
     restUntil,
     passUntil,
+    passSite: passing && settings.sites.includes(pass.site) ? pass.site : null,
     scheduleUntil: scheduledUntil,
     // How long the running session is in all, so its progress bar is measured against itself.
     focusTotalMs: focusUntil ? focusLength(focus) : null,
@@ -270,7 +273,7 @@ export function passLength(minutes, settings) {
 }
 
 /**
- * The student waited out the pause: open the sites for a few minutes, and count it. The finished wait is forgotten.
+ * The student waited out the pause: count it. The caller attaches the chosen site.
  * The pass belongs to the day it is taken on, so one taken just after midnight is the new day's first.
  */
 export function takePass(pass, settings, now, minutes = settings.passMinutes) {
@@ -303,7 +306,7 @@ export function waitIsLive(pass, settings, now) {
 export function beginWait(pass, settings, now) {
   if (waitIsLive(pass, settings, now)) return pass
   const today = dayKey(now)
-  return { day: today, count: pass?.day === today ? pass.count : 0, until: pass?.until ?? 0, waitFrom: now.getTime() }
+  return { day: today, count: pass?.day === today ? pass.count : 0, until: pass?.until ?? 0, ...(pass?.site ? { site: pass.site } : {}), waitFrom: now.getTime() }
 }
 
 /**
@@ -514,19 +517,44 @@ export function cleanSite(raw) {
   return /^([a-z0-9-]+\.)+[a-z]{2,}$/.test(value) ? value : null
 }
 
-/** declarativeNetRequest rules that send blocked sites to the extension's own page. */
+export const coversHost = (site, host) => Boolean(site && host && (host === site || host.endsWith(`.${site}`)))
+
+// Mirror Chrome's domain exception for already-open tabs and stale block pages.
+export const blocksHost = (site, host, school, passSite) => coversHost(site, host) && !coversHost(passSite, host) && !(coversHost(site, school) && coversHost(school, host))
+
+// Matching domains are nested suffixes. Prefer the narrowest pass regardless of list order.
+export function blockingSite(sites, host, school, passSite) {
+  let match = null
+  for (const site of sites) {
+    if ((!match || site.length > match.length) && blocksHost(site, host, school, passSite)) match = site
+  }
+  return match
+}
+
+export const enforcedSites = (sites, passSite) => sites.filter(site => !coversHost(passSite, site))
+
+function exceptions(site, school, passSite) {
+  const excludedRequestDomains = [school, passSite].filter(host => coversHost(site, host))
+  return excludedRequestDomains.length ? { excludedRequestDomains } : {}
+}
+
 /**
  * One redirect rule per site. The address that was being opened is carried along after the "#",
  * so the blocked page can send the student on to that exact page (a video, a post) rather than the home page.
  * @param {string} page  full address of the blocked page (chrome-extension://…/blocked.html)
  */
-export function blockRules(sites, locked, page) {
+export function blockRules(sites, locked, page, school, passSite) {
   if (!locked) return []
-  return sites.map((site, i) => ({
+  return enforcedSites(sites, passSite).map((site, i) => ({
     id: i + 1,
-    priority: 1,
+    priority: site.length, // Same most-specific match as blockingSite for open tabs.
     action: { type: 'redirect', redirect: { regexSubstitution: `${page}?site=${encodeURIComponent(site)}#\\0` } },
-    condition: { regexFilter: `^https?://([^/?#]*\\.)?${site.replace(/[.\\-]/g, '\\$&')}(:\\d+)?([/?#].*)?$`, resourceTypes: ['main_frame'] },
+    condition: {
+      regexFilter: `^https?://([^/?#]*\\.)?${site.replace(/[.\\-]/g, '\\$&')}(:\\d+)?([/?#].*)?$`,
+      resourceTypes: ['main_frame'],
+      // A synced parent domain can cover Canvas as well as unrelated sites.
+      ...exceptions(site, school, passSite),
+    },
   }))
 }
 

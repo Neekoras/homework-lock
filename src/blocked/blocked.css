@@ -312,7 +312,7 @@ main:has(.b-cols) {
   }
 }
 
-/* Stacked (under 900px): the list comes straight after the sentence, then the buttons, as before. */
+/* Keep the assignment link and pass scope above a long list on narrow screens. */
 @media (max-width: 899px) {
   .b-cols {
     gap: 16px;
@@ -322,8 +322,7 @@ main:has(.b-cols) {
     display: contents;
   }
 
-  .b-text > .actions,
-  .b-text > .actions ~ * {
+  .b-text > .quote {
     order: 2;
   }
 

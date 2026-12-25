@@ -259,7 +259,7 @@ function lockGlyph() {
 
 /** The chip that marks a row as one that keeps the sites blocked. Nothing when it doesn't. */
 function blocksChip(item, view, blocking) {
-  if (view.allowedCount === 0 || !showsBlocksChip(item, view, blocking)) return null
+  if ((view.allowedCount === 0 && !view.partialSites?.length) || !showsBlocksChip(item, view, blocking)) return null
   return el('span', { class: 'blocks-chip' }, lockGlyph(), 'Blocks sites')
 }
 
@@ -469,6 +469,8 @@ export function slowButton(label, seconds, action, cls = 'btn') {
     let left = seconds
     const count = el('strong', { class: 'mono', text: `${left}s` })
     const timer = setInterval(() => {
+      // A redraw can remove “Never mind”. Never fire a hidden countdown.
+      if (!count.isConnected) return clearInterval(timer)
       left -= 1
       count.textContent = `${left}s`
       if (left <= 0) {
@@ -574,7 +576,14 @@ export function focusItem(view) {
 
 /** The sentence on the lock strip. */
 export function lockSentence(view) {
+  if (view.lock.passSite) {
+    const mins = Math.max(1, Math.ceil((view.lock.passUntil - Date.now()) / 60_000))
+    return { cls: '', main: `Pass for ${view.lock.passSite}`, sub: `${mins} min left` }
+  }
   if (view.demo && view.lock.reason === 'focus') return { cls: 'focusing', main: 'Preview', sub: 'no sites are blocked' }
+  if (view.lock.locked && view.partialSites?.length) {
+    return { cls: 'locked', main: 'Partially blocking', sub: 'only where Chrome allows access' }
+  }
   if (view.lock.locked && view.allowedCount === 0) {
     return { cls: '', main: 'Not blocking', sub: view.settings.sites.length ? 'Chrome permission needed' : 'add sites in Settings' }
   }
@@ -602,7 +611,7 @@ export function lockSentence(view) {
     }
     case 'break': {
       const mins = Math.max(1, Math.ceil((view.lock.breakUntil - Date.now()) / 60_000))
-      return { cls: '', main: 'Pass', sub: `${mins} min left, then ${things} to finish` }
+      return { cls: '', main: 'All-sites break', sub: `${mins} min left, then ${things} to finish` }
     }
     case 'outside-hours':
       return { cls: '', main: 'Not blocking', sub: `outside your blocking hours, ${things} still due` }

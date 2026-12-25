@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Homework Lock",
-  "version": "0.4.0",
-  "description": "See your Canvas work, get reminders, make study guides for tests, and block distracting sites until today's work is done.",
+  "version": "0.4.1",
+  "description": "Plan Canvas homework, get reminders, make study guides and pause distracting sites while work is due or during Focus.",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
   "action": { "default_popup": "src/popup/popup.html", "default_title": "Homework Lock" },
   "background": { "service_worker": "src/background.js", "type": "module" },

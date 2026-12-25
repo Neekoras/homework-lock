@@ -23,7 +23,7 @@ const pick = (keys) => {
   return copy(Object.fromEntries(wanted.filter((key) => key in stored).map((key) => [key, stored[key]])))
 }
 const listener = () => ({ addListener() {} })
-let onAlarm, onStartup, onAdded, onRemoved
+let onAlarm, onStartup, onAdded, onRemoved, onUpdated
 let onMessage
 let onClicked
 const logged = []
@@ -45,7 +45,7 @@ globalThis.chrome = {
   notifications: { create: async () => {}, clear() {}, getAll: async () => ({}), getPermissionLevel: async () => 'granted', onClicked: { addListener: (fn) => (onClicked = fn) } },
   declarativeNetRequest: { getDynamicRules: async () => [], updateDynamicRules: async () => {} },
   action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
-  tabs: { query: async () => [], update() {}, create() {} },
+  tabs: { query: async () => [], get() {}, update() {}, create() {}, onUpdated: { addListener: fn => (onUpdated = fn) } },
   permissions: {
     onAdded: { addListener: (fn) => (onAdded = fn) },
     onRemoved: { addListener: (fn) => (onRemoved = fn) },
@@ -460,6 +460,129 @@ test('restart restores timers; stale alarms and old end buttons cannot finish th
   assert.equal(stored.focus.logged, true)
 })
 
+test('existing school-wide blocks leave Canvas open during focus but still cover sibling sites', async (t) => {
+  const sites = ['school.test', 'canvas.school.test', 'otherschool.test']
+  stored = { canvas: { baseUrl: 'https://canvas.school.test' }, settings: { sites } }
+  let rules
+  const moves = []
+  t.mock.method(chrome.declarativeNetRequest, 'updateDynamicRules', async ({ addRules }) => { rules = addRules })
+  t.mock.method(chrome.tabs, 'query', async () => ['canvas.school.test', 'chat.school.test', 'otherschool.test'].map((host, id) => ({ id, url: `https://${host}/` })))
+  t.mock.method(chrome.tabs, 'update', async id => moves.push(id))
+  const view = await send('start-focus', { minutes: 5 })
+  assert.deepEqual(moves, [1, 2])
+  assert.deepEqual(view.settings.sites, ['school.test', 'otherschool.test'])
+  assert.deepEqual(rules[0].condition.excludedRequestDomains, ['canvas.school.test'])
+  assert.equal(rules[1].condition.excludedRequestDomains, undefined)
+  assert.deepEqual(stored.settings.sites, sites, 'reading settings must not rewrite a synced list')
+})
+
+test('a stale all-sites countdown cannot spend a break during Focus, scheduled hours or pause mode', async () => {
+  stored = { settings: { blockStyle: 'block' }, customTasks: [{ id: 'task', title: 'Lab', dueAt: new Date().toISOString() }] }
+  await send('start-focus', { minutes: 5 })
+  assert.equal((await send('take-break')).lock.reason, 'focus')
+  assert.equal(stored.breakState, undefined)
+  stored.focus = null
+  const hour = new Date().getHours()
+  stored.settings.schedule = { enabled: true, days: [0, 1, 2, 3, 4, 5, 6], start: hour < 12 ? '00:00' : '12:00', end: hour < 12 ? '12:00' : '00:00' }
+  assert.equal((await send('take-break')).lock.reason, 'schedule')
+  assert.equal(stored.breakState, undefined)
+  stored.settings = { blockStyle: 'pause' }
+  assert.equal((await send('take-break')).lock.reason, 'locked')
+  assert.equal(stored.breakState, undefined)
+  stored.settings.blockStyle = 'block'
+  assert.equal((await send('take-break')).lock.reason, 'break')
+  await send('take-break')
+  assert.equal(stored.breakState.used, 1)
+})
+
+test('a ready parent wall cannot grant a broader pass after a more specific site is added', async () => {
+  const site = 'one.test'
+  const host = 'video.one.test'
+  stored = { settings: { sites: [site] }, customTasks: [{ id: 'task', title: 'Paper', dueAt: new Date().toISOString() }] }
+  await send('begin-wait')
+  stored.pass.waitFrom -= 6000
+  stored.settings.sites = [site, host]
+  await send('take-pass', { site, host })
+  assert.equal(stored.pass.count, 0)
+  await send('take-pass', { site })
+  assert.equal(stored.pass.count, 0)
+  await send('take-pass', { site: host, host })
+  assert.equal(stored.pass.site, host)
+})
+
+test('a site pass survives another wait, but not Focus or expiry; sibling tabs stay blocked', async t => {
+  const sites = ['class.test', 'other.test']
+  stored = { settings: { sites }, customTasks: [{ id: 'task', title: 'Paper', dueAt: new Date().toISOString() }] }
+  let rules
+  const moved = []
+  t.mock.method(chrome.declarativeNetRequest, 'updateDynamicRules', async ({ addRules }) => { rules = addRules })
+  t.mock.method(chrome.tabs, 'query', async () => sites.map((host, id) => ({ id, url: `https://${host}/` })))
+  t.mock.method(chrome.tabs, 'update', async id => moved.push(id))
+  await send('begin-wait')
+  stored.pass.waitFrom -= 6000
+  await send('take-pass', { site: 'unknown.test', host: 'unknown.test' })
+  assert.equal(stored.pass.count, 0)
+  const view = await send('take-pass', { site: sites[0], host: `video.${sites[0]}` })
+  assert.equal(view.lock.passSite, sites[0])
+  assert.deepEqual(moved, [1])
+  assert.equal(rules.length, 1)
+  await send('begin-wait')
+  assert.equal(stored.pass.site, sites[0])
+  await send('start-focus', { minutes: 5 })
+  assert.equal(rules.length, 2)
+  stored.focus = null
+  stored.pass.until = Date.now() - 1
+  await onAlarm({ name: 'pass-end' })
+  assert.equal(rules.length, 2)
+  assert.deepEqual(moved.slice(-2), [0, 1])
+})
+
+test('simultaneous break requests share one write and the original deadline', async t => {
+  stored = { settings: { blockStyle: 'block' }, customTasks: [{ id: 'paper', title: 'Paper', dueAt: new Date().toISOString() }] }
+  const writes = t.mock.method(chrome.storage.local, 'set')
+  const views = await Promise.all(Array.from({ length: 8 }, () => send('take-break')))
+  assert.equal(writes.mock.calls.filter(c => c.arguments[0].breakState).length, 1)
+  assert.equal(stored.breakState.used, 1)
+  for (const view of views) assert.equal(view.lock.breakUntil, stored.breakState.until)
+})
+
+test('late commits respect the current break, permission, school and newer navigation', async t => {
+  const url = 'https://video.one.test/lesson?q=1#notes'
+  const tab = { id: 4, url }
+  const moves = []
+  let granted = true
+  stored = { settings: { sites: ['one.test'], blockStyle: 'block' }, canvas: { baseUrl: 'https://school.one.test' },
+    customTasks: [{ id: 'paper', title: 'Paper', dueAt: new Date().toISOString() }], breakState: { until: Date.now() + 60000 } }
+  t.mock.method(chrome.permissions, 'contains', async () => granted)
+  t.mock.method(chrome.tabs, 'get', async () => tab)
+  t.mock.method(chrome.tabs, 'update', async (_, change) => moves.push(change.url))
+  await onUpdated(4, { url })
+  stored.breakState.until = Date.now() - 1
+  tab.url = 'https://school.one.test/assignment'
+  await onUpdated(4, { url: tab.url })
+  await onUpdated(4, { url })
+  tab.url = url
+  tab.pendingUrl = 'https://school.one.test/'
+  await onUpdated(4, { url })
+  delete tab.pendingUrl
+  granted = false
+  await onUpdated(4, { url })
+  assert.deepEqual(moves, [])
+  granted = true
+  await onUpdated(4, { url })
+  assert.deepEqual(moves, [`chrome-extension://test/src/blocked/blocked.html?site=one.test#${url}`])
+  moves.length = 0
+  await onUpdated(4, { discarded: false }, tab)
+  await onUpdated(5, { status: 'complete' }, { id: 5 }) // withheld URL
+  assert.equal(moves.length, 1)
+  moves.length = 0
+  await onUpdated(4, { status: 'complete' }, tab)
+  assert.equal(moves.length, 1)
+  moves.length = 0
+  await Promise.all([onUpdated(4, { url }), onUpdated(4, { status: 'complete' }, tab)])
+  assert.equal(moves.length, 1, 'one BFCache restore must not abort its own redirect')
+})
+
 test('grant during focus moves already-open matching tabs and revocation updates enforcement and reminders', async (t) => {
   stored = { settings: { sites: ['one.test', 'two.test'] } }
   const allowed = new Set()
@@ -474,6 +597,15 @@ test('grant during focus moves already-open matching tabs and revocation updates
   await send('start-focus', { minutes: 5 })
   assert.equal(stored.wasLocked, false)
   assert.equal(rules.length, 2, 'redirects are already installed before the grant')
+  allowed.add('https://sub.one.test/*')
+  t.mock.method(chrome.permissions, 'getAll', async () => ({ origins: [...allowed] }))
+  await onAdded()
+  assert.equal(stored.wasLocked, true)
+  assert.deepEqual(moves, [[0, 'chrome-extension://test/src/blocked/blocked.html?site=one.test#https://sub.one.test/watch']])
+  stored.breakState = { until: Date.now() - 1000 }
+  await onAlarm({ name: 'break-end' })
+  assert.match(messages.at(-1), /only where Chrome allows access/)
+  moves.length = 0
   allowed.add('*://*.one.test/*')
   await onAdded()
   assert.equal(stored.wasLocked, true)

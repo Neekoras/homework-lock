@@ -1,6 +1,6 @@
 import { hasOrigins, onChange, openDashboard, send } from '../lib/bridge.js'
-import { siteOrigins } from '../lib/store.js'
-import { cleanSite, ranked, returnUrl, PASS_MIN_MINUTES as PASS_MIN, PASS_MAX_MINUTES as PASS_MAX } from '../lib/lock.js'
+import { canvasHost } from '../lib/store.js'
+import { blockedPageUrl, blockingSite, cleanSite, coversHost, ranked, returnUrl, PASS_MIN_MINUTES as PASS_MIN, PASS_MAX_MINUTES as PASS_MAX } from '../lib/lock.js'
 import { pickQuote } from './quotes.js'
 import { applyTheme, el, focusItem, minutesLabel, rankedList, slowButton, startTicker, studyAction, timeLeft, workList } from '../lib/render.js'
 import { holdFocus } from '../lib/focus.js'
@@ -21,6 +21,7 @@ let pauseTotal = 1
 let passMinutes = null
 let refused = false // the last click on Continue was turned down; say so until the new wait is over
 let latestSound = true
+let lastTick = null
 const quote = pickQuote()
 const pauseLeft = () => Math.max(0, Math.ceil((pauseEndsAt - Date.now()) / 1000))
 
@@ -47,7 +48,10 @@ function canvasNotice(view) {
   return el(
     'p',
     { class: 'canvas-notice', role: 'status' },
-    'Couldn’t reach Canvas, so this list may be out of date. ',
+    view.lastError.kind === 'login' && view.canvas?.baseUrl
+      ? el('span', {}, el('a', { href: view.canvas.baseUrl, target: '_blank', rel: 'noreferrer', text: 'Sign in to Canvas' }), ' in this Chrome profile, then try again. ')
+      : view.lastError.kind === 'network' ? 'Couldn’t reach Canvas. Check your connection, then try again. ' : `${view.lastError.message} `,
+    'This list may be out of date. ',
     el('button', { class: 'btn ghost small', text: 'Try again', onclick: async () => render(await send('refresh')) }),
   )
 }
@@ -74,15 +78,15 @@ function wayOut(blocking, study) {
 /**
  * The main button: straight to the most urgent thing that's blocking, on its own Canvas page.
  * Only ever the link Canvas gave for that item. With none, Canvas's front page; with no Canvas, nothing.
- * When that item is a test, its study session (or making its guide) is the better way to clear it, so the
- * button goes there instead, in this tab. Still one button: the other blocking tests have their row links.
+ * A ready study session takes priority, but creating an optional guide shouldn't replace a Canvas link.
  */
 function startLink(view) {
   const candidates = view.lock.blocking?.length ? view.lock.blocking : view.items
-  const top = ranked(candidates, view.manualDone, new Date()).find((item) => studyAction(item, view.study) || /^https?:\/\//.test(item.url ?? ''))
-  const study = top ? studyAction(top, view.study) : null
-  if (study) return el('a', { class: 'btn primary', href: study.href, title: top.title, 'aria-label': `${study.label} for ${top.title}`, text: study.label })
-  if (/^https?:\/\//.test(top?.url ?? '')) return el('a', { class: 'btn primary start-link', href: top.url, title: top.title }, 'Start: ', el('span', { class: 'start-title', text: top.title }))
+  for (const item of ranked(candidates, view.manualDone, new Date())) {
+    const study = studyAction(item, view.study)
+    if (study?.kind === 'session') return el('a', { class: 'btn primary', href: study.href, title: item.title, 'aria-label': `${study.label} for ${item.title}`, text: study.label })
+    if (/^https?:\/\//.test(item.url ?? '')) return el('a', { class: 'btn primary start-link', href: item.url, title: item.title }, 'Start: ', el('span', { class: 'start-title', text: item.title }))
+  }
   return view.canvas ? el('a', { class: 'btn primary', href: view.canvas.baseUrl, text: 'Open Canvas' }) : null
 }
 
@@ -110,9 +114,17 @@ async function draw(view) {
   // A wall may outlive the permission or list entry that put it here.
   let released = false
   if (siteUrl && view.lock.locked && !view.demo) {
-    const host = new URL(siteUrl).hostname
-    const listed = view.settings.sites.some((s) => host === s || host.endsWith(`.${s}`))
-    released = !listed || !(await hasOrigins(siteOrigins([host])))
+    const { hostname: host, protocol } = new URL(siteUrl)
+    if (coversHost(view.lock.passSite, host)) {
+      view = { ...view, lock: { ...view.lock, locked: false, reason: 'pass' } }
+    }
+    const listed = blockingSite(view.settings.sites, host, canvasHost(view.canvas))
+    // Show the current permission scope before offering Continue on an old wall.
+    if (listed && view.lock.locked && listed !== site) {
+      location.replace(blockedPageUrl(location.origin + location.pathname, listed, siteUrl))
+      return
+    }
+    released = !listed || !(await hasOrigins([`${protocol}//${host}/*`]))
     if (released) view = { ...view, lock: { ...view.lock, locked: false, reason: 'released' } }
   }
   applyTheme(view.settings)
@@ -121,7 +133,19 @@ async function draw(view) {
   firstDraw = false
   queueMicrotask(holdFocus(app)) // once the page is rebuilt below, put focus and scrolling back
   app.replaceChildren()
-  const toggle = async (item, done) => render(await send('mark-done', { id: item.id, done }))
+  const toggle = async (item, done) => {
+    const next = await send('mark-done', { id: item.id, done })
+    // Repeating tasks roll to a new occurrence rather than becoming done.
+    lastTick = done && !item.repeat ? item.id : null
+    await render(next)
+  }
+  const ticked = lastTick && view.doneToday.find(item => item.id === lastTick)
+  if (ticked) {
+    app.append(el('div', { class: 'notice', role: 'status' },
+      `Marked “${ticked.title}” done here. `,
+      el('button', { class: 'btn small', text: 'Undo', onclick: () => toggle(ticked, false) }),
+    ))
+  } else lastTick = null
   const setEstimate = async (item, minutes) => render(await send('set-estimate', { id: item.id, minutes }))
   // Any other screen (a pass, a break, focus, the wall) ends this page's wait: coming back to the pause
   // starts a new one and tells the background, rather than showing an old countdown that already finished.
@@ -199,8 +223,8 @@ async function draw(view) {
       class: 'btn',
       id: 'continue',
       onclick: async () => {
-        const next = await send('take-pass', { minutes: passMinutes })
-        if (next.lock?.reason === 'pass' && siteUrl) return void (location.href = siteUrl)
+        const next = await send('take-pass', { minutes: passMinutes, site, host: siteUrl && new URL(siteUrl).hostname })
+        if (next.lock?.passSite === site && siteUrl) return void (location.href = siteUrl)
         if (next.error) {
           // Refused: the wait wasn't over (or had gone stale) by the background's clock, so it starts again.
           pauseEndsAt = null
@@ -257,7 +281,7 @@ async function draw(view) {
       refused ? el('p', { class: 'break-note', id: 'refused', role: 'status', text: 'Not yet. The wait starts again.' }) : null,
       el('p', {
         class: 'break-note',
-        text: `${opened ? `You’ve taken ${opened} pass${opened === 1 ? '' : 'es'} today.` : 'No passes taken today.'} The wait doubles each time.`,
+        text: `This pass opens only ${site}.${view.lock.passSite ? ` It replaces your pass for ${view.lock.passSite}.` : ''} ${opened ? `You’ve taken ${opened} pass${opened === 1 ? '' : 'es'} today.` : 'No passes taken today.'} The wait doubles each time.`,
       }),
       // Last, under the buttons: something to read while the wait runs, not something between the work and the way to start it.
       el('figure', { class: 'quote' }, el('blockquote', { text: quote.text }), quote.by ? el('figcaption', { text: quote.by }) : null),
@@ -290,17 +314,17 @@ async function draw(view) {
         onclick: async () => render(await send('start-focus', { minutes: view.settings.focusMinutes })),
       }),
       view.breaksLeft > 0
-        ? slowButton(`Take a ${view.settings.breakMinutes}-minute pass`, WAIT_SECONDS, async () => {
+        ? slowButton(`Take a ${view.settings.breakMinutes}-minute break on all sites`, WAIT_SECONDS, async () => {
             const next = await send('take-break')
-            if (!next.error && siteUrl) location.href = siteUrl
-            else render(next)
+            if (next.lock?.reason === 'break' && siteUrl) location.href = siteUrl
+            else render(next.lock ? next : undefined)
           })
         : null,
     ),
     el('p', {
       class: 'break-note',
       // A focus session that runs its full length is followed by its own break, whatever is left here.
-      text: view.breaksLeft === 0 ? `No passes left today. Passes reset at midnight. Finishing a focus session still gets you a ${view.settings.focusBreakMinutes} min break.` : `${view.breaksLeft} pass${view.breaksLeft === 1 ? '' : 'es'} left today.`,
+      text: view.breaksLeft === 0 ? `No breaks left today. Breaks reset at midnight. Finishing a focus session still gets you a ${view.settings.focusBreakMinutes} min break.` : `${view.breaksLeft} break${view.breaksLeft === 1 ? '' : 's'} left today.`,
     }),
       ),
       el('div', { class: 'b-work' }, el('section', { class: 'card', 'aria-label': 'Due first' }, list.node), tickNote()),
@@ -342,8 +366,21 @@ document.addEventListener('visibilitychange', watchPause)
 
 // Don't redraw while a countdown ("End early in 8s") is running, or it would reset; nor under a slider being dragged.
 const busy = () => Boolean(document.querySelector('.slow strong')) || document.activeElement?.id === 'pass-length'
-onChange((_, area) => {
-  if (!busy() || area === 'permissions-removed') render()
+onChange((changes, area) => {
+  // Taking a pass consumes the shared wait. Refresh other walls even if the slider has focus.
+  // Merely starting a wait writes waitFrom and must not restart the countdown again.
+  const pass = changes?.pass?.newValue
+  const go = document.getElementById('continue')
+  if (go && pass?.site && !pass.waitFrom) {
+    go.disabled = true
+    pauseEndsAt = null
+    refused = false
+    return render()
+  }
+  // A different tab can change modes while this countdown is armed. Cancel it now,
+  // even if Focus ends before the original break would have started.
+  const modeChanged = changes?.focus || changes?.breakState || changes?.settings
+  if (!busy() || modeChanged || area === 'permissions-removed') render()
 })
 const wakeTicker = startTicker(() => render(), { playSoundOnFinish: () => latestSound })
 render()

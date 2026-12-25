@@ -30,7 +30,9 @@
 
 import {
   activeItems,
+  blocksHost,
   breaksLeft,
+  coversHost,
   courseSummaries,
   current,
   dayKey,
@@ -50,9 +52,13 @@ import { demoStudyGuide } from './demo.js'
 
 export async function readAll() {
   const raw = await chrome.storage.local.get(null)
+  const settings = withDefaults(raw.settings)
+  // A previously saved Canvas entry isn't a distraction or a missing grant.
+  const host = canvasHost(raw.canvas)
+  if (host) settings.sites = settings.sites.filter(site => site !== host)
   return {
     ...raw,
-    settings: withDefaults(raw.settings),
+    settings,
     items: raw.items ?? [],
     courses: raw.courses ?? [],
     customTasks: raw.customTasks ?? [],
@@ -139,8 +145,24 @@ export function studyView(state, items, now = new Date()) {
 }
 
 /** Host-permission patterns: the Canvas site, and each blocked site with its subdomains. */
+export const canvasHost = canvas => canvas?.baseUrl ? new URL(canvas.baseUrl).hostname : null
 export const canvasOrigin = (baseUrl) => `${baseUrl}/*`
 export const siteOrigins = (sites) => sites.map((site) => `*://*.${site}/*`)
+
+// Chrome's site controls can grant one scheme or subdomain. Keep those sites in
+// the full-access request, but don't describe their covered addresses as open.
+export async function siteAccess(sites, school) {
+  const full = await Promise.all(sites.map(site => chrome.permissions.contains({ origins: siteOrigins([site]) })))
+  const missingSites = sites.filter((_, i) => !full[i])
+  const grants = missingSites.length ? (await chrome.permissions.getAll()).origins ?? [] : []
+  const partialSites = missingSites.filter(site => grants.some(pattern => {
+    const match = /^(?:https?|\*):\/\/(\*\.)?([^/]+)\//.exec(pattern)
+    if (!match) return false
+    const [, wildcard, host] = match
+    return blocksHost(site, host, school) || (wildcard && coversHost(host, site) && blocksHost(site, site, school))
+  }))
+  return { missingSites, partialSites, allowedCount: sites.length - missingSites.length }
+}
 
 // A study guide is kept for two weeks after its test, then dropped.
 const GUIDE_DAYS = 14

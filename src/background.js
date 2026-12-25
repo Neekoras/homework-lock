@@ -3,6 +3,8 @@
 import { CanvasError, canvasClient, normalizeBaseUrl, studyIds } from './lib/canvas.js'
 import {
   blockRules,
+  blockingSite,
+  enforcedSites,
   dayKey,
   diffItems,
   lockState,
@@ -22,7 +24,7 @@ import {
   hasWaited,
   withDefaults, blockedPageUrl } from './lib/lock.js'
 import { addToInbox, dueReminders, freshNotices, pruneSent, openSummary, studyReminders } from './lib/notify.js'
-import { pruneGuides, readAll, siteOrigins, viewOf, write } from './lib/store.js'
+import { canvasHost, pruneGuides, readAll, siteAccess, siteOrigins, viewOf, write } from './lib/store.js'
 import { demoGrades, demoRefresh, demoStudyFile, demoStudyGuide, demoStudyMaterial, disconnectPatch, leaveDemo, startDemo } from './lib/demo.js'
 import { DEFAULT_MODEL, MODELS } from './lib/study.js'
 
@@ -141,10 +143,11 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     const until = rest ? state.focus?.breakUntil : state.breakState?.until
     if (!until || until > Date.now() || Date.now() - until > 60_000) return
     if (!lock.locked && !rest) return
-    const sites = state.settings.sites
-    const count = (await permittedSites(sites)).length
+    const sites = enforcedSites(state.settings.sites, lock.passSite)
+    const { allowedCount: count, partialSites } = await siteAccess(sites, canvasHost(state.canvas))
     const message = !lock.locked ? 'Ready for another focus session?'
       : !sites.length ? 'Add sites in Settings to start blocking.'
+      : partialSites.length ? 'Blocking only where Chrome allows access. Finish setup on the dashboard.'
       : !count ? 'Allow blocking on the dashboard to block sites.'
       : count < sites.length ? `${count} of ${sites.length} sites blocked. Allow the rest on the dashboard.`
       : 'Sites are blocked again.'
@@ -238,15 +241,9 @@ function apply(before) {
   return queue
 }
 
-/** Bring Chrome in line with the current state: block rules, the badge, open tabs, reminders. */
-async function applyNow() {
-  const save = guardedWriter()
-  const state = await readAll()
-  const now = new Date()
-  await reconcileFocus(state, now, save)
-  const allItems = [...state.items, ...state.customTasks]
-  const lock = lockState({
-    items: allItems,
+function currentLock(state, items, now) {
+  return lockState({
+    items,
     settings: state.settings,
     manualDone: state.manualDone,
     breakState: state.breakState,
@@ -254,17 +251,34 @@ async function applyNow() {
     pass: state.pass,
     now,
   })
+}
+
+/** Bring Chrome in line with the current state: block rules, the badge, open tabs, reminders. */
+async function applyNow() {
+  const save = guardedWriter()
+  const state = await readAll()
+  const now = new Date()
+  await reconcileFocus(state, now, save)
+  const allItems = [...state.items, ...state.customTasks]
+  const lock = currentLock(state, allItems, now)
 
   // With sample data the lock is only shown, never applied: no site is really blocked.
-  const sites = lock.locked && !state.demo ? await permittedSites(state.settings.sites) : []
-  const blocked = sites.length > 0
+  const sites = lock.locked && !state.demo ? enforcedSites(state.settings.sites, lock.passSite) : []
+  // Chrome may discard one-shot alarms on restart. Restore the original deadline, never extend it.
+  for (const [name, until] of [['pass-end', state.pass?.until], ['break-end', state.breakState?.until]]) {
+    if (until > now.getTime() && (await chrome.alarms.get(name))?.scheduledTime !== until) {
+      await chrome.alarms.create(name, { when: until })
+    }
+  }
+  const { allowedCount, partialSites } = await siteAccess(sites, canvasHost(state.canvas))
+  const blocked = allowedCount > 0 || partialSites.length > 0
 
   const existing = await chrome.declarativeNetRequest.getDynamicRules()
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds: existing.map((rule) => rule.id),
     // Chrome gates redirects on host access. Stage rules before the prompt so
     // the very first navigation after a grant is covered, even before onAdded.
-    addRules: blockRules(state.settings.sites, lock.locked && !state.demo, chrome.runtime.getURL(BLOCKED_PAGE)),
+    addRules: blockRules(state.settings.sites, lock.locked && !state.demo, chrome.runtime.getURL(BLOCKED_PAGE), canvasHost(state.canvas), lock.passSite),
   })
 
   // The badge shows minutes left while focusing, otherwise how many things are due.
@@ -276,7 +290,7 @@ async function applyNow() {
 
   // Tabs already sitting on a blocked site when the lock comes on don't navigate, so move them.
   // `wasLocked` records whether sites were really blocked, so the sample never leaves it saying they were.
-  if (blocked) await redirectOpenTabs(sites)
+  if (sites.length) await redirectOpenTabs(sites, canvasHost(state.canvas), lock.passSite)
   if (state.wasLocked !== blocked) await save({ wasLocked: blocked })
 
   await sendReminders(state, allItems, now, save)
@@ -286,11 +300,6 @@ async function applyNow() {
 // Recheck on grant and revocation even if the logical lock never changed.
 chrome.permissions.onAdded?.addListener(() => apply())
 chrome.permissions.onRemoved?.addListener(() => apply())
-
-async function permittedSites(sites) {
-  const allowed = await Promise.all(sites.map((site) => chrome.permissions.contains({ origins: siteOrigins([site]) })))
-  return sites.filter((_, index) => allowed[index])
-}
 
 // A new session or a skipped rest can arrive before a delayed alarm.
 function changeFocus(change) {
@@ -324,7 +333,43 @@ async function reconcileFocus(state, now, save, replacing = false) {
   }
 }
 
-async function redirectOpenTabs(sites) {
+// A restored page can fire URL and completion events together. Let only one
+// check for that document issue a redirect, without serializing different tabs.
+const checkingTabs = new Map()
+
+// A Chrome site-access regrant may cover only this scheme and hostname.
+// Match patterns omit ports, even when the destination has a non-default port.
+const canRedirect = ({ protocol, hostname }) => chrome.permissions.contains({ origins: [`${protocol}//${hostname}/*`] })
+
+// A request admitted during a break may commit after the expiry scan. Chrome only
+// exposes URL changes for granted hosts. Don't replace a newer navigation.
+chrome.tabs.onUpdated.addListener(async (id, change, tabInfo) => {
+  // A restored document can keep its URL. Only use Chrome's visible URL on those transitions.
+  const restored = change.discarded === false || change.status === 'complete'
+  const url = change.url ?? (restored ? tabInfo?.url : null)
+  if (!url || !/^https?:\/\//i.test(url)) return
+  const destination = new URL(url)
+  const host = destination.hostname
+  const { settings, canvas } = await chrome.storage.local.get(['settings', 'canvas'])
+  if (!blockingSite(withDefaults(settings).sites, host, canvasHost(canvas))) return
+  const state = await readAll()
+  if (state.demo) return
+  if (!(await canRedirect(destination)) || checkingTabs.get(id) === url) return
+  checkingTabs.set(id, url)
+  try {
+    const tab = await chrome.tabs.get(id)
+    if (tab.pendingUrl || tab.url !== url) return
+    const lock = currentLock(state, [...state.items, ...state.customTasks], new Date())
+    const site = lock.locked && blockingSite(state.settings.sites, host, canvasHost(state.canvas), lock.passSite)
+    if (site) await chrome.tabs.update(id, { url: blockedPageUrl(chrome.runtime.getURL(BLOCKED_PAGE), site, url) })
+  } catch {
+    // Closed or replaced while the permission check was pending.
+  } finally {
+    if (checkingTabs.get(id) === url) checkingTabs.delete(id)
+  }
+})
+
+async function redirectOpenTabs(sites, school, passSite) {
   let tabs = []
   try {
     tabs = await chrome.tabs.query({ url: siteOrigins(sites) })
@@ -333,9 +378,9 @@ async function redirectOpenTabs(sites) {
   }
   for (const tab of tabs) {
     if (tab.id == null || !tab.url || tab.pendingUrl) continue
-    const host = new URL(tab.url).hostname
-    const site = sites.find((s) => host === s || host.endsWith(`.${s}`))
-    if (site) {
+    const destination = new URL(tab.url)
+    const site = blockingSite(sites, destination.hostname, school, passSite)
+    if (site && await canRedirect(destination)) {
       try {
         await chrome.tabs.update(tab.id, { url: blockedPageUrl(chrome.runtime.getURL(BLOCKED_PAGE), site, tab.url) })
       } catch {
@@ -411,6 +456,19 @@ async function clearDemo() {
 }
 
 // ---- messages from the popup, dashboard and blocked page ----------------------
+
+// Two walls can finish their countdown before either sees the storage change.
+let pendingBreak
+async function startBreak() {
+  const state = await readAll()
+  const view = viewOf(state)
+  if (view.lock.reason !== 'locked' || state.settings.blockStyle !== 'block') return view
+  const next = takeBreak(state.breakState, state.settings, new Date())
+  if (!next) return { ...view, error: 'No breaks left today.' }
+  await write({ breakState: next })
+  await apply()
+  return viewOf(await readAll())
+}
 
 const handlers = {
   async 'get-state'() {
@@ -598,14 +656,9 @@ const handlers = {
     return viewOf(await readAll())
   },
 
-  async 'take-break'() {
-    const state = await readAll()
-    const next = takeBreak(state.breakState, state.settings, new Date())
-    if (!next) return { ...viewOf(state), error: 'No passes left today.' }
-    await write({ breakState: next })
-    chrome.alarms.create('break-end', { when: next.until })
-    await apply()
-    return viewOf(await readAll())
+  'take-break'() {
+    pendingBreak ??= startBreak().finally(() => { pendingBreak = null })
+    return pendingBreak
   },
 
   /** The pause screen has opened: note when the wait began, so `take-pass` can check it was waited out. */
@@ -616,15 +669,16 @@ const handlers = {
     return viewOf(await readAll())
   },
 
-  /** Pause style: the wait is over, so open the sites for a few minutes. Refused if the wait wasn't waited out. */
-  async 'take-pass'({ minutes } = {}) {
+  /** One timed exception at a time. A stale page cannot grant a broader pass. */
+  async 'take-pass'({ minutes, site, host } = {}) {
     const state = await readAll()
-    if (state.settings.blockStyle !== 'pause' && !viewOf(state).lock.scheduleUntil) return viewOf(state)
+    const view = viewOf(state)
+    if (typeof host !== 'string' || !site || blockingSite(state.settings.sites, host, canvasHost(state.canvas)) !== site) return view
+    if (!(view.lock.reason === 'schedule' || (view.lock.reason === 'locked' && state.settings.blockStyle === 'pause'))) return view
     const now = new Date()
     if (!hasWaited(state.pass, state.settings, now)) return { ...viewOf(state), error: 'Wait out the pause first.' }
     const next = takePass(state.pass, state.settings, now, minutes)
-    await write({ pass: next })
-    chrome.alarms.create('pass-end', { when: next.until })
+    await write({ pass: { ...next, site } })
     await apply()
     return viewOf(await readAll())
   },

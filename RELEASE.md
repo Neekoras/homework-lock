@@ -1,15 +1,20 @@
-# Homework Lock 0.4.0 · Chrome Web Store handoff
+# Homework Lock 0.4.1 · Release and Chrome Web Store handoff
 
-Local candidate only. Runtime: R1 `4bbef3f5d1fb41193dbee908cf898532ccb348d3`.
-SHA-256 `637b5026d99c44d6e87f0a68c391086304451c9d4c30a8e2709475af62911474`.
+Build from the [v0.4.1 release](https://github.com/Neekoras/homework-lock/releases/tag/v0.4.1). The release notes include the ZIP checksum.
 
 ## Rebuild and check
 
 Keep the release tooling in this checkout. From its root, with Git, Python 3.9+, Node 24, npm and the existing Playwright 1.65.1 Chromium installation:
 
-1. Check `git rev-parse HEAD` against the runtime revision above. Run `npm test` and `npm run e2e` (the latter replaces its disposable `.e2e` directory and uses synthetic services and a pregranted manifest).
+1. Check `git rev-parse HEAD` against `git rev-parse v0.4.1^{commit}`. Run `npm test` and `npm run e2e` (the latter replaces its disposable `.e2e` directory and uses synthetic services and a pregranted manifest).
 2. `npm run release:qa` builds, extracts and tests the ZIP before placing it and three screenshots in `dist/`. Use an unused loopback port (default 19321, override with `E2E_PORT`). The browser profiles are temporary. Use `npm run release` for packaging alone; this does not refresh screenshots.
-3. `npm run release -- --out dist/rebuild` then `cmp dist/Homework-Lock-0.4.0.zip dist/rebuild/Homework-Lock-0.4.0.zip` and `shasum -a 256 dist/Homework-Lock-0.4.0.zip`. The ZIP stores sorted, fixed-metadata Git blobs without compression. The build rejects dirty runtime paths, checks MV3 entry points and rereads every entry. It contains only `manifest.json`, `src/`, `fonts/` and `icons/` (45 files including bundled licenses). Only the ZIP is the upload package. Screenshots use live sample dates and timers; their bytes can vary.
+3. `npm run release -- --out dist/rebuild` then `cmp dist/Homework-Lock-0.4.1.zip dist/rebuild/Homework-Lock-0.4.1.zip` and `shasum -a 256 dist/Homework-Lock-0.4.1.zip`. The ZIP stores sorted, fixed-metadata Git blobs without compression. The build rejects dirty runtime paths, checks MV3 entry points and rereads every entry. It contains only `manifest.json`, `src/`, `fonts/` and `icons/` (45 files including bundled licenses). Only the ZIP is the upload package. Screenshots use live sample dates and timers; their bytes can vary.
+4. Run `node dev/upgrade-qa.mjs /path/to/Homework-Lock-0.4.0.zip dist/Homework-Lock-0.4.1.zip` with the original release archive. This uses disposable profiles and fake Canvas.
+
+## Native checks
+
+1. In a test profile, deny the requested school permission once, retry, approve it, finish school sign-in and press **Refresh**. Open an assignment.
+2. Approve two test sites and run **Settings → Blocked sites → Test blocking**. With work due, withhold one site during a break and sleep past expiry. Check the granted site is blocked and Canvas still opens normally. Restore the other grant and confirm its open tab reblocks. An exact-address grant should show partial access.
 
 The stock install uses Chromium’s browser-level unpacked installer in a fresh profile. Check automatic setup, zero granted origins, sample dashboard, popup document, Focus and recovery of both cleared alarms after closing and reopening the browser. Sample mode deliberately installs no redirects. Separate copies change **only** the manifest to grant localhost Canvas and 0, 1 or 2 of two synthetic domains. Denials are simulated in the dashboard; retry must ask only for missing sites. Verify dashboard, popup and Focus coverage against actual local HTTP navigations (0/1/2 redirects for homework and Focus, none with both off). These are independent permission states, not a native prompt acceptance. No live accounts, physical sleep, toolbar chrome or interactive prompts are needed.
 
@@ -17,14 +22,15 @@ The stock install uses Chromium’s browser-level unpacked installer in a fresh 
 
 **Name:** Homework Lock
 
-**Summary:** See your Canvas work, get reminders, make study guides for tests, and block distracting sites until today's work is done.
+**Summary:** Plan Canvas homework, get reminders, make study guides and pause distracting sites while work is due or during Focus.
 
 **Description:**
 
 See what’s due, choose a task and put distracting sites on hold. Connect your school’s Canvas site with your existing browser login, or try the dashboard with sample assignments. Sample mode won’t block sites.
 
 - Plan your next step with due dates, time estimates, grades and personal tasks. Set reminders for work you want to finish.
-- Choose sites to block while homework is due or during a timed Focus session. Allow access in Chrome for each site you want to block. Use Settings → Blocked sites → Test blocking to check access and redirect rules without opening those sites.
+- Start with one site or allow the suggested list. By default, homework blocking starts with a short wait. A timed pass opens just that site and its subdomains, replacing any previous pass. The stricter homework setting offers limited all-site breaks. Focus sessions don’t offer passes.
+- Use Settings → Blocked sites → Test blocking to check access and redirect rules without opening those sites.
 - When you hit a block, see what needs doing and jump back to your work. Ticking an item here doesn’t submit it to Canvas.
 - Optional AI study guides use your own Anthropic API key and may incur charges. Only request them for material you can share with Anthropic. You can use the planner and blocking without a key.
 
@@ -56,6 +62,6 @@ Homework Lock keeps work in your browser. Chrome can sync settings, including yo
 
 ## Manual publisher gates
 
-Confirm publisher access and that 0.4.0 is newer than any uploaded version. Host the matching policy at a public URL, supply a working support contact and verify the listing’s Support section. Confirm the live data categories, permission explanations, consent and certifications, audience, distribution, reviewer instructions and rendered assets. Reviewers can open the extension and select **Try it with sample data** without credentials; actual blocking requires a connected Canvas account and allowed sites. Arrange approved test access separately if requested. No submission is part of this build.
+Confirm publisher access and that 0.4.1 is newer than any uploaded version. Use the [public privacy policy](https://github.com/Neekoras/homework-lock/blob/v0.4.1/PRIVACY.md), supply a working support contact and verify the listing’s Support section. Confirm the live data categories, permission explanations, consent and certifications, audience, distribution, reviewer instructions and rendered assets. Reviewers can open the extension and select **Try it with sample data** without credentials; actual blocking requires a connected Canvas account and allowed sites. Arrange approved test access separately if requested. No submission is part of this build.
 
 References: [assets](https://developer.chrome.com/docs/webstore/images), [privacy practices](https://developer.chrome.com/docs/webstore/cws-dashboard-privacy), [preparation](https://developer.chrome.com/docs/webstore/prepare).

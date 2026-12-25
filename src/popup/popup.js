@@ -1,6 +1,7 @@
 import { activeTabSite, onChange, openDashboard, requestOrigins, send, withSiteAccess } from '../lib/bridge.js'
 import { applyTheme, doneList, el, firstName, focusControl, groupedTodo, minutesLabel, startTicker, strip } from '../lib/render.js'
-import { siteOrigins } from '../lib/store.js'
+import { canvasHost, siteOrigins } from '../lib/store.js'
+import { coversHost } from '../lib/lock.js'
 import { holdFocus } from '../lib/focus.js'
 import { createInbox } from '../lib/inbox.js'
 
@@ -104,11 +105,10 @@ async function render(view) {
     render(await send('refresh'))
   }
 
-  const canvasHost = view.canvas?.baseUrl ? new URL(view.canvas.baseUrl).hostname : null
   const canBlockCurrent = Boolean(
     currentSite &&
-      currentSite !== canvasHost &&
-      !view.settings.sites.some((s) => currentSite === s || currentSite.endsWith(`.${s}`)),
+      !coversHost(currentSite, canvasHost(view.canvas)) &&
+      !view.settings.sites.some(s => coversHost(s, currentSite)),
   )
 
   app.append(

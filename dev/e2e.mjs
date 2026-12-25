@@ -260,10 +260,10 @@ try {
   })
 
   await step('the break button counts down first and can be cancelled', async () => {
-    await tab.getByRole('button', { name: 'Take a 10-minute pass' }).click()
-    await tab.getByText('Take a 10-minute pass in').waitFor()
+    await tab.getByRole('button', { name: 'Take a 10-minute break on all sites' }).click()
+    await tab.getByText('Take a 10-minute break on all sites in').waitFor()
     await tab.getByRole('button', { name: 'Never mind' }).click()
-    assert.equal(await tab.getByText('Take a 10-minute pass in').count(), 0)
+    assert.equal(await tab.getByText('Take a 10-minute break on all sites in').count(), 0)
     assert.equal((await state()).breakState, undefined) // nothing was used
   })
 
@@ -389,12 +389,11 @@ try {
     const before = Date.now()
     await tab.getByRole('button', { name: 'Continue to distraction.test', exact: true }).click({ timeout: 15_000 })
     // It then sends you on to the real (https) site, which doesn't exist here, so check what was recorded instead.
-    let pass
-    for (let i = 0; i < 50 && !pass; i++) {
-      pass = (await state()).pass
-      if (!pass) await new Promise((r) => setTimeout(r, 100))
-    }
+    // begin-wait already stored a count-zero record. Wait for the click's write, not its precursor.
+    await dash.waitForFunction(async () => (await chrome.storage.local.get('pass')).pass?.until > Date.now(), null, { timeout: 5000 })
+    const { pass } = await state()
     assert.equal(pass.count, 1)
+    assert.equal(pass.site, 'distraction.test')
     await tab.waitForURL((url) => !String(url).includes('blocked.html'), { waitUntil: 'commit', timeout: 10_000 }).catch(() => {})
     assert.ok(Math.abs(pass.until - before - 10 * 60_000) < 15_000, 'let in for the ten minutes picked')
     await visit(tab)
@@ -1078,7 +1077,7 @@ try {
     assert.ok((await guideOf(TEST.id))?.guide, 'a study guide is stored before disconnecting')
     await dash.getByRole('tab', { name: 'Settings' }).click()
     await dash.getByLabel('Block while work is due').uncheck()
-    await dash.getByText('Saved').waitFor()
+    await dash.getByText('Saved', { exact: true }).waitFor()
     await dash.getByRole('tab', { name: 'To do' }).click()
     await dash.getByRole('status').filter({ hasText: 'turned off in Settings' }).first().waitFor()
     await visit(tab)

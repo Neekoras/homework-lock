@@ -3,7 +3,7 @@
 // instead, so the screens can be worked on in any browser.
 
 import { cleanSite } from './lock.js'
-import { siteOrigins } from './store.js'
+import { canvasHost, siteAccess } from './store.js'
 
 const inExtension = Boolean(globalThis.chrome?.runtime?.id)
 const fake = inExtension ? null : await import('../../dev/fake-chrome.js')
@@ -37,12 +37,8 @@ export function hasOrigins(origins) {
 export async function withSiteAccess(view) {
   if (!view.connected || view.demo) return view
   const { sites } = view.settings
-  let missing = []
-  if (sites.length && !(await hasOrigins(siteOrigins(sites)))) {
-    const allowed = await Promise.all(sites.map((site) => hasOrigins(siteOrigins([site]))))
-    missing = sites.filter((_, i) => !allowed[i])
-  }
-  return { ...view, missingSites: missing, allowedCount: sites.length - missing.length }
+  if (fake) return { ...view, missingSites: [], partialSites: [], allowedCount: sites.length }
+  return { ...view, ...await siteAccess(sites, canvasHost(view.canvas)) }
 }
 
 export function openDashboard(hash = '') {

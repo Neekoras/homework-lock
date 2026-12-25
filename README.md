@@ -9,29 +9,31 @@ A Chrome extension for students on Canvas. It shows your assignments and tests, 
 - **Shows what's due, most important first.** Homework is ranked by how soon it's due and how much it's worth, with the reason next to each one ("Overdue", "Due in 3 h", "Worth 100 pts"). Tests and quizzes get their own list. Click the toolbar button for a quick look, or open the dashboard.
 - **Tells you when something is posted.** New assignments and tests are marked "New" with their due date and you get a notification. The same goes for a due date that moves.
 - **A plan for tonight.** Late work plus everything due by the end of tomorrow, with a time estimate for each (a guess from its points, which you can change), the total, and how many focus sessions that is.
-- **A pause before distractions.** While work is due, opening a blocked site shows what's due, a short line to think about, and a wait. The wait starts at 5 seconds and doubles each time you take a pass that day (up to five minutes), then gives you a pass for the 5 to 15 minutes you pick. You can switch this to a hard block in Settings.
+- **A pause before distractions.** While work is due, opening a blocked site shows what's due and starts a wait. The wait starts at 5 seconds and doubles each time you take a pass that day (up to five minutes). A pass opens just that site and its subdomains for 5 to 15 minutes, replacing your previous pass. You can switch to a hard block in Settings.
 - **Focus time.** Start a focus session (25 minutes by default) and your chosen sites are blocked until the timer ends, then you get a 5-minute break. Ending early takes a 10-second wait.
 - **Blocks distractions until you're done.** While something is due today and not submitted, the sites on your list are replaced by a page listing what's left. Submit the work in Canvas (or tick it off) and the block lifts on its own. This part is optional, and the list of sites is yours to edit in Settings.
 - **Reminds you.** A notification a day before and two hours before something is due, plus a daily summary. Clicking one opens the assignment.
 - **Study guides for tests.** Each upcoming test has a "Study guide" button. It reads what Canvas has for that unit and asks Claude to write a short outline and about 30 practice questions, then spreads them over up to three short sessions before the test. Optional, and it needs your own Anthropic key (see "Study guides" below).
-- **A pass when you need one.** With the hard block, a 10-minute pass is one click away, after a 20-second countdown you can cancel, and there are three a day by default.
+- **A break when you need one.** With the hard block, a pass opens all selected sites after a 20-second countdown you can cancel. By default, you get three 10-minute breaks a day.
 
 No account with us and no server of ours. Everything runs in your browser. Two things can leave it: your settings, through Chrome sync, which you can turn off, and study material sent to Anthropic with your own key when you make a study guide, or ask Claude to check or explain an answer. Nothing else uses AI.
 
 ## Install
 
-It isn't on the Chrome Web Store yet, so load it from this folder:
+Install the extension from GitHub in Chrome:
 
-1. Download or clone this repository.
+1. Download [Homework-Lock-0.4.1.zip](https://github.com/Neekoras/homework-lock/releases/download/v0.4.1/Homework-Lock-0.4.1.zip) and extract it into a folder you’ll keep.
 2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and choose this folder.
+3. Click **Load unpacked** and choose the folder containing `manifest.json`. Check that Chrome shows **Homework Lock 0.4.1**.
+
+**Upgrading from 0.4.0?** Back up the old folder, extract the new files over the same folder and click **Reload** on the existing extension card. Keep the same extension ID. Removing the extension can erase your saved data.
 
 The dashboard opens. Then:
 
 1. Log in to Canvas in the same browser, if you aren't already.
 2. Paste your school's Canvas address (a course or login link works too) and click **Connect Canvas**.
 3. Click **Allow** when Chrome asks to let the extension read that site.
-4. In Settings, under **Blocked sites**, click **Allow blocking** so Chrome lets it block the sites on your list.
+4. Enter one domain and choose **Block only this site**, or choose **Allow blocking** for the listed suggestions. Confirm Chrome’s prompt. To edit or verify the list, open **Settings → Blocked sites → Test blocking**.
 
 There's no password or access token to enter: it uses the Canvas login your browser already has. If your school signs you in on a different address and that doesn't work, the connect screen has a fallback for a Canvas access token.
 

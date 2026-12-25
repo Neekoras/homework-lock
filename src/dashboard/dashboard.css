@@ -1729,6 +1729,16 @@ details .field {
   padding: 3px 10px;
 }
 
+.setup-card .add-site {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.setup-card .add-site input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
 .setup-actions {
   display: flex;
   flex-wrap: wrap;

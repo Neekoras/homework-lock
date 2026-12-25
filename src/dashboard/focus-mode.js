@@ -226,6 +226,7 @@ export function createFocusMode({ send, rerender, refresh, onClose }) {
       const note = content.querySelector('.fm-note')
       if (view.demo) note.textContent = 'Preview only. No sites are blocked.'
       else if (!view.settings.sites.length) note.textContent = 'No sites are blocked. Add sites in Settings.'
+      else if (view.partialSites?.length) note.textContent = 'Blocking only where Chrome allows access. Finish setup on the dashboard.'
       else if (!view.allowedCount) note.textContent = 'No sites are blocked. Choose Allow blocking on the dashboard.'
       else if (view.missingSites.length) note.textContent = `${view.allowedCount} of ${view.settings.sites.length} sites blocked. Allow the rest on the dashboard.`
       else note.textContent = 'Sites are blocked until the timer ends.'
