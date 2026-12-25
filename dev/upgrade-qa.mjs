@@ -296,8 +296,14 @@ async function exercise() {
   // the stored break has expired but no network rules or tab scan can rescue Back.
   assert.equal((await send('take-break')).lock.reason, 'break')
   const cachedPage = await tab(historyUrl)
+  // Observe the restored document itself. storageState() opens additional tabs
+  // on the tested origins, which the extension can redirect mid-inspection.
+  let restoredUrl
+  cachedPage.on('console', message => {
+    if (message.text() === `persisted:${historyUrl}`) restoredUrl = historyUrl
+  })
   await cachedPage.evaluate(() => {
-    addEventListener('pageshow', event => { if (event.persisted) localStorage.setItem('restored', location.href) })
+    addEventListener('pageshow', event => { if (event.persisted) console.log(`persisted:${location.href}`) })
   })
   await cachedPage.goto(away)
   await dash.evaluate(async () => {
@@ -308,7 +314,7 @@ async function exercise() {
   assert.deepEqual(await dash.evaluate(() => chrome.declarativeNetRequest.getDynamicRules()), [])
   await cachedPage.goBack({ waitUntil: 'commit' })
   await wall(cachedPage, sites[0], historyUrl)
-  assert.equal((await ctx.storageState()).origins.find(o => o.origin === new URL(historyUrl).origin)?.localStorage.find(x => x.name === 'restored')?.value, historyUrl)
+  assert.equal(restoredUrl, historyUrl, 'Back must restore the cached document, not reload it')
   console.log('PASS pageshow.persisted confirmed BFCache hit past simulated expiry before alarm reconciliation')
 }
 
